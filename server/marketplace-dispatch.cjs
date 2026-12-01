@@ -20,7 +20,9 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
         const items = order.items.map(item => {
             const productId = text(item.productId);
             if (!productId || !/^[a-z0-9_-]{1,128}$/i.test(productId) || !Number.isSafeInteger(item.qty) || item.qty <= 0 || item.qty > 1000000) fail(400, 'Produk dan jumlah pcs tidak valid.');
-            return { productId, qty: item.qty, platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
+            const unitPrice = item.unitPrice == null ? null : item.unitPrice;
+            if(unitPrice!==null&&(!Number.isSafeInteger(unitPrice)||unitPrice<0||!Number.isSafeInteger(unitPrice*item.qty))) fail(400,'Harga produk pada file tidak valid.');
+            return { productId, qty: item.qty, unitPrice, platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
         });
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
         return { orderId, items, orderDate: dayKey(order.orderCreatedAt), packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
@@ -77,21 +79,30 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             order.items.forEach(item => {
                 const p = products.get(item.productId);
                 const model = (settings.modelProduk || []).find(model => String(model.id) === String(p.model_id || p.modelId));
-                if (merged.has(item.productId)) { merged.get(item.productId).qty += item.qty; return; }
-                merged.set(item.productId, { docId: item.productId, sku: p.sku || item.platformSellerSku, qty: item.qty, hpp: p.hpp,
+                const lineRevenue = item.unitPrice === null ? null : item.unitPrice * item.qty;
+                if (merged.has(item.productId)) {
+                    const prev=merged.get(item.productId);
+                    prev.qty += item.qty;
+                    prev.omzetProduk = prev.omzetProduk===null||lineRevenue===null?null:prev.omzetProduk+lineRevenue;
+                    prev.hargaJualUnit = prev.hargaJualUnit===item.unitPrice?prev.hargaJualUnit:null;
+                    return;
+                }
+                merged.set(item.productId, { docId: item.productId, sku: p.sku || item.platformSellerSku, qty: item.qty, hpp: p.hpp, omzetProduk: lineRevenue, hargaJualUnit: item.unitPrice,
                     nama: model?.namaModel || p.product_name || p.nama || p.sku || '', warna: p.color || p.warna || model?.warna || '',
                     ukuran: p.variant || p.varian || p.ukuran || model?.ukuran || '', varian: p.variant || p.varian || p.ukuran || model?.ukuran || '',
                     model_id: p.model_id || p.modelId || '', platformSellerSku: item.platformSellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variasiEkspor });
             });
             const items = [...merged.values()];
             const totalHpp = items.reduce((sum, item) => sum + item.hpp * item.qty, 0);
+            const totalOmzetProduk = items.every(i=>Number.isSafeInteger(i.omzetProduk)) ? items.reduce((s,i)=>s+i.omzetProduk,0) : null;
+            if(totalOmzetProduk!==null&&!Number.isSafeInteger(totalOmzetProduk))fail(400,'Total omzet melewati batas angka.');
             if (!Number.isFinite(totalHpp) || totalHpp > Number.MAX_SAFE_INTEGER) fail(400, 'Total HPP pesanan melewati batas angka.');
             return { id: order.transactionRef.id, userId, platform, channelId, channel: channel.name,
                 marketplaceOrderId: order.orderId, externalPackageId: order.packageIds[0] || '', externalPackageIds: order.packageIds,
                 trackingNumber: order.trackingNumbers[0] || '', trackingNumbers: order.trackingNumbers,
                 tanggal: date, tanggalTerkirim: date, ...(order.orderDate ? { tanggalPesanan: order.orderDate } : {}), inputSource: 'marketplace_shipped_export', confirmationSource: 'pending_export_manual_confirmation',
                 shipmentConfirmed: true, shipmentConfirmedAt: now, importBatchId: text(input.batchId).slice(0, 150),
-                items, totalHpp, statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
+                items, totalHpp, totalOmzetProduk, statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
                 statusPencairan: 'Belum Cair', stockDeductionApplied: true, sourceFileName: text(input.sourceFileName).slice(0, 250) };
         });
         const stockAfter = {};
