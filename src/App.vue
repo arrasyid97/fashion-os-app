@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
+import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
@@ -106,6 +107,7 @@ const sidebarGroupForPage = {
     keuangan: 'keuangan',
         'pendataan-iklan': 'keuangan',
         'pendataan-iklan-tiktok': 'keuangan',
+        'monitoring-iklan-profit': 'keuangan',
     investasi: 'keuangan',
     'laporan-transaksi': 'keuangan',
     'laporan-keuangan': 'keuangan',
@@ -1505,7 +1507,7 @@ const finishIndexedDbStartup =
 const loadDataForPage = async (pageName) => {
     if (!currentUser.value) return;
     // Ads pages own their data loader; do not trigger unrelated dashboard/finance reads.
-    if (pageName === 'pendataan-iklan' || pageName === 'pendataan-iklan-tiktok') return;
+    if (['pendataan-iklan','pendataan-iklan-tiktok','monitoring-iklan-profit'].includes(pageName)) return;
 
     // Permintaan pertama tetap berjalan.
     // Permintaan kedua untuk halaman yang sama dilewati
@@ -10095,6 +10097,7 @@ function changePage(pageName) {
         keuangan: 'keuangan',
         'pendataan-iklan': 'keuangan',
         'pendataan-iklan-tiktok': 'keuangan',
+        'monitoring-iklan-profit': 'keuangan',
         investasi: 'keuangan',
         'laporan-transaksi': 'keuangan',
         'laporan-keuangan': 'keuangan',
@@ -20043,6 +20046,7 @@ void [
         <a href="#" @click.prevent="changePage('keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'keuangan' }">Keuangan</a>
         <a href="#" @click.prevent="changePage('pendataan-iklan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan' }">Pendataan Iklan Shopee</a>
         <a href="#" @click.prevent="changePage('pendataan-iklan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan-tiktok' }">Pendataan Iklan TikTok</a>
+        <a href="#" @click.prevent="changePage('monitoring-iklan-profit')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'monitoring-iklan-profit' }">Monitoring Iklan &amp; Profit</a>
         <a href="#" @click.prevent="changePage('investasi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'investasi' }">Modal &amp; Bagi Hasil</a>
         <a href="#" @click.prevent="changePage('laporan-transaksi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'laporan-transaksi' }">Laporan Transaksi</a>
         <a href="#" @click.prevent="changePage('laporan-keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'laporan-keuangan' }">Laporan Keuangan</a>
@@ -20271,6 +20275,10 @@ void [
 </div>
 <div v-if="activePage === 'pendataan-iklan-tiktok'">
     <ShopeeAdsTracking :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
+</div>
+
+<div v-if="activePage === 'monitoring-iklan-profit'">
+    <AdsProfitMonitor :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
 </div>
 
 <div v-if="activePage === 'konfirmasi-berhasil'">
