@@ -33,6 +33,17 @@
                 <article class="rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p class="text-xs text-indigo-700">Sudah dikirim</p><p class="mt-1 text-xl font-bold text-indigo-900">{{ completedHere.length }} pesanan</p><p class="mt-1 text-xs text-indigo-700">Dikeluarkan dari antrean impor</p></article>
             </section>
             <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 class="font-bold text-slate-800">Kelompok model siap dikirim</h2>
+                <p class="mt-1 text-xs text-slate-500">Dikelompokkan berdasarkan SKU yang cocok dengan Inventaris. Omzet produk setelah diskon, sebelum voucher pesanan dan biaya marketplace. Data masuk Pendataan Iklan hanya setelah konfirmasi berhasil. Filter hanya mengubah tampilan, bukan pesanan yang dikonfirmasi.</p>
+                <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <button v-for="g in modelGroups" :key="g.model" type="button" @click="modelFilter=modelFilter===g.model?'':g.model" :class="modelFilter===g.model?'border-indigo-500 bg-indigo-50':'border-slate-200'" class="rounded-xl border p-3 text-left">
+                        <b>{{g.model}}</b><p class="text-sm">{{g.orders}} pesanan · {{g.qty}} pcs</p><p class="text-sm font-semibold">Omzet {{g.missingQty?'Belum lengkap':'Rp'+g.omzet.toLocaleString('id-ID')}}</p><p class="text-xs">HPP Rp{{g.hpp.toLocaleString('id-ID')}}</p><p v-if="g.missingQty" class="text-xs text-amber-700">{{g.missingQty}} pcs tanpa harga ekspor</p>
+                    </button>
+                </div>
+                <p v-if="!modelGroups.length" class="mt-2 text-sm text-slate-500">Tidak ada pesanan siap dikonfirmasi.</p>
+                <button v-if="modelFilter" type="button" @click="modelFilter=''" class="mt-2 text-sm text-indigo-700 underline">Tampilkan semua model</button>
+            </section>
+            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div class="relative">
                     <label for="dispatch-exclusion-search" class="block text-sm font-bold text-slate-800">Cari pesanan yang belum dikirim</label>
                     <input id="dispatch-exclusion-search" ref="searchInput" v-model="search" :disabled="busy" @keydown.down.prevent="moveSuggestion(1)" @keydown.up.prevent="moveSuggestion(-1)" @keydown.enter.prevent="chooseSuggestion" @keydown.esc="search = ''" autocomplete="off" placeholder="Ketik 3 karakter terakhir ID pesanan, atau tempel ID lengkap" class="mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-indigo-500 focus:outline-none" role="combobox" :aria-expanded="Boolean(suggestions.length)" aria-controls="dispatch-suggestions">
@@ -55,7 +66,7 @@
                 <div class="overflow-x-auto"><table class="w-full min-w-[840px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">ID pesanan / resi</th><th class="p-3">SKU, warna, ukuran</th><th class="p-3 text-right">Pcs</th><th class="p-3">Status</th><th class="p-3 text-center">Aksi</th></tr></thead><tbody class="divide-y divide-slate-100">
                     <tr v-for="order in visibleOrders" :key="order.key" :class="isDeferred(order) ? 'bg-amber-50/50' : ''">
                         <td class="p-3 align-top"><p class="break-all font-mono font-semibold">{{ order.orderId }}</p><p v-for="id in order.trackingNumbers" :key="id" class="mt-1 text-xs text-slate-500">{{ id }}</p></td>
-                        <td class="p-3 align-top"><div v-for="item in order.items" :key="item.key" class="mb-3 last:mb-0"><p class="font-semibold text-slate-800">{{ item.sellerSku || item.name || 'SKU kosong' }}</p><p class="mt-1 text-xs text-slate-500">{{ item.color }} · {{ item.size }} · {{ item.qty }} pcs</p><p v-if="item.product" class="mt-1 text-xs text-emerald-700">Inventaris: {{ item.product.name }} · {{ item.product.color }} · {{ item.product.size }} · stok {{ item.product.stock }}</p><p v-for="issue in item.issues" :key="issue" class="mt-1 text-xs text-red-600">{{ issue }}</p>
+                        <td class="p-3 align-top"><div v-for="item in order.items" :key="item.key" class="mb-3 last:mb-0"><p class="font-semibold text-slate-800">{{ item.sellerSku || item.name || 'SKU kosong' }}</p><p class="mt-1 text-xs text-slate-500">{{ item.color }} · {{ item.size }} · {{ item.qty }} pcs</p><p class="mt-1 text-xs text-slate-600">{{ item.lineRevenue == null ? 'Harga ekspor belum tersedia' : 'Omzet Rp'+item.lineRevenue.toLocaleString('id-ID') }}</p><p v-if="item.product" class="mt-1 text-xs text-emerald-700">Inventaris: {{ item.product.name }} · {{ item.product.color }} · {{ item.product.size }} · stok {{ item.product.stock }}</p><p v-for="issue in item.issues" :key="issue" class="mt-1 text-xs text-red-600">{{ issue }}</p>
                             <button v-if="!isConfirmed(order) && !order.excludedReason" @click="openMapping(order, item)" :disabled="busy" class="mt-1 text-xs font-semibold text-indigo-700 hover:underline">{{ item.product ? 'Ubah pencocokan' : 'Cocokkan produk Inventaris' }}</button>
                             <div v-if="mappingKey === order.key + ':' + item.key" class="mt-2 space-y-2 rounded-lg bg-slate-50 p-2"><input v-model="mappingSearch" :disabled="busy" placeholder="Cari SKU / nama / warna / ukuran" class="w-full rounded border p-2 text-xs"><select :value="overrides[mappingKey] || item.product?.id || ''" :disabled="busy" @change="setMapping($event.target.value)" class="w-full rounded border p-2 text-xs"><option value="">Pilih produk yang benar</option><option v-for="product in mappingOptions" :key="product.id" :value="product.id">{{ product.sku }} · {{ product.modelName }} · {{ product.color }} · {{ product.size }}</option></select><button @click="mappingKey = ''" class="text-xs font-semibold text-slate-600">Tutup pencocokan</button></div>
                         </div><p v-if="serverErrors[order.key]" class="mt-1 text-xs text-red-600">{{ serverErrors[order.key] }}</p></td>
@@ -83,7 +94,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import * as XLSX from 'xlsx';
 import { getDoc, doc } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
-import { dispatchKey, dispatchPlatform, dispatchProductInfo, findDispatchSheets, parseDispatchSheet, resolveDispatchOrders, searchDispatchOrders, dispatchStockNeeds } from '../marketplace-dispatch.js';
+import { dispatchKey, dispatchPlatform, dispatchProductInfo, findDispatchSheets, parseDispatchSheet, resolveDispatchOrders, searchDispatchOrders, dispatchStockNeeds, dispatchModelGroups } from '../marketplace-dispatch.js';
 const props = defineProps({ platform: { type: String, required: true }, products: { type: Array, default: () => [] }, marketplaces: { type: Array, default: () => [] }, userId: { type: String, default: '' }, subscriptionActive: { type: Boolean, default: true } });
 const emit = defineEmits(['completed', 'refresh-products']);
 const platformName = computed(() => props.platform === 'shopee' ? 'Shopee' : 'TikTok');
@@ -102,6 +113,8 @@ const isConfirmed = order => confirmed.value.includes(order.key);
 const isDeferred = order => deferred.value.includes(order.key);
 const candidates = computed(() => orders.value.filter(order => !isConfirmed(order) && !isDeferred(order) && !order.excludedReason));
 const candidateProblems = computed(() => candidates.value.filter(order => order.issues.length || serverErrors.value[order.key]).length);
+const modelFilter=ref('');
+const modelGroups=computed(()=>dispatchModelGroups(candidates.value));
 const candidateQty = computed(() => candidates.value.reduce((sum, order) => sum + order.qty, 0));
 const totalQty = computed(() => orders.value.reduce((sum, order) => sum + order.qty, 0));
 const deferredCount = computed(() => orders.value.filter(order => isDeferred(order) && !isConfirmed(order) && !order.excludedReason).length);
@@ -109,10 +122,10 @@ const shortages = computed(() => dispatchStockNeeds(candidates.value).filter(ite
 const suggestions = computed(() => searchDispatchOrders(orders.value, search.value));
 const canConfirm = computed(() => !busy.value && !checking.value && !loadingFile.value && !fileError.value && props.userId && props.subscriptionActive && channelId.value && shipDate.value && candidates.value.length > 0 && !candidateProblems.value && !warnings.value.length);
 const statusLabel = order => isConfirmed(order) ? 'Sudah tercatat' : order.excludedReason ? 'Tidak disertakan' : isDeferred(order) ? 'Ditunda' : order.issues.length || serverErrors.value[order.key] ? 'Perlu diperiksa' : 'Siap kirim';
-const filteredOrders = computed(() => orders.value.filter(order => view.value === 'all' || (view.value === 'ready' ? !isDeferred(order) && !order.excludedReason : view.value === 'deferred' ? isDeferred(order) && !order.excludedReason : !isDeferred(order) && (order.issues.length || serverErrors.value[order.key]))));
+const filteredOrders = computed(() => orders.value.filter(order => (!modelFilter.value || order.items.some(item=>(item.product?.modelName||'Belum cocok')===modelFilter.value)) && (view.value === 'all' || (view.value === 'ready' ? !isDeferred(order) && !order.excludedReason : view.value === 'deferred' ? isDeferred(order) && !order.excludedReason : !isDeferred(order) && (order.issues.length || serverErrors.value[order.key])))));
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredOrders.value.length / 25))); const visibleOrders = computed(() => filteredOrders.value.slice((page.value - 1) * 25, page.value * 25));
 const mappingOptions = computed(() => props.products.map(product => dispatchProductInfo(product, models.value)).filter(product => !mappingSearch.value || dispatchKey([product.sku, product.modelName, product.color, product.size].join(' ')).includes(dispatchKey(mappingSearch.value))).slice(0, 200));
-watch([search, view], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
+watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
 function persistDraft() {
     if (restoring || !props.userId) return;
@@ -222,7 +235,7 @@ async function confirmOrders() {
             const chunk = selected.slice(offset, offset + 20);
             const data = await apiRequest({ action: 'confirm', shipDate: shipDate.value, sourceFileName: fileName.value, batchId,
                 orders: chunk.map(order => ({ orderId: order.orderId, orderCreatedAt: order.createdAt || '', packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
-                    items: order.items.map(item => ({ productId: item.product.id, qty: item.qty, platformSellerSku: item.sellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variation })) })) });
+                    items: order.items.map(item => ({ productId: item.product.id, qty: item.qty, unitPrice: item.unitPrice ?? null, lineRevenue: item.lineRevenue ?? null, platformProductId: item.platformProductId || '', platformSellerSku: item.sellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variation })) })) });
             if (uid !== props.userId) return;
             const transactions = data.transactions.map(record => ({ ...record, tanggal: new Date(record.tanggal), tanggalTerkirim: new Date(record.tanggalTerkirim), shipmentConfirmedAt: new Date(record.shipmentConfirmedAt) }));
             if (transactions.length) emit('completed', { transactions, stockDeltas: data.stockDeltas, stockAfter: data.stockAfter });

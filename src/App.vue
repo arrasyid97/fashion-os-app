@@ -104,6 +104,7 @@ const sidebarGroupForPage = {
     keuangan: 'keuangan',
     'roas-dashboard': 'keuangan',
         'pendataan-iklan': 'keuangan',
+        'pendataan-iklan-tiktok': 'keuangan',
     'roas-calculator': 'keuangan',
     investasi: 'keuangan',
     'laporan-transaksi': 'keuangan',
@@ -10089,6 +10090,7 @@ function changePage(pageName) {
         keuangan: 'keuangan',
         'roas-dashboard': 'keuangan',
         'pendataan-iklan': 'keuangan',
+        'pendataan-iklan-tiktok': 'keuangan',
         'roas-calculator': 'keuangan',
         investasi: 'keuangan',
         'laporan-transaksi': 'keuangan',
@@ -20037,6 +20039,7 @@ void [
     <div v-show="uiState.sidebarGroups.keuangan" class="ml-4 space-y-1">
         <a href="#" @click.prevent="changePage('keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'keuangan' }">Keuangan</a>
         <a href="#" @click.prevent="changePage('pendataan-iklan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan' }">Pendataan Iklan Shopee</a>
+        <a href="#" @click.prevent="changePage('pendataan-iklan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan-tiktok' }">Pendataan Iklan TikTok</a>
         <a href="#" @click.prevent="changePage('roas-dashboard')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-dashboard' }">Dashboard ROAS</a>
         <a href="#" @click.prevent="changePage('roas-calculator')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-calculator' }">Kalkulator ROAS</a>
         <a href="#" @click.prevent="changePage('investasi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'investasi' }">Modal &amp; Bagi Hasil</a>
@@ -20264,6 +20267,9 @@ void [
 
 <div v-if="activePage === 'pendataan-iklan'">
     <ShopeeAdsTracking :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
+</div>
+<div v-if="activePage === 'pendataan-iklan-tiktok'">
+    <ShopeeAdsTracking :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
 </div>
 
 <div v-if="activePage === 'konfirmasi-berhasil'">

@@ -25,9 +25,12 @@ const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString()
 const amount=(v,label,min=0,max=100000000000)=>{if(v===null||v===''||v===undefined||typeof v==='boolean'||!Number.isSafeInteger(Number(v))||Number(v)<min||Number(v)>max)fail(label+' tidak valid.');return Number(v);};
 const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined?null:amount(v,label,min,max);
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
-const initial={base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0};
+const initial={base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
     const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
+    s.mode=input.mode==='max'?'max':'target';
+    s.stage=input.stage==='launch'?'launch':'auto';
+    s.launchDays=amount(input.launchDays??7,'Hari tes produk baru',3,30);
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
     if(s.roas!==null&&(!Number.isFinite(s.roas)||s.roas<=0||s.roas>1000))fail('Target ROAS tidak valid.');
     if(s.cap<s.base||s.base<1||s.lossLimit<1||s.maxTest<s.minTest||s.manualCap!==null&&s.manualCap<s.base)fail('Periksa batas harian, budget awal dan batas tes.');
@@ -37,68 +40,88 @@ const statusKey=v=>norm(v).replace(/[^a-z0-9]/g,'');
 const returned=t=>t.returnCompleted===true||statusKey(t.orderOutcome)==='returned'||[t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(statusKey(v)));
 const inactive=t=>t.deleted===true||t.isDeleted===true||['deleted','dihapus','void','nonaktif'].includes(statusKey(t.status));
 const confirmed=t=>t.konfirmasiSuksesCairManual===true||['sudahcair','id_sukses_terkonfirmasi','idsuksesterkonfirmasi','cocok'].includes(statusKey(t.statusDataMarketplace))||statusKey(t.statusPencairan)==='sudahcair';
-const same=(a,b)=>a&&b&&a.base===b.base&&a.cap===b.cap&&a.roas===b.roas&&a.margin===b.margin&&a.target===b.target;
-function analyze(rows,s,asOf) {
-    const map=new Map(rows.map(r=>[r.date,r]));const window=(end)=>Array.from({length:7},(_,i)=>map.get(shift(end,i-6))||{});
+const same=(a,b)=>a&&b&&a.base===b.base&&a.cap===b.cap&&a.roas===b.roas&&(a.mode||'target')===(b.mode||'target');
+function analyze(rows,s,asOf,platform='shopee',today='') {
+    const map=new Map(rows.map(r=>[r.date,r]));
+    const window=end=>Array.from({length:7},(_,i)=>map.get(shift(end,i-6))||{});
+    const sum=(w,k)=>w.reduce((n,r)=>n+(Number(r[k])||0),0);
     const summarize=w=>{
-        const complete=w.every(r=>r.logged&&r.valid&&r.settings&&Number.isFinite(r.profit));
-        const total=k=>w.reduce((n,r)=>n+(Number(r[k])||0),0);
-        const qty=total('qty'),profit=total('profit'),spend=total('spend'),cap=total('cap'),room=total('beforeAds')-qty*s.target;
-        return {complete,days:w.filter(r=>r.logged).length,qty,profit,spend,cap,room:Math.max(0,room/7),per:qty?profit/qty:null,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,failed:w.filter(r=>r.condition==='Tambahan tidak jalan').length,positiveDays:w.filter(r=>r.qty>0).length,uncertain:w.some(r=>r.proxyQty>0||r.unresolved||r.duplicate||r.condition==='Tidak tahu'||r.condition==='Dijeda / stok / promo berubah'),final:w.filter(r=>r.final).length};
+        const qty=sum(w,'qty'),spend=sum(w,'spend'),cap=sum(w,'cap'),hpp=sum(w,'hpp');
+        const complete=w.every(r=>r.logged&&r.settings&&!r.proxyQty&&!r.unresolved&&!r.duplicate&&r.condition!=='Tidak tahu'&&r.condition!=='Dijeda / stok / promo berubah');
+        const omzetKnown=w.every(r=>Number.isFinite(r.omzet)&&!r.missingPriceQty);
+        const omzet=omzetKnown?sum(w,'omzet'):null;
+        const actualComplete=complete&&w.every(r=>r.final===true);
+        const profit=actualComplete?sum(w,'profit'):null;
+        return {complete,actualComplete,days:w.filter(r=>r.logged).length,qty,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
     };
-    const w=window(asOf),prev=window(shift(asOf,-7)),a=summarize(w),b=summarize(prev);
-    const last=w[w.length-1], base=last.settings||s; let cap=base.cap, budget=base.base,roas=base.roas,action='Tahan',reason='Isi data setiap hari. Evaluasi setelah tujuh hari penuh.';
+    // Today's unfinished day is displayed, never used as a completed seven-day comparison.
+    const end=asOf===today?shift(asOf,-1):asOf;
+    const w=window(end),prev=window(shift(end,-7)),a=summarize(w),b=summarize(prev);
+    const last=map.get(asOf)||{},base=last.settings||s;let cap=base.cap,budget=base.base,roas=base.roas,action='Pertahankan',reason='Kumpulkan data tujuh hari penuh.',phase='Stabil';
     const consistent=w.every(r=>r.logged&&same(r.settings,base));
-    const compare=b.complete&&!b.uncertain&&prev.every(r=>r.logged&&same(r.settings,prev[0].settings))&&consistent;
-    // Historical best: only non-overlapping 7-day windows with comparable ROAS/base/margin, good financial results.
-    let best=null;
-    for(let e=shift(asOf,-7), i=0;i<26;i++,e=shift(e,-7)){
-        const x=window(e),z=summarize(x),p=x[6].settings;
-        if(z.complete&&!z.uncertain&&p&&p.base===base.base&&p.roas===base.roas&&p.margin===base.margin&&p.target===base.target&&x.every(r=>same(r.settings,p))&&z.per>=s.target&&(!best||z.profit>best.profit))best={cap:p.cap,profit:z.profit,qty:z.qty,end:e};
+    const compare=consistent&&a.complete&&b.complete&&prev.every(r=>same(r.settings,prev[0].settings));
+    const recent=rows.filter(r=>r.date<=asOf&&r.logged).sort((x,y)=>y.date.localeCompare(x.date));
+    const first=recent[recent.length-1];
+    const age=first?Math.floor((Date.parse(asOf)-Date.parse(first.date))/86400000)+1:0;
+    const qtyAll=sum(rows,'qty')+(base.priorQty||0);
+    const launch=age<=(base.launchDays||7)&&(base.stage==='launch'||qtyAll<30);
+    const launchSpend=sum(recent,'spend');
+    let actual=null,actualPrevious=null,best=null;
+    for(let i=0;i<90;i++){
+        const e=shift(end,-i),x=window(e),z=summarize(x);
+        if(z.actualComplete&&z.qty>0){
+            if(!actual){actual={...z,end:e};continue;}
+            if(!actualPrevious&&e<=shift(actual.end,-7)){actualPrevious={...z,end:e};}
+            const p=x[6].settings;
+            if(p&&x.every(r=>same(r.settings,p))&&z.per>=s.target&&(!best||z.profit>best.profit))best={cap:p.cap,base:p.base,roas:p.roas,mode:p.mode,profit:z.profit,end:e,qty:z.qty};
+        }
     }
-    const recent=rows.filter(r=>r.date<=asOf&&r.logged).sort((x,y)=>y.date.localeCompare(x.date));let testSpend=0,testProfit=0,testKnown=true;
-    for(const r of recent){if(!same(r.settings,base))break;testSpend+=r.spend;if(!Number.isFinite(r.profit)||!r.valid)testKnown=false;else testProfit+=r.profit;}
-    const finish=()=>({action,reason,base:budget,cap,roas,current:base,week:a,previous:b,compare,consistent,best,testSpend,testProfit:testKnown?testProfit:null});
-    if(w.some(r=>r.logged&&r.spend>r.cap)){action='Jeda dan periksa';reason='Ada pemakaian iklan melebihi batas yang dicatat.';return finish();}
-    if(testKnown&&(testProfit<=-s.lossLimit||(testSpend>=s.maxTest&&testProfit<=0))){action='Jeda iklan';reason='Batas rugi atau batas biaya pengujian tercapai.';return finish();}
-    if(last.condition==='Saldo habis'){action='Isi saldo';reason='Saldo toko habis. Jangan naikkan batas hanya karena saldo kosong.';return finish();}
-    if(last.condition==='Tambahan tidak jalan'){action='Cek tambahan otomatis';reason='Periksa pengaturan Shopee; batas belum tentu menghambat iklan.';return finish();}
-    if(!a.complete||!consistent||a.uncertain){reason='Data tujuh hari belum lengkap, pengaturan berubah, atau tanggal pesanan belum pasti. Jangan naikkan budget dulu.';return finish();}
-    if(base.roas===null){reason='Isi Target ROAS yang benar-benar dipakai di Shopee.';return finish();}
-    if(a.spend<s.minTest||a.positiveDays<3){reason='Biaya atau hari penjualan untuk tes belum cukup.';return finish();}
-    if(a.per===null||a.per<s.target){
-        if(best&&best.cap<base.cap&&base.cap>base.base&&best.profit>a.profit){cap=Math.max(base.base,best.cap);action='Kembali ke batas sebelumnya';reason='Batas sebelumnya menghasilkan sisa lebih baik dengan pengaturan sebanding.';}
-        else if(base.cap>base.base){cap=Math.max(base.base,Math.floor(base.cap*(1-s.step/100)/1000)*1000);action='Uji turun batas harian';reason='Sisa per baju di bawah target.';}
-        else {roas=Math.round(base.roas*(1+s.step/100)*100)/100;action='Uji naik Target ROAS';reason='Sisa di bawah target; uji pengeluaran lebih selektif.';}
+    const finish=()=>({phase,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare,launchSpend,age});
+    if(launch)phase='Produk baru / pengujian';
+    else if(compare&&a.qty>b.qty&&a.cpa!==null&&b.cpa!==null&&a.cpa<=b.cpa*1.05)phase='Pertumbuhan';
+    else if(compare&&(a.qty<b.qty*.9||a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.2))phase='Penurunan';
+    if(last.logged&&last.spend>last.cap){action='Periksa batas';reason='Pemakaian melebihi batas yang dicatat; cek pengaturan marketplace.';return finish();}
+    if(last.condition==='Saldo habis'){action='Isi saldo';reason='Saldo habis, bukan alasan menaikkan anggaran.';return finish();}
+    if(last.condition==='Tambahan tidak jalan'){action='Periksa tambahan anggaran';reason='Periksa pengaturan tambahan di Shopee.';return finish();}
+    if(actual&&actual.profit<=-base.lossLimit&&actual.end>=shift(end,-14)){action='Jeda dan evaluasi';reason='Periode pencairan lengkap menunjukkan rugi melampaui batas pengujian.';return finish();}
+    if(a.complete&&a.room!==null&&a.omzet-a.hpp-a.spend< -base.lossLimit){action='Jeda dan periksa';reason='Bahkan sebelum potongan marketplace, biaya sudah melebihi ruang produk.';return finish();}
+    if(launch){
+        if(launchSpend>=base.maxTest){action='Tahan pengeluaran dan evaluasi';reason='Batas biaya pengujian produk baru tercapai. Periksa pencairan, pesanan dan iklan sebelum melanjutkan.';}
+        else{action='Lanjutkan pengujian';reason='Produk baru perlu waktu. Pertahankan anggaran dan pantau pcs serta biaya per pcs; jangan naikkan hanya karena awalnya boncos.';}
         return finish();
     }
-    if(compare&&a.early>=3&&a.serapan>=.9&&a.qty>=b.qty&&a.profit>=b.profit){
-        let proposed=Math.floor(Math.min(base.cap*(1+s.step/100),a.room,s.manualCap??Infinity)/1000)*1000;
-        if(proposed>base.cap){cap=proposed;if(base.base===base.cap)budget=proposed;action='Uji naik batas harian';reason='Batas sering habis lebih awal, penjualan dan sisa terjaga, ruang biaya masih ada.';}else reason='Batas saat ini sudah mendekati kemampuan biaya atau batas manual.';
-    }else if(compare&&a.serapan<.5&&a.qty<=b.qty&&a.profit<=b.profit&&a.room>a.spend/7){
-        // A lower ROAS can increase spend; only if even full cap fits recent margin.
-        if(a.room>=base.cap){roas=Math.round(base.roas*(1-s.step/100)*100)/100;action='Uji turun Target ROAS';reason='Penjualan lambat dan iklan sedikit terpakai. Coba buka penayangan, dengan batas tetap.';}else reason='Penayangan rendah, tetapi ruang biaya belum cukup untuk menurunkan Target ROAS.';
-    }else reason=a.early<3?'Batas belum sering menghambat iklan. Pertahankan pengaturan.':'Perlu pembanding 14 hari dan pertumbuhan yang mendukung.';
-    if(s.manualCap!==null&&cap>s.manualCap){cap=base.cap;budget=base.base;action='Tahan';reason='Saran melewati batas manual.';}
+    if(!a.complete||!consistent||a.omzet===null){reason='Data tujuh hari belum lengkap atau pengaturan berubah. Jangan menaikkan anggaran.';return finish();}
+    if(!compare){reason='Butuh pembanding tujuh hari sebelumnya yang lengkap.';return finish();}
+    if(a.qty===0&&a.spend>=base.maxTest){action='Jeda dan periksa pesanan';reason='Biaya pengujian tercapai tanpa penjualan tercatat. Pastikan impor pesanan lengkap.';return finish();}
+    if(actual&&actual.end>=shift(end,-28)&&actual.per<s.target){reason='Laba aktual terakhir belum mencapai target. Jangan naikkan anggaran.';if(actual.profit<0)action='Evaluasi penurunan anggaran';return finish();}
+    if(a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.2&&a.qty<=b.qty*1.1&&a.spend>b.spend){action='Uji kembali pengaturan sebelumnya';const prevSet=prev[6].settings;cap=Math.max(base.base,Math.min(base.cap,prevSet.cap));if(platform==='tiktok')budget=cap;reason='Biaya per pcs memburuk tanpa pertumbuhan penjualan sebanding. Uji anggaran sebelumnya; jangan ubah banyak pengaturan sekaligus.';return finish();}
+    const constrained=platform==='tiktok'?a.serapan>=.9:a.early>=3&&a.serapan>=.9;
+    if(constrained&&a.qty>=b.qty&&a.cpa!==null&&b.cpa!==null&&a.cpa<=b.cpa*1.05&&a.room>0){
+        if(!actual||actual.end<shift(end,-28)||actual.per<s.target){reason='Efisiensi membaik, tetapi laba aktual yang cukup baru belum mendukung kenaikan.';return finish();}
+        const roomPerDay=(actual.profit+actual.spend-actual.qty*s.target)/7;
+        const proposed=Math.floor(Math.min(base.cap*(1+(base.step||10)/100),roomPerDay,base.manualCap??Infinity)/1000)*1000;
+        if(proposed>base.cap){cap=proposed;if(platform==='tiktok'||base.base===base.cap)budget=proposed;action='Uji naik anggaran';reason='Batas terpakai, biaya per pcs terjaga dan periode aktual mendukung. Ubah bertahap.';return finish();}
+    }
+    reason=phase==='Pertumbuhan'?'Penjualan tumbuh dengan biaya per pcs terkendali. Pertahankan pengaturan.':'Belum ada bukti kuat untuk mengubah anggaran atau target.';
     return finish();
 }
-async function context(db,uid,channelId){
+async function context(db,uid,channelId,platform){
     const root=db.collection('settings').doc(uid); const snap=await root.get();const data=snap.data()||{};
-    const channels=(data.marketplaces||[]).filter(c=>/shopee/i.test(c.name||'')).map(c=>({id:String(c.id),name:c.name}));
+    const channels=(data.marketplaces||[]).filter(c=>(platform==='tiktok'?/tiktok|tokopedia/i:/shopee/i).test(c.name||'')).map(c=>({id:String(c.id),name:c.name}));
     const channel=channels.find(c=>c.id===text(channelId));
-    if(!channel)fail('Pilih channel Shopee yang sudah dibuat di Pengaturan.');
+    if(!channel)fail('Pilih channel marketplace yang sudah dibuat di Pengaturan.');
     const models=[...new Set((data.modelProduk||[]).map(m=>text(m.namaModel)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'));
     return {root,channel,channels,models,modelById:new Map((data.modelProduk||[]).map(m=>[String(m.id),text(m.namaModel)]))};
 }
 function modelOf(item,ctx){return ctx.modelById.get(String(item.model_id||item.modelProdukId||item.modelId||''))||ctx.models.find(m=>norm(m)===norm(item.namaModel||item.nama||item.modelName))||'';}
 async function shopeeAds({db,userId,input}){
-    const action=text(input.adsAction);
+    const action=text(input.adsAction),platform=input.platform==='tiktok'?'tiktok':'shopee';
     if(action==='channels'){
         const snap=await db.collection('settings').doc(userId).get();const d=snap.data()||{};
-        return {channels:(d.marketplaces||[]).filter(c=>/shopee/i.test(c.name||'')).map(c=>({id:String(c.id),name:c.name})),models:[...new Set((d.modelProduk||[]).map(m=>text(m.namaModel)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'))};
+        return {channels:(d.marketplaces||[]).filter(c=>(platform==='tiktok'?/tiktok|tokopedia/i:/shopee/i).test(c.name||'')).map(c=>({id:String(c.id),name:c.name})),models:[...new Set((d.modelProduk||[]).map(m=>text(m.namaModel)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'id'))};
     }
-    const ctx=await context(db,userId,input.channelId);
-    const logs=ctx.root.collection('shopee_ads_daily'), reports=ctx.root.collection('shopee_ads_income');
+    const ctx=await context(db,userId,input.channelId,platform);
+    const logs=ctx.root.collection(platform+'_ads_daily'), reports=ctx.root.collection(platform+'_ads_income');
     if(action==='import'){
         const list=input.orders;
         if(!Array.isArray(list)||!list.length||list.length>3000)fail('Gunakan ekspor maksimal 3.000 baris pesanan per file.');
@@ -110,7 +133,9 @@ async function shopeeAds({db,userId,input}){
             const net=amount(x.net,'Penghasilan',-100000000000),topup=amount(x.topup??0,'Isi saldo otomatis',-100000000000,0);
             const k=id(ctx.channel.id,orderId.toUpperCase(),release);
             if(entries.has(k))fail('Ada rincian pesanan dan tanggal pencairan ganda dalam data impor.');
-            entries.set(k,{channelId:ctx.channel.id,orderId:orderId.toUpperCase(),date,release,net,topup});sum+=net;
+            const parts=Array.isArray(x.parts)?x.parts.map(p=>({productId:text(p.productId).slice(0,100),skuId:text(p.skuId).slice(0,100),net:amount(p.net,'Penghasilan SKU',-100000000000),topup:amount(p.topup??0,'Saldo SKU',-100000000000,0)})):null;
+            if(parts&&parts.length&&parts.reduce((n,p)=>n+p.net,0)!==net)fail('Rincian SKU tidak cocok dengan total pesanan.');
+            entries.set(k,{channelId:ctx.channel.id,orderId:orderId.toUpperCase(),date,release,net,topup,parts:parts||[]});sum+=net;
         }
         if(sum!==total)fail('Jumlah rincian tidak sama dengan Summary. Impor dibatalkan.');
         const refs=[...entries].map(([k,v])=>({ref:reports.doc(k),v}));
@@ -120,10 +145,10 @@ async function shopeeAds({db,userId,input}){
     }
     const model=text(input.model);
     if(!ctx.models.includes(model))fail('Pilih model yang tersedia di Pengaturan.');
-    const date=dayKey(input.date);const yesterday=shift(dayKey(new Date()),-1);
-    if(!date||date>yesterday)fail('Pilih tanggal yang sudah selesai (maksimal kemarin).');
+    const date=dayKey(input.date);const today=dayKey(new Date());
+    if(!date||date>today)fail('Pilih tanggal hari ini atau sebelumnya.');
     if(action==='save'){
-        const s=settings(input.settings);
+        const s=settings({...input.settings,margin:null,...(platform==='tiktok'?{base:input.settings.cap}:{})});
         const spend=amount(input.spend,'Iklan terpakai');const condition=text(input.condition);
         if(!conditions.includes(condition))fail('Pilih kondisi iklan.');
         const record={channelId:ctx.channel.id,model,date,spend,condition,settings:s,omzet:optional(input.omzet,'Omzet'),views:optional(input.views,'Tayangan'),clicks:optional(input.clicks,'Klik'),cart:optional(input.cart,'Tambah keranjang')};
@@ -142,7 +167,7 @@ async function shopeeAds({db,userId,input}){
         const key=text(t.marketplaceOrderId).toUpperCase();if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(t);
     });
     const daily=new Map();let cumulative=0,unmatched=0,mixed=0;let marginNet=0,marginHpp=0,marginQty=0;
-    const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
+    const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
     for(const [key,txs] of grouped){
         const t=txs[0],items=t.items||[],rs=allReports.get(key)||[];
         const selected=items.filter(i=>modelOf(i,ctx)===model);
@@ -158,12 +183,26 @@ async function shopeeAds({db,userId,input}){
         const isMixed=items.some(i=>modelOf(i,ctx)!==model);
         if(returned(t)){day.unresolved=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
         cumulative+=qty;day.qty+=qty;day.hpp+=hpp;day.activeCount++;
+        for(const i of selected){if(Number.isSafeInteger(i.omzetProduk)&&i.omzetProduk>=0)day.omzet+=i.omzetProduk;else day.missingPriceQty+=Number(i.qty)||0;}
         if(!actualDate)day.proxyQty+=qty;
-        if(confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
+        if(rs.length||confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
         let net=null;
-        if(!isMixed&&rs.length&&confirmed(t))net=rs.reduce((n,r)=>n+r.net-r.topup,0);
-        else if(!isMixed&&confirmed(t)&&t.penghasilanBersihMarketplace!==null&&t.penghasilanBersihMarketplace!==undefined&&Number.isFinite(Number(t.penghasilanBersihMarketplace)))net=Number(t.penghasilanBersihMarketplace);
-        if(isMixed&&rs.length){mixed++;day.unresolved=true;}
+        if(!isMixed&&rs.length)net=rs.reduce((n,r)=>n+r.net-r.topup,0);
+        else if(isMixed&&rs.length){
+            let valid=true,total=0;
+            for(const r of rs){
+                const parts=r.parts||[];
+                if(!parts.length||parts.reduce((n,p)=>n+p.net,0)!==r.net||parts.reduce((n,p)=>n+p.topup,0)!==r.topup){valid=false;break;}
+                for(const p of parts){
+                    const matches=items.filter(i=>(p.skuId&&i.platformSkuId===p.skuId)||(p.productId&&i.platformProductId===p.productId));
+                    const names=[...new Set(matches.map(i=>modelOf(i,ctx)))];
+                    if(names.length!==1||!names[0]){valid=false;break;}
+                    if(names[0]===model)total+=p.net-p.topup;
+                }
+                if(!valid)break;
+            }
+            if(valid)net=total;else {mixed++;day.unresolved=true;}
+        }
         if(net!==null){day.actualCount++;day.actualNet+=net;if(d>=shift(date,-89)){marginQty+=qty;marginHpp+=hpp;marginNet+=net;}}
     }
     for(const k of allReports.keys())if(!grouped.has(k))unmatched++;
@@ -175,12 +214,12 @@ async function shopeeAds({db,userId,input}){
     const earliest=saved[0]?.date&&saved[0].date<start? (saved[0].date<shift(date,-365)?shift(date,-365):saved[0].date):start;
     for(const r of saved)if(r.date<earliest)active=r.settings;
     for(let d=earliest;d<=date;d=shift(d,1)){
-        const source=byDate.get(d);if(source)active=source.settings;const day=daily.get(d)||{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,proxyQty:0,unresolved:false,duplicate:false};
-        const final=day.activeCount>0&&day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0;
-        const beforeAds=final?day.actualNet-day.hpp:active.margin===null?null:day.qty*active.margin;
+        const source=byDate.get(d);if(source)active=source.settings;const day=daily.get(d)||{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false};
+        const final=day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
+        const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        rows.push({...day,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:source?.omzet??null,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        rows.push({...day,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
-    return {current,rows:rows.slice(-30),analysis:analyze(rows,current,date),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
+    return {current,rows:rows.slice(-30),analysis:analyze(rows,current,date,platform,today),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
 }
 module.exports={shopeeAds,dayKey,analyze,settings};
