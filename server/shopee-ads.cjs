@@ -228,6 +228,30 @@ async function shopeeAds({db,userId,input}){
     if(!ctx.models.includes(model))fail('Pilih model yang tersedia di Pengaturan.');
     const date=dayKey(input.date);const today=dayKey(new Date());
     if(!date||date>today)fail('Pilih tanggal hari ini atau sebelumnya.');
+    // A stable finance document ID makes posting safe across retries, tabs and devices.
+    const expenseRefFor = day => db.collection('keuangan').doc('ads_' + id(userId,platform,ctx.channel.id,model,day));
+    if(action==='post_expense'){
+        const expected=amount(input.expectedSpend,'Biaya iklan terpakai');
+        const logRef=logs.doc(id(ctx.channel.id,model,date)),expenseRef=expenseRefFor(date);
+        return db.runTransaction(async transaction=>{
+            const [logSnap,expenseSnap]=await Promise.all([transaction.get(logRef),transaction.get(expenseRef)]);
+            if(!logSnap.exists)fail('Simpan catatan iklan harian terlebih dahulu.',409);
+            const log=logSnap.data();
+            if(log.channelId!==ctx.channel.id||log.model!==model||log.date!==date)fail('Catatan iklan tidak cocok.',409);
+            const spend=amount(log.spend,'Biaya iklan terpakai');
+            if(spend!==expected)fail('Biaya iklan berubah. Muat ulang riwayat sebelum mencatat pengeluaran.',409);
+            const previous=expenseSnap.exists?expenseSnap.data():null;
+            if(previous&&(previous.userId!==userId||previous.source!=='ads_daily_expense'))fail('ID pengeluaran tidak cocok.',409);
+            if(spend===0){
+                if(previous)transaction.delete(expenseRef);
+                return {deletedExpenseId:expenseRef.id,removed:true};
+            }
+            const category='Iklan '+(platform==='tiktok'?'TikTok':'Shopee');
+            const record={id:expenseRef.id,userId,jenis:'pengeluaran',tipeBiaya:'operasional',kategori:category,kategoriId:'',jumlah:spend,amount:spend,tanggal:new Date(date+'T12:00:00+07:00'),catatan:category+' · '+ctx.channel.name+' · '+model+' · '+date+' (biaya terpakai)',source:'ads_daily_expense',channelId:ctx.channel.id,channel:ctx.channel.name,platform,model,adsDate:date,status:'aktif'};
+            transaction.set(expenseRef,record);
+            return {expense:record,already:!!previous&&previous.jumlah===spend};
+        });
+    }
     if(action==='save'){
         const s=settings({...input.settings,margin:null,...(platform==='tiktok'?{base:input.settings.cap}:{})});
         const spend=amount(input.spend,'Iklan terpakai');const condition=text(input.condition);
@@ -315,6 +339,18 @@ async function shopeeAds({db,userId,input}){
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
         rows.push({...day,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
-    return {current,rows:rows.slice(-30),trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,adsDeductionUnknown,payoutMismatch,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
+    const history=rows.slice(-30);
+    const loggedRows=history.filter(row=>row.logged);
+    if(loggedRows.length){
+        const expenseSnapshots=await db.getAll(...loggedRows.map(row=>expenseRefFor(row.date)));
+        expenseSnapshots.forEach((snapshot,i)=>{
+            const record=snapshot.exists?snapshot.data():null;
+            if(record&&record.userId===userId&&record.source==='ads_daily_expense'&&!['deleted','nonaktif','dihapus','void'].includes(statusKey(record.status))){
+                loggedRows[i].expensePosted=true;
+                loggedRows[i].expenseAmount=Number(record.jumlah);
+            }
+        });
+    }
+    return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,adsDeductionUnknown,payoutMismatch,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
 }
 module.exports={shopeeAds,dayKey,analyze,settings,summarizeTrends};

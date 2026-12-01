@@ -90,14 +90,20 @@
     </div>
     <div class="panel">
       <h3 class="font-bold">Riwayat 30 hari<button type="button" class="help-btn" aria-label="Bantuan Riwayat 30 hari" @click.stop.prevent="openHelp('history')">?</button></h3>
-      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Geser tabel ke samping untuk melihat semua kolom.</p>
+      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Geser tabel ke samping untuk melihat semua kolom. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
       <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr>
-        <th>Tanggal</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Laba aktual</th>
+        <th>Tanggal</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Laba aktual</th><th>Pengeluaran</th>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
         <td><button class="text-indigo-700 underline" @click="date=r.date">{{r.date}}</button></td>
         <td>{{count(r.orderCount)}}</td><td>{{count(r.qty)}}</td><td>{{rp(r.omzet)}}</td><td>{{r.logged?rp(r.spend):'Belum diisi'}}</td>
         <td>{{rp(r.cpo)}}</td><td>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}}</td>
         <td>{{count(r.views)}}</td><td>{{count(r.clicks)}}</td><td>{{count(r.cart)}}</td><td>{{r.logged&&r.final?rp(r.profit):'Belum lengkap'}}</td>
+        <td>
+          <span v-if="!r.logged" class="text-slate-400">—</span>
+          <span v-else-if="r.expensePosted&&r.expenseAmount===r.spend" class="text-xs font-semibold text-emerald-700">Sudah dicatat</span>
+          <span v-else-if="!r.expensePosted&&r.spend===0" class="text-xs text-slate-500">Tidak ada biaya</span>
+          <button v-else type="button" class="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 disabled:opacity-50" :disabled="busy||!subscriptionActive" @click="postExpense(r)">{{r.expensePosted?(r.spend===0?'Hapus pengeluaran':'Perbarui pengeluaran'):'Catat pengeluaran'}}</button>
+        </td>
       </tr></tbody></table></div>
     </div>
   </template>
@@ -111,10 +117,11 @@
 </section>
 </template>
 <script setup>
-/* global defineProps */
+/* global defineProps, defineEmits */
 import {ref,computed,watch,onMounted,nextTick} from 'vue';
 import {auth} from '../firebase.js';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'}});
+const emit=defineEmits(['expense-updated']);
 const brand=computed(()=>props.platform==='tiktok'?'TikTok':'Shopee');
 const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
 const today=p.year+'-'+p.month+'-'+p.day;
@@ -127,7 +134,7 @@ const trendDays=ref(7);
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
-const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model dengan dana yang belum dipotong iklan, laba aktual = dana dilepas − HPP − biaya iklan harian. Pesanan campuran atau potongan iklan yang belum diketahui ditandai belum lengkap. Catatan penghasilan lama tetap dibaca bila tersedia. Tidak ada pencatatan kas dari halaman ini."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
+const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model dengan dana yang belum dipotong iklan, laba aktual = dana dilepas − HPP − biaya iklan harian. Pesanan campuran atau potongan iklan yang belum diketahui ditandai belum lengkap. Catatan penghasilan lama tetap dibaca bila tersedia. Pencatatan biaya ke Keuangan hanya dilakukan melalui tombol Catat pengeluaran."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
   "shop": [
     "Toko",
     "Pilih toko yang ingin dievaluasi. Catatan iklan setiap toko dipisahkan."
@@ -250,7 +257,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   ],
   "save": [
     "Simpan catatan",
-    "Simpan catatan toko, model, dan tanggal terpilih. Menyimpan ulang tanggal yang sama memperbarui catatan, tidak membuat pengeluaran di Keuangan."
+    "Simpan catatan toko, model, dan tanggal terpilih. Menyimpan ulang tanggal yang sama memperbarui catatan iklan saja. Gunakan Catat pengeluaran atau Perbarui pengeluaran pada riwayat untuk membukukan biaya."
   ],
   "advice": [
     "Saran iklan",
@@ -306,6 +313,22 @@ async function load(){
 }
 watch([channel,model,date],load);
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value='';model.value='';}catch(e){error.value=e.message;}finally{busy.value=false;}});
+async function postExpense(row){
+ if(busy.value||!props.subscriptionActive||!row.logged)return;
+ const name=brand.value,shop=channels.value.find(c=>c.id===channel.value)?.name||channel.value;
+ const prompt=row.spend===0?'Hapus pengeluaran iklan yang terhubung dengan tanggal ini?':(row.expensePosted?'Perbarui':'Catat')+' biaya iklan '+name+' / '+shop+' / '+model.value+' tanggal '+row.date+' sebesar '+rp(row.spend)+' sebagai pengeluaran operasional? Pastikan biaya ini belum dicatat manual atau dipotong sebagai biaya iklan pada dana dilepas agar tidak dihitung dua kali.';
+ if(!window.confirm(prompt))return;
+ const g=generation;
+ busy.value=true;error.value='';message.value='';
+ try{
+  const result=await api('post_expense',{date:row.date,expectedSpend:row.spend});
+  emit('expense-updated',result);
+  if(g!==generation)return;
+  row.expensePosted=!result.removed;
+  row.expenseAmount=result.removed?null:row.spend;
+  message.value=result.removed?'Pengeluaran iklan dihapus.':result.already?'Pengeluaran sudah tercatat.':'Pengeluaran operasional iklan berhasil disimpan di Keuangan.';
+ }catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+}
 async function save(){if(busy.value||!props.subscriptionActive)return;busy.value=true;error.value='';message.value='';try{await api('save',form.value);await load();if(!error.value)message.value='Catatan tersimpan.';}catch(e){error.value=e.message;}finally{busy.value=false;}}
 </script>
 <style scoped>

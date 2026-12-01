@@ -20296,10 +20296,10 @@ void [
 </div>
 
 <div v-if="activePage === 'pendataan-iklan'">
-    <ShopeeAdsTracking :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
+    <ShopeeAdsTracking :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
 </div>
 <div v-if="activePage === 'pendataan-iklan-tiktok'">
-    <ShopeeAdsTracking :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
+    <ShopeeAdsTracking :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
 </div>
 
 <div v-if="activePage === 'konfirmasi-berhasil'">
