@@ -2,6 +2,7 @@
 /* eslint-disable no-unused-vars -- Legacy POS handlers remain for historical transaction screens. */
 import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import Chart from 'chart.js/auto';
+import { reportOrderState, reportDate, reportHpp, reportTransactions, reportIsActive, reportIsAdsExpense, reportIncome, reportIncomeCoverage } from './reporting.js';
 import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
@@ -566,6 +567,7 @@ productsHasMore: true,     // Flag untuk menandakan apakah masih ada data produk
 summaryData: {},
 laporanKeuanganTahun: new Date().getFullYear(),
 laporanTransaksiTahun: new Date().getFullYear(),
+    laporanTransaksiChannel: '',
 hargaHppSelectedModelName: '',
 
 roasDashboard: {
@@ -3784,51 +3786,36 @@ async function submitAddProduct() {
 
 const laporanKeuanganData = computed(() => {
     const year = Number(uiState.laporanKeuanganTahun);
-    const transactions = state.transaksi || [];
-    const records = state.keuangan || [];
+    const transactions = (state.transaksi || []).filter(tx => reportOrderState(tx) !== 'inactive');
+    const records = (state.keuangan || []).filter(reportIsActive);
     const asDate = value => value?.toDate ? value.toDate() : value instanceof Date ? value : value?.seconds ? new Date(value.seconds * 1000) : value ? new Date(value) : null;
-    const channelKey = item => String(item.channelId || item.channel || '').trim().toLowerCase();
-    const statusOf = tx => String(tx.statusPencairan || '').trim().toLowerCase().replace(/\s+/g, '');
-    const hppOf = tx => Number(tx.totalHpp) || (tx.items || []).reduce((sum, item) => sum + (Number(item.hpp) || 0) * (Number(item.qty) || 0), 0);
     const months = [];
     for (let month = 1; month <= 12; month++) {
         const monthName = new Date(year, month - 1, 1).toLocaleString('id-ID', { month: 'long' });
-        const inMonth = date => date && date.getFullYear() === year && date.getMonth() + 1 === month;
-        const payoutRecords = records.filter(record => record.isMarketplaceIncomeReport === true && inMonth(asDate(record.periodeSelesai || record.tanggal)));
-        const payoutChannels = new Set(payoutRecords.map(channelKey));
-        const periodTransactions = transactions.filter(tx => inMonth(asDate(tx.tanggalPencairan || tx.tanggalTerkirim || tx.tanggal || tx.createdAt)));
-        const confirmed = periodTransactions.filter(tx => statusOf(tx) === 'sudahcair' || tx.konfirmasiSuksesCairManual || String(tx.statusDataMarketplace || '').trim().toLowerCase() === 'cocok');
+        const inMonth = date => reportDate(date).slice(0,7) === `${year}-${String(month).padStart(2,'0')}`;
+        const payoutRecords = records.filter(record => record.isMarketplaceIncomeReport === true && inMonth(record.periodeSelesai || record.tanggal));
+        const periodTransactions = transactions.filter(tx => inMonth(tx.tanggalPencairan || tx.tanggalTerkirim || tx.tanggal || tx.createdAt));
+        const confirmed = periodTransactions.filter(tx => reportOrderState(tx) === 'settled');
         const aggregatePayout = payoutRecords.reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount ?? record.nominal) || 0), 0);
-        const perOrderIncome = confirmed.reduce((sum, tx) => {
-            if (tx.konfirmasiSuksesCairManual || payoutChannels.has(channelKey(tx))) return sum;
-            return sum + (Number(tx.penghasilanBersihMarketplace) || (Object.prototype.hasOwnProperty.call(tx, 'statusDataMarketplace') ? 0 : Math.max(0, (Number(tx.total) || 0) - (Number(tx.biaya?.total ?? tx.totalBiaya) || 0))));
-        }, 0);
+        const uncovered = confirmed.filter(tx => !payoutRecords.some(record => reportIncomeCoverage(tx, record)));
+        const perOrderIncome = uncovered.reduce((sum, tx) => sum + (reportIncome(tx) ?? 0), 0);
         const payoutAmount = aggregatePayout + perOrderIncome;
-        const soldHpp = confirmed.reduce((sum, tx) => sum + hppOf(tx), 0);
+        const soldHpp = confirmed.reduce((sum, tx) => sum + reportHpp(tx), 0);
         const transactionFees = confirmed.reduce((sum, tx) => sum + (Number(tx.biaya?.total ?? tx.totalBiaya) || 0), 0);
-        const expenses = records.filter(record => inMonth(asDate(record.tanggal)) && (record.jenis === 'pengeluaran' || record.jenis === 'biaya'));
+        const expenses = records.filter(record => inMonth(record.tanggal) && (record.jenis === 'pengeluaran' || record.jenis === 'biaya'));
         const profitDistributions = records.filter(record =>
             record.isProfitDistribution === true &&
             Number(record.periodeLabaTahun || asDate(record.tanggal)?.getFullYear()) === year &&
             Number(record.periodeLabaBulan || (asDate(record.tanggal)?.getMonth() + 1)) === month
         );
-        const distributedProfit = profitDistributions.reduce((sum, record) => sum + (Number(record.jumlah) || 0), 0);
+        const distributedProfit = profitDistributions.reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
         const excludeFromOperatingProfit = record => record.excludeFromProfitCalculation === true || record.isCapitalPartnershipTransfer === true || record.isProfitDistribution === true;
-        const productionCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) === 'produksi').reduce((sum, record) => sum + (Number(record.jumlah) || 0), 0);
-        const operatingCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) !== 'produksi').reduce((sum, record) => sum + (Number(record.jumlah) || 0), 0);
-        const isCoveredByPayout = (tx, record) => {
-            if (channelKey(record) !== channelKey(tx)) return false;
-            const date = asDate(tx.tanggalPencairan || tx.tanggalTerkirim || tx.tanggal || tx.createdAt);
-            const dateKey = date ? date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') : '';
-            const start = String(record.periodeMulai || '').slice(0, 10);
-            const end = String(record.periodeSelesai || '').slice(0, 10);
-            return !!dateKey && !!start && !!end && dateKey >= start && dateKey <= end;
-        };
-        const missingSummary = periodTransactions.some(tx =>
-            tx.konfirmasiSuksesCairManual && !payoutRecords.some(record => isCoveredByPayout(tx, record))
-        );
+        const productionCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) === 'produksi').reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
+        const operatingCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) !== 'produksi').reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
+        const advertisingCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) !== 'produksi' && reportIsAdsExpense(record)).reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
+        const missingSummary = uncovered.some(tx => reportIncome(tx) === null);
         const netProfit = missingSummary ? null : payoutAmount - soldHpp - operatingCosts;
-        months.push({monthName,payoutAmount,soldHpp,transactionFees,productionCosts,operatingCosts,distributedProfit,netProfit,undistributedProfit:netProfit===null?null:netProfit-distributedProfit,missingSummary});
+        months.push({monthName,payoutAmount,soldHpp,transactionFees,productionCosts,operatingCosts,advertisingCosts,distributedProfit,netProfit,undistributedProfit:netProfit===null?null:netProfit-distributedProfit,missingSummary});
     }
     const yearlyTotals = {
         payoutAmount: months.reduce((sum,item)=>sum+item.payoutAmount,0),
@@ -3836,6 +3823,7 @@ const laporanKeuanganData = computed(() => {
         transactionFees: months.reduce((sum,item)=>sum+item.transactionFees,0),
         productionCosts: months.reduce((sum,item)=>sum+item.productionCosts,0),
         operatingCosts: months.reduce((sum,item)=>sum+item.operatingCosts,0),
+        advertisingCosts: months.reduce((sum,item)=>sum+item.advertisingCosts,0),
         netProfit: months.some(item=>item.missingSummary)?null:months.reduce((sum,item)=>sum+item.netProfit,0),
         missingSummary: months.some(item=>item.missingSummary),
         distributedProfit: months.reduce((sum,item)=>sum+item.distributedProfit,0),
@@ -3906,22 +3894,40 @@ async function saveProfitDistribution() {
 
 const laporanTransaksiData = computed(() => {
     const year = Number(uiState.laporanTransaksiTahun);
-    const all = state.transaksi || [];
-    const asDate = value => value?.toDate ? value.toDate() : value instanceof Date ? value : value?.seconds ? new Date(value.seconds * 1000) : value ? new Date(value) : null;
-    const qtyOf = tx => (tx.items || []).reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
-    const hppOf = tx => Number(tx.totalHpp) || (tx.items || []).reduce((sum, item) => sum + (Number(item.hpp) || 0) * (Number(item.qty) || 0), 0);
-    const statusOf = tx => String(tx.statusPencairan || '').trim().toLowerCase().replace(/\s+/g, '');
-    const months = [];
-    for (let month=1; month<=12; month++) {
-        const monthName = new Date(year,month-1,1).toLocaleString('id-ID',{month:'long'});
-        const rows = all.filter(tx => { const date=asDate(tx.tanggalTerkirim||tx.tanggal||tx.createdAt); return date&&date.getFullYear()===year&&date.getMonth()+1===month; });
-        const successful = rows.filter(tx => statusOf(tx)==='sudahcair' || ['cocok','id_sukses_terkonfirmasi'].includes(String(tx.statusDataMarketplace||'').toLowerCase()));
-        const pending = rows.filter(tx => !['sudahcair','retur/pengembalian','retur','baranghilang'].includes(statusOf(tx)));
-        months.push({monthName,totalOrders:rows.length,totalQty:rows.reduce((sum,tx)=>sum+qtyOf(tx),0),totalHpp:rows.reduce((sum,tx)=>sum+hppOf(tx),0),successfulOrders:successful.length,pendingOrders:pending.length});
-    }
-    const yearlyTotals={totalOrders:months.reduce((sum,item)=>sum+item.totalOrders,0),totalQty:months.reduce((sum,item)=>sum+item.totalQty,0),totalHpp:months.reduce((sum,item)=>sum+item.totalHpp,0),successfulOrders:months.reduce((sum,item)=>sum+item.successfulOrders,0),pendingOrders:months.reduce((sum,item)=>sum+item.pendingOrders,0)};
+    const all = (state.transaksi || []).filter(tx => !uiState.laporanTransaksiChannel || String(tx.channelId || tx.channel || '') === uiState.laporanTransaksiChannel);
+    const months = Array.from({length:12}, (_, index) => {
+        const prefix = year + '-' + String(index+1).padStart(2,'0');
+        const rows = all.filter(tx => reportDate(tx.tanggalTerkirim || tx.tanggal || tx.createdAt).slice(0,7) === prefix);
+        return {monthName:new Date(year,index,1).toLocaleString('id-ID',{month:'long'}),...reportTransactions(rows)};
+    });
+    const yearlyTotals=reportTransactions(all.filter(tx => reportDate(tx.tanggalTerkirim || tx.tanggal || tx.createdAt).slice(0,4) === String(year)));
     return {months,yearlyTotals};
 });
+const laporanTransaksiChannels = computed(() => {
+    const map = new Map();
+    for(const tx of state.transaksi || []) {
+        const key=String(tx.channelId || tx.channel || '');
+        if(key&&!map.has(key))map.set(key, (state.settings.marketplaces || []).find(c=>String(c.id)===key)?.name || tx.channel || key);
+    }
+    return [...map].map(([id,name])=>({id,name}));
+});
+
+const reportAds = ref({loading:false,error:'',months:[]});
+let reportAdsGeneration=0;
+watch([activePage, currentUser, () => uiState.laporanKeuanganTahun], async ([page,user,year]) => {
+    const generation=++reportAdsGeneration;
+    reportAds.value={loading:false,error:'',months:[]};
+    if(page!=='laporan-keuangan'||!user?.uid)return;
+    if(!Number.isInteger(Number(year))||Number(year)<2000||Number(year)>2100)return;
+    reportAds.value.loading=true;
+    try{
+        const token=await user.getIdToken();
+        const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'report_ads_summary',year:Number(year)})});
+        const result=await response.json();
+        if(!response.ok)throw Error(result.message||'Gagal membaca pendataan iklan.');
+        if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',months:result.months||[]};
+    }catch(e){if(generation===reportAdsGeneration)reportAds.value={loading:false,error:e.message||'Pendataan iklan belum dapat dibaca.',months:[]};}
+}, {immediate:true});
 
 const roasResults = computed(() => {
     const { hargaJual, modalProduk, biayaPacking, biayaAdminMarketplace } = uiState.roasCalculator;
@@ -21610,9 +21616,9 @@ SKU-BAJU-PUTIH-S"
 
 <div v-if="activePage === 'laporan-transaksi'" class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-100 p-4 sm:p-8">
 <div v-if="isLaporanTransaksiLocked" class="mx-auto mt-16 max-w-sm rounded-2xl border bg-white p-8 text-center shadow-xl"><h3 class="text-xl font-bold">Halaman Terkunci</h3><p class="my-3 text-sm text-slate-600">Masukkan PIN keamanan Anda untuk membuka.</p><form @submit.prevent="unlockLaporanTransaksi"><input type="password" v-model="uiState.laporanTransaksiPinInput" placeholder="••••" class="w-full rounded-md border p-2 text-center text-lg"><p v-if="uiState.laporanTransaksiPinError" class="my-2 text-xs text-red-600">{{ uiState.laporanTransaksiPinError }}</p><button type="submit" class="mt-2 w-full rounded-lg bg-indigo-600 py-2.5 font-bold text-white">Buka</button></form></div>
-<div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Operasional</p><h2 class="text-3xl font-bold">Laporan Transaksi</h2><p class="mt-1 text-sm text-slate-600">Ringkasan pesanan berdasarkan tanggal terkirim. Total pencairan marketplace ada di Laporan Keuangan.</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanTransaksiTahun" class="ml-2 w-28 rounded-md border p-2"></label></header>
-<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[760px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-4">Bulan</th><th class="p-4 text-right">Pesanan diproses</th><th class="p-4 text-right">Qty tercatat</th><th class="p-4 text-right">HPP transaksi</th><th class="p-4 text-right">Dana dikonfirmasi</th><th class="p-4 text-right">Belum selesai</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanTransaksiData.months" :key="month.monthName"><td class="p-4 font-semibold capitalize">{{ month.monthName }}</td><td class="p-4 text-right">{{ formatNumber(month.totalOrders) }}</td><td class="p-4 text-right">{{ formatNumber(month.totalQty) }} pcs</td><td class="p-4 text-right">{{ formatCurrency(month.totalHpp) }}</td><td class="p-4 text-right text-emerald-700">{{ formatNumber(month.successfulOrders) }}</td><td class="p-4 text-right text-amber-700">{{ formatNumber(month.pendingOrders) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-4">TOTAL {{ uiState.laporanTransaksiTahun }}</td><td class="p-4 text-right">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalOrders) }}</td><td class="p-4 text-right">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalQty) }} pcs</td><td class="p-4 text-right">{{ formatCurrency(laporanTransaksiData.yearlyTotals.totalHpp) }}</td><td class="p-4 text-right">{{ formatNumber(laporanTransaksiData.yearlyTotals.successfulOrders) }}</td><td class="p-4 text-right">{{ formatNumber(laporanTransaksiData.yearlyTotals.pendingOrders) }}</td></tr></tfoot></table></div>
-<p class="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-900">Transaksi tetap tersimpan setelah antrean scan dibersihkan. Ringkasan ini menghitung data operasional dan HPP; total dana marketplace tidak dibagi ke setiap pesanan.</p></div></div>
+<div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Operasional</p><h2 class="text-3xl font-bold">Laporan Transaksi</h2><p class="mt-1 text-sm text-slate-600">Ringkasan berdasarkan tanggal terkirim; status mengikuti hasil pencairan, retur, barang hilang, atau pembatalan. Omzet dari harga yang tersimpan saat impor (bukan dana cair).</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanTransaksiTahun" class="ml-2 w-28 rounded-md border p-2"></label><label class="text-sm font-medium">Toko <select v-model="uiState.laporanTransaksiChannel" class="ml-2 max-w-[220px] rounded-md border p-2"><option value="">Semua toko</option><option v-for="c in laporanTransaksiChannels" :key="c.id" :value="c.id">{{ c.name }}</option></select></label></header>
+<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[1150px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">Bulan</th><th class="p-3 text-right whitespace-nowrap">Pesanan tercatat</th><th class="p-3 text-right whitespace-nowrap">Pcs aktif</th><th class="p-3 text-right whitespace-nowrap">Omzet tercatat</th><th class="p-3 text-right whitespace-nowrap">HPP aktif</th><th class="p-3 text-right whitespace-nowrap">Sudah cair</th><th class="p-3 text-right whitespace-nowrap">Belum cair</th><th class="p-3 text-right whitespace-nowrap">HPP belum tuntas</th><th class="p-3 text-right whitespace-nowrap">Retur</th><th class="p-3 text-right whitespace-nowrap">Hilang</th><th class="p-3 text-right whitespace-nowrap">Batal</th><th class="p-3 text-right whitespace-nowrap">Perlu cek</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanTransaksiData.months" :key="month.monthName"><td class="p-3 font-semibold capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.omzet) }}<span v-if="month.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(month.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.reviewOrders) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-3 whitespace-nowrap">TOTAL {{ uiState.laporanTransaksiTahun }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.omzet) }}<span v-if="laporanTransaksiData.yearlyTotals.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(laporanTransaksiData.yearlyTotals.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.reviewOrders) }}</td></tr></tfoot></table></div>
+<p class="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-900">Retur, barang hilang, dan pembatalan tetap terlihat sebagai status terpisah; tidak ikut omzet, pcs, atau HPP aktif. HPP belum tuntas mencakup pesanan belum cair dan perlu pemeriksaan, bukan dana yang pasti akan diterima. Harga yang belum tercatat tidak dianggap omzet nol.</p></div></div>
 
 <div v-if="activePage === 'roas-dashboard'" class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-blue-100 p-4 sm:p-8">
     <div class="max-w-7xl mx-auto animate-fade-in-up">
@@ -21916,16 +21922,22 @@ SKU-BAJU-PUTIH-S"
 <div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Keuangan</p><h2 class="text-3xl font-bold">Laporan Keuangan</h2><p class="mt-1 text-sm text-slate-600">Pencairan marketplace dicatat satu kali per toko/periode; HPP dihitung dari pesanan yang berhasil dikonfirmasi.</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanKeuanganTahun" class="ml-2 w-28 rounded-md border p-2"></label></header>
 <section class="grid gap-4 md:grid-cols-3">
 <article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Dana dilepas</p><p class="mt-1 text-xl font-bold">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</p></article>
-<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba/rugi setelah HPP dan biaya</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
-<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba periode yang masih tersimpan</p><p class="mt-1 text-xl font-bold text-indigo-700">{{ laporanKeuanganData.yearlyTotals.undistributedProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.undistributedProfit) }}</p><p class="mt-1 text-xs leading-5 text-slate-500">Laba bersih tahun ini dikurangi pembayaran bagi hasil yang sudah dicatat. Sisanya masih berada di usaha; sisa bagian pemodal dan pengelola terlihat di halaman Modal &amp; Bagi Hasil.</p></article>
+<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba/rugi menurut pembukuan</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
+<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Sisa laba menurut pembukuan</p><p class="mt-1 text-xl font-bold text-indigo-700">{{ laporanKeuanganData.yearlyTotals.undistributedProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.undistributedProfit) }}</p><p class="mt-1 text-xs leading-5 text-slate-500">Laba bersih tahun ini dikurangi pembayaran bagi hasil yang sudah dicatat. Sisanya masih berada di usaha; sisa bagian pemodal dan pengelola terlihat di halaman Modal &amp; Bagi Hasil.</p></article>
 </section>
+<section class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+<h3 class="font-bold text-slate-900">Pemeriksaan biaya iklan aktual</h3><p class="mt-1 text-sm text-slate-600">Bandingkan biaya iklan terpakai Shopee dan TikTok (tanggal iklan) dengan biaya iklan yang sudah dicatat di Keuangan. Pendataan Iklan tidak membuat pengeluaran baru dan angka pembanding tidak dipotong otomatis, agar iklan yang telah mengurangi dana dilepas atau telah dibukukan tidak dihitung dua kali. Top-up saldo bukan biaya iklan terpakai.</p>
+<p v-if="reportAds.loading" class="mt-3 text-sm text-slate-500">Membaca catatan iklan...</p>
+<p v-else-if="reportAds.error" class="mt-3 text-sm text-amber-800">{{ reportAds.error }} — pemeriksaan biaya iklan belum lengkap.</p>
+<div v-else class="mt-3 overflow-x-auto"><table class="w-full min-w-[560px] text-sm"><thead><tr class="bg-slate-50"><th class="p-3 text-left">Bulan</th><th class="p-3 text-right">Shopee terpakai</th><th class="p-3 text-right">TikTok terpakai</th><th class="p-3 text-right">Iklan di Keuangan</th></tr></thead><tbody><tr v-for="(month,i) in laporanKeuanganData.months" :key="month.monthName" class="border-b"><td class="p-3 capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.shopeeCount ? formatCurrency(reportAds.months[i].shopee) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.tiktokCount ? formatCurrency(reportAds.months[i].tiktok) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.advertisingCosts) }}</td></tr></tbody></table></div>
+<p class="mt-2 text-xs text-amber-800">Periksa potongan iklan pada dana dilepas dan biaya iklan di pembukuan sebelum tutup bulan atau pembagian laba. Tidak adanya catatan iklan bukan bukti biaya Rp0.</p></section>
 <section class="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5">
 <h3 class="font-bold text-slate-900">Catat bagi hasil dan pengembalian modal</h3>
 <p class="mt-1 text-sm text-slate-600">Gunakan halaman Modal &amp; Bagi Hasil agar setiap pembayaran tertaut ke periode, laba, persentase kesepakatan, dan nominal yang benar-benar dibayarkan. Pembayaran modal dan bagi hasil tidak mengubah laba usaha.</p>
 <button type="button" @click="changePage('investasi')" class="mt-3 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white">Buka Modal &amp; Bagi Hasil</button>
 </section>
-<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[720px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-4">Bulan</th><th class="p-4 text-right">Total pencairan marketplace</th><th class="p-4 text-right">HPP pesanan berhasil</th><th class="p-4 text-right">Biaya operasional</th><th class="p-4 text-right">Laba setelah HPP & biaya</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanKeuanganData.months" :key="month.monthName"><td class="p-4 font-semibold capitalize">{{ month.monthName }}</td><td class="p-4 text-right">{{ formatCurrency(month.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.operatingCosts) }}</td><td class="p-4 text-right font-bold" :class="month.netProfit===null?'text-amber-700':month.netProfit>=0?'text-emerald-700':'text-red-700'">{{ month.netProfit===null?'Lengkapi total pencairan':formatCurrency(month.netProfit) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-4">TOTAL {{ uiState.laporanKeuanganTahun }}</td><td class="p-4 text-right">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.operatingCosts) }}</td><td class="p-4 text-right">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi total pencairan':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</td></tr></tfoot></table></div>
-<p class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Masukkan total dana dilepas dari ringkasan marketplace di halaman Impor Pesanan Terkirim. Jika total pencairan belum dicatat, laba ditampilkan sebagai belum lengkap agar tidak keliru dianggap Rp0.</p></div></div>
+<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[720px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-4">Bulan</th><th class="p-4 text-right">Total pencairan marketplace</th><th class="p-4 text-right">HPP pesanan berhasil</th><th class="p-4 text-right">Operasional (termasuk iklan tercatat)</th><th class="p-4 text-right">Laba menurut pembukuan</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanKeuanganData.months" :key="month.monthName"><td class="p-4 font-semibold capitalize">{{ month.monthName }}</td><td class="p-4 text-right">{{ formatCurrency(month.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.operatingCosts) }}</td><td class="p-4 text-right font-bold" :class="month.netProfit===null?'text-amber-700':month.netProfit>=0?'text-emerald-700':'text-red-700'">{{ month.netProfit===null?'Lengkapi data pencairan':formatCurrency(month.netProfit) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-4">TOTAL {{ uiState.laporanKeuanganTahun }}</td><td class="p-4 text-right">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.operatingCosts) }}</td><td class="p-4 text-right">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data pencairan':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</td></tr></tfoot></table></div>
+<p class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Dana dari Konfirmasi Pesanan Berhasil dihitung satu kali; jika rincian per pesanan telah tercakup dalam ringkasan pencairan, tidak ditambahkan ulang. Laba menurut pembukuan belum final apabila biaya iklan aktual, retur, atau pengeluaran lain belum direkonsiliasi. Pembelian produksi yang telah masuk HPP tidak dipotong ulang.</p></div></div>
 
 <div v-if="activePage === 'statistik-penjualan'" class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
 
