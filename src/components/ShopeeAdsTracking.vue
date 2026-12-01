@@ -11,12 +11,13 @@
   <p v-if="busy" role="status">Memuat…</p>
   <p v-else-if="!channels.length">Tambahkan channel {{brand}} di Pengaturan.</p>
   <p v-else-if="!models.length">Tambahkan model produk di Pengaturan.</p>
+  <p v-else-if="!channel||!model" class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">Pilih toko dan model terlebih dahulu untuk melihat catatan dan evaluasi iklan.</p>
   <template v-if="data">
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <article class="panel"><small>Total pcs kumulatif</small><strong>{{Number(data.cumulative||0).toLocaleString('id-ID')}} pcs</strong></article>
-      <article class="panel"><small>Pcs tanggal ini</small><strong>{{day.qty}}</strong><small>{{day.pendingQty}} belum cair · {{day.settledQty}} cair</small></article>
+      <article class="panel"><small>Pcs tanggal ini</small><strong>{{day.qty}}</strong><small>{{count(day.orderCount)}} pesanan · {{day.pendingQty}} pcs belum cair · {{day.settledQty}} pcs cair</small></article>
       <article class="panel"><small>Omzet produk</small><strong>{{rp(day.omzet)}}</strong><small>HPP {{rp(day.hpp)}}</small></article>
-      <article class="panel"><small>Biaya iklan / pcs</small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}</small></article>
+      <article class="panel"><small>Biaya iklan / pcs</small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}</small><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}</small></article>
     </div>
     <p class="text-xs text-slate-500">Omzet setelah diskon produk, sebelum voucher pesanan dan biaya marketplace. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
     <p v-if="day.proxyQty||day.unresolved||day.missingPriceQty" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ada data tanggal, retur, harga atau rincian penghasilan yang belum lengkap. Jangan anggap omzet/laba kosong sebagai nol.</p>
@@ -52,7 +53,7 @@
         <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(data.analysis.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(data.analysis.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
         <h4 class="font-semibold">Perbandingan 7 hari</h4>
-        <div v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pcs {{rp(w.cpa)}}</p><p>{{w.complete?'Data catatan lengkap':'Data belum lengkap'}}</p></div>
+        <div v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{count(w.orders)}} pesanan · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pesanan {{rp(w.cpo)}} · biaya/pcs {{rp(w.cpa)}}</p><p>{{w.complete?'Data catatan lengkap':'Data belum lengkap'}}</p></div>
       </div>
     </div>
     <div class="panel space-y-3">
@@ -67,7 +68,18 @@
         <p class="text-sm mt-2">{{data.reportCount}} rincian tersimpan · {{data.unmatched}} ID belum cocok · {{data.mixed}} pesanan campuran belum cocok untuk model ini.</p>
       </details>
     </div>
-    <div class="panel"><h3 class="font-bold">Riwayat 30 hari</h3><div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th>Tanggal</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pcs</th><th>Laba aktual</th></tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date"><td><button class="text-indigo-700 underline" @click="date=r.date">{{r.date}}</button></td><td>{{r.qty}}</td><td>{{rp(r.omzet)}}</td><td>{{r.logged?rp(r.spend):'Belum diisi'}}</td><td>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}}</td><td>{{r.logged&&r.final?rp(r.profit):'Belum lengkap'}}</td></tr></tbody></table></div></div>
+    <div class="panel">
+      <h3 class="font-bold">Riwayat 30 hari</h3>
+      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Geser tabel ke samping untuk melihat semua kolom.</p>
+      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr>
+        <th>Tanggal</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Laba aktual</th>
+      </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
+        <td><button class="text-indigo-700 underline" @click="date=r.date">{{r.date}}</button></td>
+        <td>{{count(r.orderCount)}}</td><td>{{count(r.qty)}}</td><td>{{rp(r.omzet)}}</td><td>{{r.logged?rp(r.spend):'Belum diisi'}}</td>
+        <td>{{rp(r.cpo)}}</td><td>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}}</td>
+        <td>{{count(r.views)}}</td><td>{{count(r.clicks)}}</td><td>{{count(r.cart)}}</td><td>{{r.logged&&r.final?rp(r.profit):'Belum lengkap'}}</td>
+      </tr></tbody></table></div>
+    </div>
   </template>
 </section>
 </template>
@@ -84,6 +96,7 @@ const channels=ref([]),models=ref([]),channel=ref(''),model=ref(''),date=ref(tod
 const form=ref({settings:{},spend:'',condition:''});
 const day=computed(()=>data.value?.rows.find(r=>r.date===date.value)||{});
 const rp=v=>v===null||v===undefined?'—':'Rp'+Math.round(v).toLocaleString('id-ID');
+const count=v=>v===null||v===undefined?'—':Number(v).toLocaleString('id-ID');
 let generation=0;
 async function api(action,extra={}){
  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
@@ -96,7 +109,7 @@ async function load(){
  busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],load);
-onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels[0]?.id||'';model.value=r.models[0]||'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
+onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value='';model.value='';}catch(e){error.value=e.message;}finally{busy.value=false;}});
 async function save(){if(busy.value||!props.subscriptionActive)return;busy.value=true;error.value='';message.value='';try{await api('save',form.value);await load();if(!error.value)message.value='Catatan tersimpan.';}catch(e){error.value=e.message;}finally{busy.value=false;}}
 const norm=v=>String(v??'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const num=v=>typeof v==='number'?v:/^-?\d+$/.test(String(v).trim())?Number(v):NaN;
