@@ -22,7 +22,7 @@ const COLUMNS = {
     shopee: {
         orderId: ['No. Pesanan', 'ID Pesanan'], status: ['Status Pesanan'], sku: ['Nomor Referensi SKU', 'Seller SKU'],
         variation: ['Nama Variasi'], qty: ['Jumlah'], tracking: ['No. Resi'], package: ['ID Paket'],
-        name: ['Nama Produk'], created: ['Waktu Pesanan Dibuat'], cancelled: ['Status Pembatalan/ Pengembalian']
+        name: ['Nama Produk'], unitPrice: ['Harga Setelah Diskon', 'Harga Satuan Setelah Diskon'], created: ['Waktu Pesanan Dibuat'], cancelled: ['Status Pembatalan/ Pengembalian']
     },
     tiktok: {
         orderId: ['Order ID'], status: ['Order Status'], sku: ['Seller SKU'], skuId: ['SKU ID'],
@@ -61,6 +61,15 @@ export function findDispatchSheets(workbook, XLSX, platform) {
     return result;
 }
 
+// This is line-level product revenue after product discount, before order-wide vouchers/fees.
+// Never use the repeated order-level total payment as a SKU price.
+export function dispatchUnitPrice(value) {
+    if(value===null||value===undefined||String(value).trim()==='') return null;
+    if(typeof value==='number') return Number.isSafeInteger(value)&&value>=0?value:null;
+    const raw=String(value).trim().replace(/^Rp\s*/i,'');
+    const normalized=/^\d{1,3}(?:\.\d{3})+$/.test(raw)?raw.replace(/\./g,''):/^\d{1,3}(?:,\d{3})+$/.test(raw)?raw.replace(/,/g,''):raw;
+    return /^\d+$/.test(normalized)&&Number.isSafeInteger(Number(normalized))?Number(normalized):null;
+}
 export function parseDispatchSheet(sheet, platform) {
     const grouped = new Map();
     const warnings = [];
@@ -95,7 +104,9 @@ export function parseDispatchSheet(sheet, platform) {
         const platformSkuId = dispatchText(cell(row, 'skuId'));
         const identity = JSON.stringify([dispatchKey(sellerSku), dispatchKey(platformSkuId), dispatchKey(variation)]);
         const occurrence = order.items.filter(item => item.identity === identity).length;
-        const item = { key: identity + ':' + occurrence, identity, rowNumber, sellerSku, platformSkuId,
+        const unitPrice=dispatchUnitPrice(cell(row,'unitPrice'));
+        const lineRevenue=unitPrice!==null&&Number.isSafeInteger(qty)&&qty>0&&Number.isSafeInteger(unitPrice*qty)?unitPrice*qty:null;
+        const item = { key: identity + ':' + occurrence, identity, rowNumber, sellerSku, platformSkuId, unitPrice, lineRevenue,
             name: dispatchText(cell(row, 'name')), variation, color: dimensions[0] || '', size: dimensions.slice(1).join(', '), qty: Number.isSafeInteger(qty) && qty > 0 ? qty : 0, issues: [] };
         if (!item.qty) item.issues.push('Jumlah pcs harus bilangan bulat lebih dari nol (baris ' + rowNumber + ').');
         if (!item.sellerSku) item.issues.push('SKU penjual kosong (baris ' + rowNumber + ').');
@@ -146,6 +157,16 @@ export function resolveDispatchOrders(orders, products, models = [], overrides =
     });
 }
 
+export function dispatchModelGroups(orders) {
+    const groups=new Map();
+    for(const order of orders||[]) for(const item of order.items||[]) {
+        const model=item.product?.modelName||'Belum cocok';
+        if(!groups.has(model))groups.set(model,{model,orderIds:new Set(),qty:0,hpp:0,omzet:0,missingQty:0});
+        const g=groups.get(model);g.orderIds.add(order.orderId);g.qty+=item.qty;g.hpp+=(item.product?.hpp||0)*item.qty;
+        if(Number.isSafeInteger(item.lineRevenue)&&item.lineRevenue>=0)g.omzet+=item.lineRevenue;else g.missingQty+=item.qty;
+    }
+    return [...groups.values()].map(g=>({...g,orders:g.orderIds.size,orderIds:[...g.orderIds]})).sort((a,b)=>a.model.localeCompare(b.model,'id'));
+}
 export function searchDispatchOrders(orders, query) {
     const key = dispatchKey(query);
     if (key.length < 3) return [];
