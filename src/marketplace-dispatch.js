@@ -21,11 +21,11 @@ export function dispatchSize(value) {
 const COLUMNS = {
     shopee: {
         orderId: ['No. Pesanan', 'ID Pesanan'], status: ['Status Pesanan'], sku: ['Nomor Referensi SKU', 'Seller SKU', 'SKU'],
-        variation: ['Nama Variasi'], qty: ['Jumlah'], tracking: ['No. Resi','Nomor Resi'], package: ['ID Paket'],
+        variation: ['Nama Variasi'], skuId: ['ID SKU','SKU ID'], qty: ['Jumlah'], tracking: ['No. Resi','Nomor Resi'], package: ['ID Paket'],
         name: ['Nama Produk'], unitPrice: ['Harga Setelah Diskon', 'Harga Satuan Setelah Diskon','Harga Jual Satuan'], lineRevenue:['Omzet Produk'], productId:['ID Produk','Product ID'], created: ['Waktu Pesanan Dibuat','Tanggal Pesanan'], cancelled: ['Status Pembatalan/ Pengembalian','Status Retur/Batal']
     },
     tiktok: {
-        orderId: ['Order ID','ID Pesanan'], status: ['Order Status','Status Pesanan'], sku: ['Seller SKU','SKU'], skuId: ['SKU ID'],
+        orderId: ['Order ID','ID Pesanan'], status: ['Order Status','Status Pesanan'], sku: ['Seller SKU','SKU'], skuId: ['SKU ID','ID SKU'],
         variation: ['Variation','Nama Variasi'], qty: ['Quantity','Jumlah'], tracking: ['Tracking ID','Nomor Resi'], package: ['Package ID','ID Paket'],
         name: ['Product Name','Nama Produk'], created: ['Created Time','Tanggal Pesanan'], cancelled: ['Cancelation/Return Type', 'Cancellation/Return Type','Status Retur/Batal'], unitPrice:['Harga Jual Satuan'], lineRevenue:['SKU Subtotal After Discount','Subtotal SKU Setelah Diskon','Omzet Produk'], productId:['Product ID','ID Produk']
     }
@@ -39,26 +39,52 @@ function headerMap(row, platform) {
     ));
 }
 
+const TEMPLATE_MARKERS={fashionosshopee:'shopee',fashionostiktok:'tiktok'};
+const templateMarker=table=>TEMPLATE_MARKERS[dispatchKey(table[0]?.[0])]||'';
 export function findDispatchSheets(workbook, XLSX, platform) {
     if (!COLUMNS[platform]) throw new Error('Platform impor tidak dikenal.');
-    const result = [];
-    for (const name of workbook.SheetNames || []) {
-        const table = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '', raw: true });
-        const headerIndex = table.slice(0, 20).findIndex(row => {
-            const map = headerMap(row, platform);
-            return ['orderId', 'status', 'sku', 'qty', 'variation'].every(field => map[field] !== undefined);
+    const sheets=(workbook.SheetNames||[]).map(name=>({name,table:XLSX.utils.sheet_to_json(workbook.Sheets[name],{header:1,defval:'',raw:true})}));
+    const template=sheets.some(s=>templateMarker(s.table));
+    const result=[];
+    for(const {name,table} of sheets){
+        const marker=templateMarker(table);
+        if(template&&marker!==platform)continue;
+        const headerIndex=table.slice(0,20).findIndex(row=>{
+            const map=headerMap(row,platform);
+            return ['orderId','status','sku','qty','variation'].every(field=>map[field]!==undefined);
         });
-        if (headerIndex >= 0) result.push({ name, table, headerIndex, columns: headerMap(table[headerIndex], platform) });
+        if(headerIndex<0){
+            if(marker===platform)throw Error('Judul kolom template Fashion OS tidak lengkap. Gunakan judul asli pada baris 3.');
+            continue;
+        }
+        const columns=headerMap(table[headerIndex],platform);
+        if(marker&&(!['created','cancelled','productId','skuId','unitPrice','lineRevenue'].every(k=>columns[k]!==undefined)))throw Error('Kolom template Fashion OS berubah atau hilang. Gunakan template asli.');
+        result.push({name,table,headerIndex,columns,standard:!!marker});
     }
-    if (!result.length) {
-        const other = platform === 'shopee' ? 'tiktok' : 'shopee';
-        const wrongPlatform = (workbook.SheetNames || []).some(name => {
-            const table = XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '', raw: true });
-            return table.slice(0, 20).some(row => { const map = headerMap(row, other); return map.orderId !== undefined && map.sku !== undefined && map.qty !== undefined; });
-        });
-        throw new Error(wrongPlatform ? 'File ini memakai format ' + (other === 'shopee' ? 'Shopee' : 'TikTok') + '. Buka halaman impor yang sesuai.' : 'Kolom ID pesanan, status, SKU, variasi, dan jumlah tidak ditemukan. Gunakan file ekspor asli menu Perlu dikirim.');
+    if(template&&!result.length)throw Error('Tidak ada tab template '+(platform==='shopee'?'Shopee':'TikTok')+' dalam file. Pilih halaman impor yang sesuai.');
+    if(!result.length){
+        const other=platform==='shopee'?'tiktok':'shopee';
+        const wrongPlatform=sheets.some(({table})=>table.slice(0,20).some(row=>{const m=headerMap(row,other);return m.orderId!==undefined&&m.sku!==undefined&&m.qty!==undefined;}));
+        throw Error(wrongPlatform?'File ini memakai format '+(other==='shopee'?'Shopee':'TikTok')+'. Buka halaman impor yang sesuai.':'Kolom ID pesanan, status, SKU, variasi, dan jumlah tidak ditemukan. Gunakan file ekspor asli atau template Fashion OS.');
     }
     return result;
+}
+
+export function dispatchOrderDate(value){
+    if(value===null||value===undefined||dispatchText(value)==='')return '';
+    const raw=dispatchText(value);
+    if(typeof value==='number'||/^\d{5}(?:\.\d+)?$/.test(raw)){
+        const serial=Number(value);
+        if(!Number.isFinite(serial)||serial<30000||serial>80000)return '';
+        return new Date(Date.UTC(1899,11,30)+Math.floor(serial)*86400000).toISOString().slice(0,10);
+    }
+    let m=raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[ T])/);
+    let y,mo,d;
+    if(m){[,y,mo,d]=m;}
+    else{m=raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:$|[ T])/);if(!m)return '';[,d,mo,y]=m;}
+    const key=y+'-'+mo.padStart(2,'0')+'-'+d.padStart(2,'0');
+    const dt=new Date(key+'T00:00:00Z');
+    return Number.isNaN(dt.getTime())||dt.toISOString().slice(0,10)!==key?'':key;
 }
 
 // This is line-level product revenue after product discount, before order-wide vouchers/fees.
@@ -83,12 +109,15 @@ export function parseDispatchSheet(sheet, platform) {
         const orderId = dispatchText(rawId);
         const status = dispatchText(cell(row, 'status'));
         if (platform === 'tiktok' && /current order status/i.test(status) && /order id/i.test(orderId)) { descriptionsSkipped++; return; }
+        if(sheet.standard&&(!orderId||! /^[a-z0-9_-]+$/i.test(orderId)||typeof rawId==='number'&&(!Number.isSafeInteger(rawId)||Math.abs(rawId)>=1e15)))throw Error('Baris '+rowNumber+': ID pesanan tidak valid atau angka panjang berisiko terpotong. Salin ID asli sebagai teks.');
         if (!orderId || (typeof rawId === 'number' && !Number.isSafeInteger(rawId))) {
             warnings.push('Baris ' + rowNumber + ': ID pesanan kosong atau tersimpan sebagai angka yang kehilangan ketelitian.'); return;
         }
         const orderKey = dispatchKey(orderId);
-        if (!grouped.has(orderKey)) grouped.set(orderKey, { key: orderKey, orderId, platform, status, trackingNumbers: [], packageIds: [], items: [], issues: [], excludedReason: '', createdAt: dispatchText(cell(row, 'created')) });
+        if (!grouped.has(orderKey)) grouped.set(orderKey, { key: orderKey, orderId, platform, status, trackingNumbers: [], packageIds: [], items: [], issues: [], excludedReason: '', createdAt: dispatchOrderDate(cell(row, 'created'))||(!sheet.standard?dispatchText(cell(row,'created')):'') });
         const order = grouped.get(orderKey);
+        const createdAt=dispatchOrderDate(cell(row,'created'));
+        if(sheet.standard&&(!createdAt||createdAt!==order.createdAt))order.issues.push('Tanggal pesanan kosong, tidak valid atau berbeda untuk ID yang sama (baris '+rowNumber+'). Gunakan YYYY-MM-DD.');
         const cancelled = dispatchText(cell(row, 'cancelled'));
         if ((cancelled && !/^(0|-|--|none|null|n\/a)$/i.test(cancelled)) || /batal|cancel|refund|retur|return/.test(dispatchKey(status))) order.excludedReason = 'Pesanan dibatalkan atau memiliki pembatalan/retur.';
         else if (!SHIPPABLE.has(dispatchKey(status))) order.excludedReason = 'Status sumber belum siap dikirim: ' + status;
@@ -108,8 +137,15 @@ export function parseDispatchSheet(sheet, platform) {
         const explicitRevenue=dispatchUnitPrice(cell(row,'lineRevenue'));
         const lineRevenue=explicitRevenue!==null?explicitRevenue:unitPrice!==null&&Number.isSafeInteger(qty)&&qty>0&&Number.isSafeInteger(unitPrice*qty)?unitPrice*qty:null;
         const platformProductId=dispatchText(cell(row,'productId'));
+        const identityFields=['tracking','package','skuId','productId','sku'];
+        if(sheet.standard&&identityFields.some(k=>typeof cell(row,k)==='number'&&(!Number.isSafeInteger(cell(row,k))||Math.abs(cell(row,k))>=1e15)))order.issues.push('ID atau SKU panjang berisiko kehilangan digit (baris '+rowNumber+'). Salin nilai asli sebagai teks.');
         const item = { key: identity + ':' + occurrence, identity, rowNumber, sellerSku, platformSkuId, platformProductId, unitPrice, lineRevenue,
             name: dispatchText(cell(row, 'name')), variation, color: dimensions[0] || '', size: dimensions.slice(1).join(', '), qty: Number.isSafeInteger(qty) && qty > 0 ? qty : 0, issues: [] };
+        if(sheet.standard){
+            if(lineRevenue===null)item.issues.push('Isi Harga Jual Satuan atau Omzet Produk yang valid (baris '+rowNumber+').');
+            if(dispatchText(cell(row,'unitPrice'))&&unitPrice===null||dispatchText(cell(row,'lineRevenue'))&&explicitRevenue===null)item.issues.push('Harga atau subtotal tidak valid (baris '+rowNumber+'). Gunakan angka rupiah bulat.');
+            if(unitPrice!==null&&explicitRevenue!==null&&Number.isSafeInteger(qty)&&unitPrice*qty!==explicitRevenue)item.issues.push('Harga satuan × jumlah tidak sama dengan subtotal (baris '+rowNumber+').');
+        }
         if (!item.qty) item.issues.push('Jumlah pcs harus bilangan bulat lebih dari nol (baris ' + rowNumber + ').');
         if (!item.sellerSku) item.issues.push('SKU penjual kosong (baris ' + rowNumber + ').');
         order.items.push(item);
