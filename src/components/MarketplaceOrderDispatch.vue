@@ -221,7 +221,7 @@ async function confirmOrders() {
         for (let offset = 0; offset < selected.length; offset += 20) {
             const chunk = selected.slice(offset, offset + 20);
             const data = await apiRequest({ action: 'confirm', shipDate: shipDate.value, sourceFileName: fileName.value, batchId,
-                orders: chunk.map(order => ({ orderId: order.orderId, packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
+                orders: chunk.map(order => ({ orderId: order.orderId, orderCreatedAt: order.createdAt || '', packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
                     items: order.items.map(item => ({ productId: item.product.id, qty: item.qty, platformSellerSku: item.sellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variation })) })) });
             if (uid !== props.userId) return;
             const transactions = data.transactions.map(record => ({ ...record, tanggal: new Date(record.tanggal), tanggalTerkirim: new Date(record.tanggalTerkirim), shipmentConfirmedAt: new Date(record.shipmentConfirmedAt) }));

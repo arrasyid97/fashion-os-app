@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { dayKey } = require('./shopee-ads.cjs');
 const text = value => String(value ?? '').trim();
 const key = value => text(value).toLowerCase().replace(/[^a-z0-9]/g, '');
 const platformOf = value => /shopee/i.test(value || '') ? 'shopee' : /tiktok|tokopedia/i.test(value || '') ? 'tiktok' : '';
@@ -22,7 +23,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             return { productId, qty: item.qty, platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
         });
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
-        return { orderId, items, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
+        return { orderId, items, orderDate: dayKey(order.orderCreatedAt), packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
     });
     if (new Set(orders.map(order => key(order.orderId))).size !== orders.length) fail(400, 'ID pesanan ganda dalam konfirmasi yang sama.');
     const allProductIds = [...new Set(orders.flatMap(order => order.items.map(item => item.productId)))];
@@ -88,7 +89,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             return { id: order.transactionRef.id, userId, platform, channelId, channel: channel.name,
                 marketplaceOrderId: order.orderId, externalPackageId: order.packageIds[0] || '', externalPackageIds: order.packageIds,
                 trackingNumber: order.trackingNumbers[0] || '', trackingNumbers: order.trackingNumbers,
-                tanggal: date, tanggalTerkirim: date, inputSource: 'marketplace_shipped_export', confirmationSource: 'pending_export_manual_confirmation',
+                tanggal: date, tanggalTerkirim: date, ...(order.orderDate ? { tanggalPesanan: order.orderDate } : {}), inputSource: 'marketplace_shipped_export', confirmationSource: 'pending_export_manual_confirmation',
                 shipmentConfirmed: true, shipmentConfirmedAt: now, importBatchId: text(input.batchId).slice(0, 150),
                 items, totalHpp, statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
                 statusPencairan: 'Belum Cair', stockDeductionApplied: true, sourceFileName: text(input.sourceFileName).slice(0, 250) };
