@@ -247,7 +247,7 @@ async function shopeeAds({db,userId,input}){
         const t=doc.data();if(inactive(t)||String(t.channelId||'')!==ctx.channel.id||!text(t.marketplaceOrderId))return;
         const key=text(t.marketplaceOrderId).toUpperCase();if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(t);
     });
-    const daily=new Map();let cumulative=0,unmatched=0,mixed=0;let marginNet=0,marginHpp=0,marginQty=0;
+    const daily=new Map();let cumulative=0,unmatched=0,mixed=0,autoCount=0,adsDeductionUnknown=0,payoutMismatch=0;let marginNet=0,marginHpp=0,marginQty=0;
     const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,orderCount:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
     for(const [key,txs] of grouped){
         const t=txs[0],items=t.items||[],rs=allReports.get(key)||[];
@@ -271,6 +271,13 @@ async function shopeeAds({db,userId,input}){
         if(!actualDate)day.proxyQty+=qty;
         if(rs.length||confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
         let net=null;
+        const orderPayout=confirmed(t)&&Number.isSafeInteger(t.totalDanaDilepasRincian)&&t.totalDanaDilepasRincian>=0;
+        if(orderPayout)autoCount++;
+        // Retain legacy detailed reports, but use only one income source.
+        const reportNet=rs.length?rs.reduce((n,r)=>n+r.net,0):null;
+        if(orderPayout&&rs.length&&reportNet!==t.totalDanaDilepasRincian){
+            payoutMismatch++;day.unresolved=true;continue;
+        }
         if(!isMixed&&rs.length)net=rs.reduce((n,r)=>n+r.net-r.topup,0);
         else if(isMixed&&rs.length){
             let valid=true,total=0;
@@ -286,6 +293,10 @@ async function shopeeAds({db,userId,input}){
                 if(!valid)break;
             }
             if(valid)net=total;else {mixed++;day.unresolved=true;}
+        } else if(orderPayout){
+            if(isMixed){mixed++;day.unresolved=true;}
+            else if(t.pencairanTanpaPotonganIklan===true)net=t.totalDanaDilepasRincian;
+            else{adsDeductionUnknown++;day.unresolved=true;}
         }
         if(net!==null){day.actualCount++;day.actualNet+=net;if(d>=shift(date,-89)){marginQty+=qty;marginHpp+=hpp;marginNet+=net;}}
     }
@@ -304,6 +315,6 @@ async function shopeeAds({db,userId,input}){
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
         rows.push({...day,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
-    return {current,rows:rows.slice(-30),trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
+    return {current,rows:rows.slice(-30),trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,adsDeductionUnknown,payoutMismatch,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
 }
 module.exports={shopeeAds,dayKey,analyze,settings,summarizeTrends};
