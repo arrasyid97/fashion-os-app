@@ -88,7 +88,7 @@
                         <summary aria-label="Informasi perhitungan laba" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 bg-white text-xs font-bold text-slate-500 hover:border-indigo-400 hover:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-300">?</summary>
                         <div class="absolute left-0 top-8 z-30 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs font-normal leading-5 text-slate-600 shadow-xl">Laba periode dihitung dari total pencairan tersimpan dikurangi HPP pesanan yang berhasil cair dan biaya operasional pada periode tersebut. Bagian pemodal dihitung dari laba positif sesuai persentase kesepakatan; bagian pengelola adalah sisa dari 100%.</div>
                     </details></div>
-                    <p class="mt-1 text-sm text-slate-500">Perhitungan memakai total pencairan yang sudah disimpan, HPP pesanan sukses cair, dan biaya operasional pada tanggal pencairan yang dipilih.</p>
+                    <p class="mt-1 text-sm text-slate-500">Perhitungan memakai rumus yang sama dengan Laporan Keuangan: dana cair (tanpa duplikasi), HPP pesanan berhasil, serta biaya operasional termasuk iklan yang telah dibukukan.</p>
                 </div>
                 <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label class="block"><span class="mb-1 block text-xs font-medium">Pemodal</span><select v-model="reportPartnerId" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih pemodal</option><option v-for="partner in partners" :key="partner.id" :value="partner.id">{{ partner.name }}</option></select></label>
@@ -101,16 +101,20 @@
                         <div class="rounded-xl bg-emerald-50 p-4"><p class="text-xs text-slate-600">Total pencairan tersimpan</p><p class="mt-1 text-lg font-bold text-emerald-800">{{ currency(profitSummary.payout) }}</p></div>
                         <div class="rounded-xl bg-indigo-50 p-4"><p class="text-xs text-slate-600">HPP pesanan sukses cair</p><p class="mt-1 text-lg font-bold text-indigo-800">{{ currency(profitSummary.hpp) }}</p></div>
                         <div class="rounded-xl bg-amber-50 p-4"><p class="text-xs text-slate-600">Biaya operasional tercatat</p><p class="mt-1 text-lg font-bold text-amber-800">{{ currency(profitSummary.expenses) }}</p></div>
-                        <div class="rounded-xl p-4" :class="profitSummary.profit >= 0 ? 'bg-blue-50' : 'bg-red-50'"><p class="text-xs text-slate-600">Laba / rugi periode</p><p class="mt-1 text-lg font-bold" :class="profitSummary.profit >= 0 ? 'text-blue-800' : 'text-red-700'">{{ currency(profitSummary.profit) }}</p></div>
+                        <div class="rounded-xl p-4" :class="profitSummary.missingSummary ? 'bg-amber-50' : profitSummary.profit >= 0 ? 'bg-blue-50' : 'bg-red-50'"><p class="text-xs text-slate-600">Laba / rugi periode</p><p class="mt-1 text-lg font-bold" :class="profitSummary.profit >= 0 ? 'text-blue-800' : 'text-red-700'">{{ profitSummary.missingSummary ? 'Belum lengkap' : currency(profitSummary.profit) }}</p></div>
                     </div>
+                    <p class="mt-2 text-xs text-slate-600">Termasuk iklan yang telah dibukukan: <strong>{{ currency(profitSummary.advertisingCosts) }}</strong>. Biaya ini sudah termasuk dalam operasional, tidak dikurangi lagi.</p>
+                    <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
+                    <p v-if="profitSummary.overlapping" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rentang ini bertumpang tindih dengan periode bagi hasil yang sudah dicatat. Gunakan rentang yang sama persis atau periode baru yang tidak tumpang tindih.</p>
+                    <p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
                     <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Ringkasan di atas tetap menampilkan total pencairan, HPP, biaya, dan laba periode setelah pembayaran dicatat. Pembayaran mengurangi sisa bagian yang belum dibayarkan, bukan laba periode. Setelah berhasil disimpan, kolom nominal dikosongkan agar pembayaran tidak tercatat dua kali.</p>
                     <div class="mt-4 flex flex-col gap-4 rounded-xl border border-slate-200 p-4 lg:flex-row lg:items-end lg:justify-between">
-                        <div><p class="text-sm font-semibold text-slate-800">Bagian pemodal terpilih: {{ currency(profitSummary.shareDue) }}</p><p class="mt-1 text-xs text-slate-500">Sudah dibayarkan: {{ currency(profitSummary.paid) }} · Sisa bagian pemodal ini: {{ currency(profitSummary.remaining) }}</p><p v-if="!profitSummary.payout" class="mt-1 text-xs text-amber-700">Belum ada ringkasan pencairan pada rentang periode ini. Simpan total pencairan terlebih dahulu.</p></div>
+                        <div><p class="text-sm font-semibold text-slate-800">Bagian pemodal terpilih: {{ profitSummary.missingSummary ? 'Belum lengkap' : currency(profitSummary.shareDue) }}</p><p class="mt-1 text-xs text-slate-500">Sudah dibayarkan: {{ currency(profitSummary.paid) }} · Sisa bagian pemodal ini: {{ profitSummary.missingSummary ? '—' : currency(profitSummary.remaining) }}</p><p v-if="!profitSummary.payout" class="mt-1 text-xs text-amber-700">Belum ada dana pencairan positif pada rentang ini. Periksa data pencairan sebelum membagi laba.</p></div>
                         <div class="grid gap-3 sm:grid-cols-3">
                             <label class="block"><span class="mb-1 block text-xs font-medium">Nominal dibayarkan (Rp)</span><input v-model.number="profitPaymentForm.amount" type="number" min="1" :max="profitSummary.remaining" step="1" class="w-full rounded-lg border border-slate-300 p-2 text-sm" :placeholder="String(Math.floor(profitSummary.remaining))"></label>
                             <label class="block"><span class="mb-1 block text-xs font-medium">Tanggal pembayaran</span><input v-model="profitPaymentForm.date" type="date" class="w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
                             <label class="block"><span class="mb-1 block text-xs font-medium">Metode</span><select v-model="profitPaymentForm.method" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="transfer">Transfer</option><option value="tunai">Tunai</option></select></label>
-                            <button type="button" @click="recordProfitPayment" :disabled="saving || !subscriptionActive || profitSummary.remaining <= 0 || !reportPartnerId" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300 sm:col-span-3">Catat pembayaran bagi hasil kepada pemodal</button>
+                            <button type="button" @click="recordProfitPayment" :disabled="saving || !subscriptionActive || !profitSummary.ready || profitSummary.remaining <= 0 || !reportPartnerId" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300 sm:col-span-3">Catat pembayaran bagi hasil kepada pemodal</button>
                         </div>
                     </div>
                     <div class="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/70 p-4">
@@ -119,12 +123,12 @@
                             <span class="rounded-full bg-white px-3 py-1 text-sm font-semibold text-indigo-700">{{ profitSummary.ownerSharePercent }}% bagian pengelola</span>
                         </div>
                         <div class="mt-3 grid gap-3 sm:grid-cols-2">
-                            <div class="rounded-lg bg-white p-3 text-sm"><p class="text-slate-600">Bagian pengelola dari laba periode</p><p class="mt-1 font-bold text-slate-900">{{ currency(profitSummary.ownerShareDue) }}</p><p class="mt-1 text-xs text-slate-500">Sudah dicatat: {{ currency(profitSummary.ownerPaid) }} · Sisa belum dibayar: {{ currency(profitSummary.ownerRemaining) }}</p></div>
+                            <div class="rounded-lg bg-white p-3 text-sm"><p class="text-slate-600">Bagian pengelola dari laba periode</p><p class="mt-1 font-bold text-slate-900">{{ profitSummary.missingSummary ? 'Belum lengkap' : currency(profitSummary.ownerShareDue) }}</p><p class="mt-1 text-xs text-slate-500">Sudah dicatat: {{ currency(profitSummary.ownerPaid) }} · Sisa belum dibayar: {{ profitSummary.missingSummary ? '—' : currency(profitSummary.ownerRemaining) }}</p></div>
                             <div class="grid gap-3 sm:grid-cols-3">
                                 <label class="block"><span class="mb-1 block text-xs font-medium">Nominal diambil (Rp)</span><input v-model.number="ownerProfitPaymentForm.amount" type="number" min="1" :max="profitSummary.ownerRemaining" step="1" class="w-full rounded-lg border border-slate-300 p-2 text-sm" :placeholder="String(Math.floor(profitSummary.ownerRemaining))"></label>
                                 <label class="block"><span class="mb-1 block text-xs font-medium">Tanggal</span><input v-model="ownerProfitPaymentForm.date" type="date" class="w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
                                 <label class="block"><span class="mb-1 block text-xs font-medium">Metode</span><select v-model="ownerProfitPaymentForm.method" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="transfer">Transfer</option><option value="tunai">Tunai</option></select></label>
-                                <button type="button" @click="recordOwnerProfitPayment" :disabled="saving || !subscriptionActive || profitSummary.ownerRemaining <= 0" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300 sm:col-span-3">Catat pembayaran bagian pengelola</button>
+                                <button type="button" @click="recordOwnerProfitPayment" :disabled="saving || !subscriptionActive || !profitSummary.ready || profitSummary.ownerRemaining <= 0" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300 sm:col-span-3">Catat pembayaran bagian pengelola</button>
                             </div>
                         </div>
                         <p v-if="profitSummary.partnerSharePercentTotal > 100" class="mt-2 text-xs font-medium text-red-700">Total porsi pemodal melebihi 100%. Periksa kesepakatan pemodal; bagian pengelola sementara dihitung 0%.</p>
@@ -191,14 +195,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { collection, deleteDoc, doc, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase.js';
+import { reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
     userId: { type: String, default: '' },
-    subscriptionActive: { type: Boolean, default: true }
+    subscriptionActive: { type: Boolean, default: true },
+    categoryType: { type: Function, default: null }
 });
 const emit = defineEmits(['completed']);
-const today = dateKey(new Date());
-const thisMonthStart = dateKey(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+const today = reportDate(new Date());
+const thisMonthStart = today.slice(0,7)+'-01';
 const partners = ref([]);
 const records = ref([]);
 const financeRecords = ref([]);
@@ -226,12 +232,10 @@ const profitSummary = computed(() => {
     const selectedId = reportPartnerId.value;
     const start = periodStart.value;
     const end = periodEnd.value;
-    const payouts = financeRecords.value.filter(item => item.isMarketplaceIncomeReport === true && summaryEndDate(item) >= start && summaryEndDate(item) <= end);
-    const settled = transactions.value.filter(item => isSuccessful(item) && dateInRange(item.tanggalPencairan || item.tanggalTerkirim || item.tanggal, start, end));
-    const payout = payouts.reduce((sum, item) => sum + amount(item.jumlah ?? item.amount ?? item.nominal), 0);
-    const hpp = settled.reduce((sum, item) => sum + transactionHpp(item), 0);
-    const expenses = financeRecords.value.filter(item => isExpense(item) && !isExcludedTransfer(item) && item.tipeBiaya !== 'produksi' && dateInRange(item.tanggal, start, end)).reduce((sum, item) => sum + amount(item.jumlah ?? item.amount), 0);
-    const profit = payout - hpp - expenses;
+    const calculation = reportFinancePeriod(transactions.value, financeRecords.value, start, end, props.categoryType);
+    const {payoutAmount:payout,soldHpp:hpp,operatingCosts:expenses,advertisingCosts,netProfit:profit,missingSummary,settledOrders}=calculation;
+    const overlapping = reportDistributionOverlap(records.value,start,end);
+    const validPeriod = !!start && !!end && start<=end && end<=today;
     const partner = partners.value.find(item => item.id === selectedId);
     const shareDue = Math.max(0, profit) * (amount(partner?.profitShare) / 100);
     const label = periodLabel(start, end);
@@ -241,7 +245,8 @@ const profitSummary = computed(() => {
     const ownerShareDue = Math.max(0, profit) * ownerSharePercent / 100;
     const ownerPaid = records.value.filter(item => item.recordType === 'owner_profit_share' && isProfitShareRecordForPeriod(item, start, end, label)).reduce((sum, item) => sum + amount(item.amountPaid), 0);
     const ownerRemaining = Math.max(0, ownerShareDue - ownerPaid);
-    return { payout, hpp, expenses, profit, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
+    const ready = validPeriod && !loading.value && !loadError.value && !missingSummary && !overlapping && partnerSharePercentTotal<=100 && settledOrders>0 && profit!==null;
+    return { payout, hpp, expenses, advertisingCosts, profit, missingSummary, overlapping, validPeriod, settledOrders, ready, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
 });
 
 watch(() => props.userId, loadData, { immediate: true });
@@ -265,43 +270,9 @@ function toDate(value) {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? null : d;
 }
-function dateInRange(value, start, end) {
-    const d = toDate(value);
-    if (!d || !start || !end) return false;
-    const key = dateKey(d);
-    return key >= start && key <= end;
-}
-function summaryEndDate(item) {
-    const value = String(item.periodeSelesai || '').slice(0, 10);
-    return value || dateKey(toDate(item.tanggal));
-}
 function amount(value) {
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
-}
-function transactionHpp(item) {
-    const stored = amount(item.totalHpp);
-    if (stored > 0) return stored;
-    return (item.items || []).reduce((sum, row) => sum + amount(row.hpp) * amount(row.qty || row.jumlah || 0), 0);
-}
-function isSuccessful(item) {
-    const financeStatus = String(item.statusDataMarketplace || '').toLocaleLowerCase('id-ID');
-    const payoutStatus = String(item.statusPencairan || '').toLocaleLowerCase('id-ID').replace(/[\s/_-]+/g, '');
-    if (['retur', 'returpengembalian', 'baranghilang', 'hilang', 'dibatalkan', 'batal', 'cancelled', 'canceled'].includes(payoutStatus)) return false;
-    return item.konfirmasiSuksesCairManual === true ||
-        financeStatus === 'id_sukses_terkonfirmasi' ||
-        financeStatus === 'cocok' ||
-        payoutStatus === 'sudahcair';
-}
-function isExpense(item) {
-    return item.jenis === 'pengeluaran' || item.jenis === 'biaya';
-}
-function isExcludedTransfer(item) {
-    const category = String(item.kategori || '').toLocaleLowerCase('id-ID');
-    return item.excludeFromProfitCalculation === true ||
-        item.isCapitalPartnershipTransfer === true ||
-        category.includes('bagi hasil') ||
-        category.includes('pengembalian modal');
 }
 function isProfitShareRecordForPeriod(item, start, end, label) {
     if (item.recordType === 'profit_share' || item.recordType === 'owner_profit_share') {
@@ -524,7 +495,8 @@ async function addCapital() {
 async function recordProfitPayment() {
     const partner = selectedPartner.value;
     const value = amount(profitPaymentForm.value.amount || profitSummary.value.remaining);
-    if (!partner || value <= 0 || value > profitSummary.value.remaining || !props.userId) return;
+    if (saving.value || !props.subscriptionActive || !profitSummary.value.ready || !partner || value <= 0 || value > profitSummary.value.remaining || !props.userId) return;
+    if (!window.confirm('Pastikan biaya iklan dan biaya operasional sudah dibukukan, dana cair telah direkonsiliasi, dan pembayaran bagi hasil ini benar-benar dilakukan. Lanjutkan pencatatan?')) return;
     saving.value = true; loadError.value = ''; successMessage.value = '';
     try {
         const paymentRef = doc(collection(db, 'investor_payments'));
@@ -541,7 +513,8 @@ async function recordProfitPayment() {
 }
 async function recordOwnerProfitPayment() {
     const value = amount(ownerProfitPaymentForm.value.amount || profitSummary.value.ownerRemaining);
-    if (value <= 0 || value > profitSummary.value.ownerRemaining || !props.userId) return;
+    if (saving.value || !props.subscriptionActive || !profitSummary.value.ready || value <= 0 || value > profitSummary.value.ownerRemaining || !props.userId) return;
+    if (!window.confirm('Pastikan biaya iklan dan operasional sudah dibukukan, dana cair telah direkonsiliasi, dan laba ini benar-benar diambil. Lanjutkan pencatatan?')) return;
     saving.value = true; loadError.value = ''; successMessage.value = '';
     try {
         const paymentRef = doc(collection(db, 'investor_payments'));

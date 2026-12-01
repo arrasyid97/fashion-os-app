@@ -2,7 +2,7 @@
 /* eslint-disable no-unused-vars -- Legacy POS handlers remain for historical transaction screens. */
 import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import Chart from 'chart.js/auto';
-import { reportOrderState, reportDate, reportHpp, reportTransactions, reportIsActive, reportIsAdsExpense, reportIncome, reportIncomeCoverage } from './reporting.js';
+import { reportDate, reportTransactions, reportIsActive, reportFinancePeriod } from './reporting.js';
 import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
@@ -87,7 +87,7 @@ import { 
 // --- STATE MANAGEMENT ---
 const storedPageValue = localStorage.getItem('fashionOs:lastActivePage') || localStorage.getItem('lastActivePage') || 'dashboard';
 const storedActivePage = ['bulk_process', 'bulk_process_legacy'].includes(storedPageValue) ? 'impor-pesanan-shopee' : storedPageValue;
-const removedPageRoutes = ['promosi', 'audit-data', 'bulk_process_legacy', 'rekonsiliasi', 'barcode-generator'];
+const removedPageRoutes = ['promosi', 'audit-data', 'bulk_process_legacy', 'rekonsiliasi', 'barcode-generator', 'roas-dashboard', 'roas-calculator'];
 const sidebarGroupForPage = {
     inventaris: 'produk',
     'harga-hpp': 'produk',
@@ -104,10 +104,8 @@ const sidebarGroupForPage = {
     retur: 'penjualan',
     'statistik-penjualan': 'penjualan',
     keuangan: 'keuangan',
-    'roas-dashboard': 'keuangan',
         'pendataan-iklan': 'keuangan',
         'pendataan-iklan-tiktok': 'keuangan',
-    'roas-calculator': 'keuangan',
     investasi: 'keuangan',
     'laporan-transaksi': 'keuangan',
     'laporan-keuangan': 'keuangan',
@@ -723,11 +721,11 @@ const onboardingSteps = [
         pageLabel: 'Buka Laporan Keuangan'
     },
     {
-        title: 'Analisis ROAS dan Profit Iklan',
-        subtitle: 'Gunakan Dashboard ROAS dan Kalkulator ROAS.',
-        description: 'Setelah data penjualan dan biaya lengkap, Anda bisa membaca performa iklan, target ROAS, BEP, profit, dan evaluasi per model produk.',
-        pageName: 'roas-dashboard',
-        pageLabel: 'Buka Dashboard ROAS'
+        title: 'Evaluasi Iklan Marketplace',
+        subtitle: 'Gunakan Pendataan Iklan Shopee atau TikTok.',
+        description: 'Catat biaya iklan terpakai, evaluasi penjualan per model, dan bukukan biaya iklan sebagai pengeluaran operasional.',
+        pageName: 'pendataan-iklan',
+        pageLabel: 'Buka Pendataan Iklan'
     }
 ];
 
@@ -1674,13 +1672,6 @@ case 'laporan-keuangan': {
             
             // --- PENAMBAHAN CASE BARU DI SINI ---
             case 'panduan-baru':
-case 'roas-calculator':
-    break;
-
-case 'roas-dashboard':
-    dataPromises.push(fetchAllProductData(userId));
-    dataPromises.push(fetchTransactionAndReturnData(userId));
-    dataPromises.push(fetchKeuanganData());
     break;
 }
         if (dataPromises.length > 0) {
@@ -3786,36 +3777,19 @@ async function submitAddProduct() {
 
 const laporanKeuanganData = computed(() => {
     const year = Number(uiState.laporanKeuanganTahun);
-    const transactions = (state.transaksi || []).filter(tx => reportOrderState(tx) !== 'inactive');
+    const transactions = state.transaksi || [];
     const records = (state.keuangan || []).filter(reportIsActive);
-    const asDate = value => value?.toDate ? value.toDate() : value instanceof Date ? value : value?.seconds ? new Date(value.seconds * 1000) : value ? new Date(value) : null;
     const months = [];
     for (let month = 1; month <= 12; month++) {
         const monthName = new Date(year, month - 1, 1).toLocaleString('id-ID', { month: 'long' });
-        const inMonth = date => reportDate(date).slice(0,7) === `${year}-${String(month).padStart(2,'0')}`;
-        const payoutRecords = records.filter(record => record.isMarketplaceIncomeReport === true && inMonth(record.periodeSelesai || record.tanggal));
-        const periodTransactions = transactions.filter(tx => inMonth(tx.tanggalPencairan || tx.tanggalTerkirim || tx.tanggal || tx.createdAt));
-        const confirmed = periodTransactions.filter(tx => reportOrderState(tx) === 'settled');
-        const aggregatePayout = payoutRecords.reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount ?? record.nominal) || 0), 0);
-        const uncovered = confirmed.filter(tx => !payoutRecords.some(record => reportIncomeCoverage(tx, record)));
-        const perOrderIncome = uncovered.reduce((sum, tx) => sum + (reportIncome(tx) ?? 0), 0);
-        const payoutAmount = aggregatePayout + perOrderIncome;
-        const soldHpp = confirmed.reduce((sum, tx) => sum + reportHpp(tx), 0);
-        const transactionFees = confirmed.reduce((sum, tx) => sum + (Number(tx.biaya?.total ?? tx.totalBiaya) || 0), 0);
-        const expenses = records.filter(record => inMonth(record.tanggal) && (record.jenis === 'pengeluaran' || record.jenis === 'biaya'));
-        const profitDistributions = records.filter(record =>
-            record.isProfitDistribution === true &&
-            Number(record.periodeLabaTahun || asDate(record.tanggal)?.getFullYear()) === year &&
-            Number(record.periodeLabaBulan || (asDate(record.tanggal)?.getMonth() + 1)) === month
-        );
-        const distributedProfit = profitDistributions.reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
-        const excludeFromOperatingProfit = record => record.excludeFromProfitCalculation === true || record.isCapitalPartnershipTransfer === true || record.isProfitDistribution === true;
-        const productionCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) === 'produksi').reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
-        const operatingCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) !== 'produksi').reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
-        const advertisingCosts = expenses.filter(record => !excludeFromOperatingProfit(record) && (record.tipeBiaya || getExpenseTypeByCategory(record.kategori)) !== 'produksi' && reportIsAdsExpense(record)).reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount) || 0), 0);
-        const missingSummary = uncovered.some(tx => reportIncome(tx) === null);
-        const netProfit = missingSummary ? null : payoutAmount - soldHpp - operatingCosts;
-        months.push({monthName,payoutAmount,soldHpp,transactionFees,productionCosts,operatingCosts,advertisingCosts,distributedProfit,netProfit,undistributedProfit:netProfit===null?null:netProfit-distributedProfit,missingSummary});
+        const prefix = year + '-' + String(month).padStart(2,'0');
+        const start = prefix + '-01', end = prefix + '-' + String(new Date(year,month,0).getDate()).padStart(2,'0');
+        const summary = reportFinancePeriod(transactions, records, start, end, getExpenseTypeByCategory);
+        const distributedProfit = records.filter(record => record.isProfitDistribution === true &&
+            Number(record.periodeLabaTahun || reportDate(record.tanggal).slice(0,4)) === year &&
+            Number(record.periodeLabaBulan || reportDate(record.tanggal).slice(5,7)) === month
+        ).reduce((sum,record)=>sum+(Number(record.jumlah ?? record.amount)||0),0);
+        months.push({monthName,...summary,distributedProfit,undistributedProfit:summary.netProfit===null?null:summary.netProfit-distributedProfit});
     }
     const yearlyTotals = {
         payoutAmount: months.reduce((sum,item)=>sum+item.payoutAmount,0),
@@ -10093,6 +10067,7 @@ function generateBagiHasilReport() {
 
 function changePage(pageName) {
     closeMobileMenu();
+    if (['roas-dashboard','roas-calculator'].includes(pageName)) pageName = 'pendataan-iklan';
     if (pageName === 'bulk_process' || pageName === 'bulk_process_legacy') pageName = 'impor-pesanan-shopee';
     activePage.value = pageName;
 
@@ -10118,10 +10093,8 @@ function changePage(pageName) {
         'statistik-penjualan': 'penjualan',
 
         keuangan: 'keuangan',
-        'roas-dashboard': 'keuangan',
         'pendataan-iklan': 'keuangan',
         'pendataan-iklan-tiktok': 'keuangan',
-        'roas-calculator': 'keuangan',
         investasi: 'keuangan',
         'laporan-transaksi': 'keuangan',
         'laporan-keuangan': 'keuangan',
@@ -20070,8 +20043,6 @@ void [
         <a href="#" @click.prevent="changePage('keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'keuangan' }">Keuangan</a>
         <a href="#" @click.prevent="changePage('pendataan-iklan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan' }">Pendataan Iklan Shopee</a>
         <a href="#" @click.prevent="changePage('pendataan-iklan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan-tiktok' }">Pendataan Iklan TikTok</a>
-        <a href="#" @click.prevent="changePage('roas-dashboard')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-dashboard' }">Dashboard ROAS</a>
-        <a href="#" @click.prevent="changePage('roas-calculator')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-calculator' }">Kalkulator ROAS</a>
         <a href="#" @click.prevent="changePage('investasi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'investasi' }">Modal &amp; Bagi Hasil</a>
         <a href="#" @click.prevent="changePage('laporan-transaksi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'laporan-transaksi' }">Laporan Transaksi</a>
         <a href="#" @click.prevent="changePage('laporan-keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'laporan-keuangan' }">Laporan Keuangan</a>
@@ -21304,6 +21275,7 @@ SKU-BAJU-PUTIH-S"
             v-else
             :user-id="currentUser?.uid || ''"
             :subscription-active="isSubscriptionActive"
+            :category-type="getExpenseTypeByCategory"
             @completed="handleMarketplaceImportCompleted"
         />
     </div>
@@ -21619,303 +21591,6 @@ SKU-BAJU-PUTIH-S"
 <div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Operasional</p><h2 class="text-3xl font-bold">Laporan Transaksi</h2><p class="mt-1 text-sm text-slate-600">Ringkasan berdasarkan tanggal terkirim; status mengikuti hasil pencairan, retur, barang hilang, atau pembatalan. Omzet dari harga yang tersimpan saat impor (bukan dana cair).</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanTransaksiTahun" class="ml-2 w-28 rounded-md border p-2"></label><label class="text-sm font-medium">Toko <select v-model="uiState.laporanTransaksiChannel" class="ml-2 max-w-[220px] rounded-md border p-2"><option value="">Semua toko</option><option v-for="c in laporanTransaksiChannels" :key="c.id" :value="c.id">{{ c.name }}</option></select></label></header>
 <div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[1150px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">Bulan</th><th class="p-3 text-right whitespace-nowrap">Pesanan tercatat</th><th class="p-3 text-right whitespace-nowrap">Pcs aktif</th><th class="p-3 text-right whitespace-nowrap">Omzet tercatat</th><th class="p-3 text-right whitespace-nowrap">HPP aktif</th><th class="p-3 text-right whitespace-nowrap">Sudah cair</th><th class="p-3 text-right whitespace-nowrap">Belum cair</th><th class="p-3 text-right whitespace-nowrap">HPP belum tuntas</th><th class="p-3 text-right whitespace-nowrap">Retur</th><th class="p-3 text-right whitespace-nowrap">Hilang</th><th class="p-3 text-right whitespace-nowrap">Batal</th><th class="p-3 text-right whitespace-nowrap">Perlu cek</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanTransaksiData.months" :key="month.monthName"><td class="p-3 font-semibold capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.omzet) }}<span v-if="month.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(month.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.reviewOrders) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-3 whitespace-nowrap">TOTAL {{ uiState.laporanTransaksiTahun }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.omzet) }}<span v-if="laporanTransaksiData.yearlyTotals.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(laporanTransaksiData.yearlyTotals.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.reviewOrders) }}</td></tr></tfoot></table></div>
 <p class="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-900">Retur, barang hilang, dan pembatalan tetap terlihat sebagai status terpisah; tidak ikut omzet, pcs, atau HPP aktif. HPP belum tuntas mencakup pesanan belum cair dan perlu pemeriksaan, bukan dana yang pasti akan diterima. Harga yang belum tercatat tidak dianggap omzet nol.</p></div></div>
-
-<div v-if="activePage === 'roas-dashboard'" class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-blue-100 p-4 sm:p-8">
-    <div class="max-w-7xl mx-auto animate-fade-in-up">
-
-        <div class="mb-8">
-            <h2 class="text-3xl font-bold text-slate-800">Dashboard ROAS Iklan</h2>
-            <p class="text-slate-500 mt-1">
-                Pantau performa iklan berdasarkan data POS, HPP produk, biaya marketplace, dan anggaran iklan.
-            </p>
-        </div>
-
-        <div class="bg-white p-6 rounded-2xl shadow border border-slate-200 mb-6">
-            <h3 class="text-lg font-bold text-slate-800 mb-4">Filter & Anggaran</h3>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Periode</label>
-                    <select v-model="uiState.roasDashboard.dateFilter" class="mt-1 w-full p-2 border rounded-lg">
-                        <option value="today">Hari Ini</option>
-                        <option value="last_7_days">7 Hari Terakhir</option>
-                        <option value="last_30_days">30 Hari Terakhir</option>
-                        <option value="this_month">Bulan Ini</option>
-                        <option value="all_time">Semua Data</option>
-                    </select>
-                </div>
-
-<div>
-    <label class="block text-sm font-medium text-slate-700">Channel Penjualan</label>
-    <select v-model="uiState.roasDashboard.channelId" class="mt-1 w-full p-2 border rounded-lg">
-        <option value="all">Semua Channel</option>
-        <option
-            v-for="channel in state.settings.marketplaces"
-            :key="channel.id"
-            :value="channel.id"
-        >
-            {{ channel.name }}
-        </option>
-    </select>
-</div>
-
-<div>
-    <label class="block text-sm font-medium text-slate-700">Model Produk</label>
-    <select v-model="uiState.roasDashboard.selectedModelId" class="mt-1 w-full p-2 border rounded-lg">
-        <option value="all">Semua Model</option>
-        <option
-    v-for="model in uniqueRoasModels"
-    :key="model.namaModel"
-    :value="model.namaModel"
->
-    {{ model.namaModel }}
-</option>
-    </select>
-</div>
-
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Biaya Iklan</label>
-                    <input type="number" v-model.number="uiState.roasDashboard.adSpend" class="mt-1 w-full p-2 border rounded-lg" placeholder="Contoh: 100000">
-                </div>
-                
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Pajak (%)</label>
-                    <input type="number" v-model.number="uiState.roasDashboard.taxPercent" class="mt-1 w-full p-2 border rounded-lg" placeholder="Contoh: 0.5">
-                </div>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-5 mb-6">
-            <div class="bg-white p-5 rounded-2xl shadow border">
-                <p class="text-sm text-slate-500">Omset</p>
-                <p class="text-2xl font-bold text-slate-800">{{ formatCurrency(roasDashboardData.omset) }}</p>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow border">
-                <p class="text-sm text-slate-500">ROAS</p>
-                <p class="text-2xl font-bold text-blue-700">{{ roasDashboardData.roas.toFixed(2) }}x</p>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow border">
-                <p class="text-sm text-slate-500">Rugi ROAS (BEP)</p>
-                <p class="text-2xl font-bold text-orange-600">{{ roasDashboardData.bepRoas.toFixed(2) }}x</p>
-            </div>
-
-            <div class="bg-white p-5 rounded-2xl shadow border">
-                <p class="text-sm text-slate-500">Status</p>
-                <p class="text-xl font-bold" :class="roasDashboardData.labaBersih >= 0 ? 'text-green-700' : 'text-red-700'">
-                    {{ roasDashboardData.status }}
-                </p>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div class="bg-white p-6 rounded-2xl shadow border">
-                <h3 class="text-lg font-bold text-slate-800 mb-4">Ringkasan Penjualan</h3>
-
-                <div class="space-y-3">
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Total Order</span>
-                        <strong>{{ roasDashboardData.totalOrder }}</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Qty Terjual</span>
-                        <strong>{{ formatNumber(roasDashboardData.qtyTerjual) }} pcs</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Omset</span>
-                        <strong>{{ formatCurrency(roasDashboardData.omset) }}</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Laba Kotor</span>
-                        <strong>{{ formatCurrency(roasDashboardData.labaKotor) }}</strong>
-                    </div>
-                    <div class="flex justify-between">
-                        <span>Margin Bersih</span>
-                        <strong>{{ roasDashboardData.marginBersih.toFixed(2) }}%</strong>
-                    </div>
-                </div>
-            </div>
-
-            <div class="bg-white p-6 rounded-2xl shadow border">
-                <h3 class="text-lg font-bold text-slate-800 mb-4">Rincian Biaya</h3>
-
-                <div class="space-y-3">
-                    <div class="flex justify-between border-b pb-2">
-                        <div class="flex justify-between border-b pb-2">
-    <span>Diskon</span>
-
-    <strong class="text-red-600">
-        -{{ formatCurrency(roasDashboardData.discount) }}
-    </strong>
-</div>
-                        <span>HPP Terjual</span>
-                        <strong class="text-red-600">-{{ formatCurrency(roasDashboardData.totalHpp) }}</strong>
-                    </div>
-                
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Biaya Marketplace</span>
-                        <strong class="text-red-600">-{{ formatCurrency(roasDashboardData.biayaMarketplace) }}</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Biaya Iklan</span>
-                        <strong class="text-red-600">-{{ formatCurrency(roasDashboardData.biayaIklan) }}</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Biaya Operasional</span>
-                        <strong class="text-red-600">-{{ formatCurrency(roasDashboardData.biayaOperasional) }}</strong>
-                    </div>
-                    <div class="flex justify-between border-b pb-2">
-                        <span>Estimasi Pajak</span>
-                        <strong class="text-red-600">-{{ formatCurrency(roasDashboardData.pajak) }}</strong>
-                    </div>
-                    <div class="flex justify-between pt-2 text-lg">
-                        <span class="font-bold">Laba Setelah Iklan</span>
-                        <strong :class="roasDashboardData.labaBersih >= 0 ? 'text-green-700' : 'text-red-700'">
-                            {{ formatCurrency(roasDashboardData.labaBersih) }}
-                            <p class="text-xs text-slate-500 mt-1">
-    Belum termasuk biaya operasional.
-</p>
-                        </strong>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-    </div>
-</div>
-
-<div v-if="activePage === 'roas-calculator'" class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
-    <div class="max-w-7xl mx-auto animate-fade-in-up">
-        <div class="mb-8">
-            <h2 class="text-3xl font-bold text-slate-800">Kalkulator Target ROAS Iklan</h2>
-            <p class="text-slate-500 mt-1">Tentukan target ROAS Anda agar iklan tidak merugi dan mencapai target profit.</p>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
-            
-            <div class="lg:col-span-1 bg-white/70 backdrop-blur-sm p-6 rounded-2xl shadow-xl border border-slate-200 space-y-4 lg:sticky lg:top-8">
-                <div class="flex items-center justify-between border-b pb-3">
-                    <h3 class="text-xl font-bold text-slate-800">1. Masukkan Data</h3>
-                    <button @click="showModal('roasInputInfo')" class="bg-blue-100 text-blue-700 text-sm font-bold py-1 px-3 rounded-lg hover:bg-blue-200">Informasi</button>
-                </div>
-                
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Harga Jual / AOV</label>
-                    <input type="number" v-model.number="uiState.roasCalculator.hargaJual" class="mt-1 w-full p-2 border rounded-md font-semibold">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Modal Produk (HPP)</label>
-                    <input type="number" v-model.number="uiState.roasCalculator.modalProduk" class="mt-1 w-full p-2 border rounded-md">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Biaya Packing & Lainnya</label>
-                    <input type="number" v-model.number="uiState.roasCalculator.biayaPacking" class="mt-1 w-full p-2 border rounded-md">
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-slate-700">Biaya Admin Marketplace (Rp)</label>
-                    <input type="number" v-model.number="uiState.roasCalculator.biayaAdminMarketplace" class="mt-1 w-full p-2 border rounded-md">
-                </div>
-            </div>
-
-            <div class="lg:col-span-2 space-y-6">
-                <div class="bg-white/70 backdrop-blur-sm p-6 rounded-2xl shadow-xl border border-slate-200">
-                    <div class="flex items-center justify-between border-b pb-3 mb-4">
-                        <h3 class="text-xl font-bold text-slate-800">2. Hasil Perhitungan</h3>
-                        <button @click="showModal('roasResultInfo')" class="bg-blue-100 text-blue-700 text-sm font-bold py-1 px-3 rounded-lg hover:bg-blue-200">Informasi</button>
-                    </div>
-                    <div v-if="roasResults.error" class="p-4 bg-red-100 text-red-700 border border-red-200 rounded-lg">
-                        {{ roasResults.error }}
-                    </div>
-                    <div v-else class="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
-                        <div class="p-4 bg-slate-50 rounded-lg border">
-                            <p class="text-sm font-medium text-slate-500">Profit Kotor / Penjualan</p>
-                            <p class="text-2xl font-bold mt-1 text-indigo-600">{{ formatCurrency(roasResults.profitKotor) }}</p>
-                        </div>
-                        <div class="p-4 bg-yellow-100 rounded-lg border border-yellow-300">
-                            <p class="text-sm font-medium text-yellow-800">ROAS Impas (BEP)</p>
-                            <p class="text-2xl font-bold mt-1 text-yellow-900">{{ roasResults.breakEvenROAS.toFixed(2) }}</p>
-                            <p class="text-xs text-yellow-700">ROAS minimum agar tidak rugi</p>
-                        </div>
-                        <div class="p-4 bg-slate-50 rounded-lg border">
-                            <p class="text-sm font-medium text-slate-500">Margin Profit Kotor</p>
-                            <p class="text-2xl font-bold mt-1 text-indigo-600">{{ roasResults.profitMargin.toFixed(1) }}%</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-white/70 backdrop-blur-sm p-6 rounded-2xl shadow-xl border border-slate-200">
-                    <h3 class="text-xl font-bold text-slate-800 border-b pb-3 mb-4">3. Target ROAS (untuk Profit)</h3>
-                    <p class="text-sm text-slate-600 mb-4">Untuk mendapatkan margin profit bersih dari penjualan, Anda harus mencapai target ROAS berikut:</p>
-                    <div class="overflow-x-auto">
-                        <table class="w-full text-sm">
-                            <thead class="text-left bg-slate-100">
-                                <tr>
-                                    <th class="p-3 font-semibold text-slate-600">Target Profit Margin</th>
-                                    <th class="p-3 font-semibold text-slate-600 text-center">Target ROAS yang Dibutuhkan</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="target in roasResults.targets" :key="target.margin" class="border-b">
-                                    <td class="p-3">Target profit **{{ target.margin }}%** dari Harga Jual</td>
-                                    <td class="p-3 text-center font-bold text-lg" :class="target.roas > roasResults.breakEvenROAS ? 'text-green-600' : 'text-slate-500'">
-                                        <span v-if="isFinite(target.roas)">{{ target.roas.toFixed(2) }}</span>
-                                        <span v-else>Tidak Mungkin</span>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                
-                <div class="bg-white/70 backdrop-blur-sm p-6 rounded-2xl shadow-xl border border-slate-200">
-                    <div class="flex items-center justify-between border-b pb-3 mb-4">
-    <h3 class="text-xl font-bold text-slate-800">4. Simulasi Iklan dengan Budget</h3>
-    <button @click="showModal('roasSimulationInfo')" class="bg-blue-100 text-blue-700 text-sm font-bold py-1 px-3 rounded-lg hover:bg-blue-200">Informasi</button>
-</div>
-                    <div class="max-w-md mb-6">
-                        <label class="block text-sm font-medium text-slate-700">Masukkan Estimasi Budget Iklan (per bulan)</label>
-                        <input type="number" v-model.number="uiState.roasCalculator.estimasiBiayaIklan" class="mt-1 w-full p-2 border rounded-md font-semibold">
-                    </div>
-
-                    <div v-if="roasResults.error">
-                        <p class="text-slate-500 text-center py-4">Silakan lengkapi data produk di atas terlebih dahulu.</p>
-                    </div>
-                    <div v-else class="overflow-x-auto">
-                        <table class="w-full text-sm">
-                            <thead class="text-left bg-slate-100">
-                                <tr>
-                                    <th class="p-3 font-semibold text-slate-600">Skenario</th>
-                                    <th class="p-3 font-semibold text-slate-600 text-center">Target ROAS</th>
-                                    <th class="p-3 font-semibold text-slate-600 text-center">Estimasi Order</th>
-                                    <th class="p-3 font-semibold text-slate-600 text-right">Estimasi Omset</th>
-                                    <th class="p-3 font-semibold text-slate-600 text-right bg-indigo-100 text-indigo-800">Estimasi Laba Bersih<br><span class="font-normal text-xs">(Setelah Biaya Iklan)</span></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="sim in roasSimulationResults" :key="sim.scenario" class="border-b">
-                                    <td class="p-3 font-semibold">{{ sim.scenario }}</td>
-                                    <td class="p-3 text-center text-lg font-bold" :class="{'text-yellow-700': sim.scenario.includes('Impas'), 'text-green-700': sim.scenario.includes('Target')}">
-                                        <div v-if="sim.scenario.includes('Kustom')" class="w-24 mx-auto">
-                                            <input type="number" step="0.1" v-model.number="uiState.roasCalculator.customRoasTarget" class="w-full p-1 text-center border rounded-md">
-                                        </div>
-                                        <span v-else>{{ typeof sim.targetRoas === 'number' ? sim.targetRoas.toFixed(2) : sim.targetRoas }}</span>
-                                    </td>
-                                    <td class="p-3 text-center">{{ sim.estimasiOrder.toFixed(0) }} order</td>
-                                    <td class="p-3 text-right">{{ formatCurrency(sim.estimasiOmset) }}</td>
-                                    <td class="p-3 text-right text-lg font-bold" :class="sim.estimasiLabaBersih >= 0 ? 'text-green-600' : 'text-red-600'">
-                                        {{ formatCurrency(sim.estimasiLabaBersih) }}
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-            </div>
-        </div>
-    </div>
-</div>
 
 <div v-if="activePage === 'laporan-keuangan'" class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
 <div v-if="isLaporanKeuanganLocked" class="mx-auto mt-16 max-w-sm rounded-2xl border bg-white p-8 text-center shadow-xl"><h3 class="text-xl font-bold">Halaman Terkunci</h3><p class="my-3 text-sm text-slate-600">Masukkan PIN keamanan Anda untuk membuka.</p><form @submit.prevent="unlockLaporanKeuangan"><input type="password" v-model="uiState.laporanKeuanganPinInput" placeholder="••••" class="w-full rounded-md border p-2 text-center text-lg"><p v-if="uiState.laporanKeuanganPinError" class="my-2 text-xs text-red-600">{{ uiState.laporanKeuanganPinError }}</p><button type="submit" class="mt-2 w-full rounded-lg bg-indigo-600 py-2.5 font-bold text-white">Buka</button></form></div>
