@@ -38,6 +38,7 @@
     <label class="text-sm">Urutkan<select v-model="sort" class="field"><option value="profit">Laba tertinggi</option><option value="loss">Laba terendah</option><option value="spend">Iklan terbesar</option><option value="omzet">Omzet terbesar</option><option value="qty">Pcs terbanyak</option><option value="name">Nama model</option></select></label>
    </div>
    <label class="flex items-center gap-2 text-sm"><input type="checkbox" v-model="showEmpty"> Tampilkan model tanpa aktivitas</label>
+   <AdsProfitCharts :rows="visible" :group-by="groupBy" />
    <div class="overflow-x-auto"><table class="w-full min-w-[1260px] text-sm">
     <thead><tr><th>Model</th><th v-if="groupBy==='shop'">Marketplace / toko</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Dana cocok</th><th>HPP</th><th>Iklan terpakai</th><th>Iklan dibukukan</th><th>Iklan / pcs</th><th>Omzet / iklan</th><th>Laba setelah iklan</th><th>Laba / pcs</th><th>Status</th></tr></thead>
     <tbody><tr v-for="r in visible" :key="r.id">
@@ -62,6 +63,7 @@
 /* global defineProps */
 import {ref,computed,watch} from 'vue';
 import {auth} from '../firebase.js';
+import AdsProfitCharts from './AdsProfitCharts.vue';
 const props=defineProps({userId:{type:String,default:''}});
 const day=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d).filter(p=>p.type!=='literal').reduce((a,p)=>(a[p.type]=p.value,a),{});
 const p=day(new Date()),today=p.year+'-'+p.month+'-'+p.day;
