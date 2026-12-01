@@ -20722,7 +20722,7 @@ SKU-BAJU-PUTIH-S"
                         <thead class="text-xs text-slate-700 uppercase bg-slate-100/50">
                             <tr>
                                 <th class="px-6 py-3">Nama Model</th>
-                                <th class="px-6 py-3">SKU</th>
+                                <th class="px-6 py-3">Kode Internal</th>
                                 <th class="px-6 py-3">Warna</th>
                                 <th class="px-6 py-3">Ukuran</th>
                                 <th class="px-6 py-3 text-center">Stok</th>
@@ -20797,7 +20797,7 @@ SKU-BAJU-PUTIH-S"
                                     </tr>
                                     <tr v-for="product in group.variants" :key="product.docId" class="border-b hover:bg-slate-100/70">
                                         <td class="px-6 py-3 pl-12">{{ product.nama }}</td>
-                                        <td class="px-6 py-3 font-mono text-xs">{{ product.sku }}</td>
+                                        <td class="px-6 py-3 text-xs"><details><summary class="cursor-pointer text-blue-600 whitespace-nowrap">Lihat kode</summary><span class="block max-w-[12rem] break-all font-mono text-slate-500 select-text">{{ product.sku }}</span></details></td>
                                         <td class="px-6 py-3">{{ product.warna }}</td>
                                         <td class="px-6 py-3">{{ product.varian }}</td>
                                         <td class="px-6 py-3 text-center">{{ formatNumber(product.stokFisik) }} pcs</td>
@@ -26206,11 +26206,11 @@ BAJU-PUTIH-M</pre>
                                 </div>
                                 
                                 <div v-if="item.modelProdukId">
-                                    <label class="block text-xs font-medium">SKU Produk (Untuk Aktual Jadi)</label>
+                                    <label class="block text-xs font-medium">Produk Jadi (Inventaris)</label>
                                     <select v-if="state.produk.filter(p => p.model_id === item.modelProdukId).length > 0" v-model="item.sku" @change="handleProductSkuChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
-                                        <option value="">-- Pilih SKU Terdaftar --</option>
+                                        <option value="">-- Pilih Produk Jadi --</option>
                                         <option v-for="product in state.produk.filter(p => p.model_id === item.modelProdukId)" :key="product.sku" :value="product.sku">
-                                            {{ product.sku }} - {{ product.varian }}
+                                            {{ [state.settings.modelProduk.find(m => m.id === product.model_id)?.namaModel || product.nama || 'Produk', product.warna || 'Tanpa warna', product.varian || 'Tanpa ukuran'].join(' — ') }}
                                         </option>
                                     </select>
                                      <div v-else class="mt-1 p-2 text-sm text-red-700 bg-red-100 border border-red-300 rounded-md">
@@ -26375,11 +26375,11 @@ BAJU-PUTIH-M</pre>
                                 </div>
                                 
                                 <div v-if="item.modelProdukId">
-                                    <label class="block text-xs font-medium">SKU Produk (Untuk Aktual Jadi)</label>
+                                    <label class="block text-xs font-medium">Produk Jadi (Inventaris)</label>
                                     <select v-model="item.sku" @change="handleProductSkuChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
-                                        <option value="">-- Pilih SKU Terdaftar --</option>
+                                        <option value="">-- Pilih Produk Jadi --</option>
                                         <option v-for="product in state.produk.filter(p => p.model_id === item.modelProdukId)" :key="product.sku" :value="product.sku">
-                                            {{ product.sku }} - {{ product.varian }}
+                                            {{ [state.settings.modelProduk.find(m => m.id === product.model_id)?.namaModel || product.nama || 'Produk', product.warna || 'Tanpa warna', product.varian || 'Tanpa ukuran'].join(' — ') }}
                                         </option>
                                     </select>
                                 </div>
@@ -26511,11 +26511,11 @@ BAJU-PUTIH-M</pre>
             <div class="space-y-6 text-slate-700 leading-relaxed prose max-w-none">
                 
                 <div>
-                    <h4 class="text-xl font-semibold">Memahami Kolom SKU</h4>
-                    <p class="mt-2">Form ini memiliki dua jenis kolom SKU untuk menangani produk utama dan produk kombinasi secara terpisah.</p>
+                    <h4 class="text-xl font-semibold">Memahami Produk Jadi dan Kombinasi</h4>
+                    <p class="mt-2">Form ini memisahkan pilihan produk jadi yang terhubung ke inventaris dan pencatatan bahan kombinasi secara manual.</p>
                     <ul class="list-disc list-inside space-y-2 mt-2 text-sm">
                         <li>
-                            <strong>SKU Produk (Untuk Aktual Jadi):</strong> Gunakan dropdown ini untuk memilih SKU produk akhir yang <strong>sudah terdaftar di Manajemen Inventaris</strong>. Stok dari SKU inilah yang akan bertambah ketika Anda menekan tombol "+ Masukkan ke Inventaris". Wajib diisi untuk bahan utama.
+                            <strong>Produk Jadi (Inventaris):</strong> Pilih nama model, warna, dan ukuran produk akhir yang <strong>sudah terdaftar di Manajemen Inventaris</strong>. Kode SKU internal tetap digunakan untuk memastikan stok varian yang tepat bertambah ketika Anda menekan tombol "+ Masukkan ke Inventaris". Wajib diisi untuk bahan utama.
                         </li>
                         <li>
                             <strong>SKU Kombinasi (Tulis Manual):</strong> Gunakan kolom teks ini untuk memberi nama pada bahan komponen atau kombinasi (contoh untuk bagian tangan: nama model bajunya madina lalu warnanya putih lalu SIzenya M / no angka alhasil tulis dikolom SKU Kombinasi (Tulis Manual) tulisnya MDN htm M di singkat agar cepat"). Data ini <strong>tidak terhubung ke inventaris</strong> dan hanya berfungsi untuk pencatatan biaya bahan tambahan pada produk akhir.
