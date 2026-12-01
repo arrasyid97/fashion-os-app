@@ -77,7 +77,8 @@ import * as XLSX from 'xlsx';
 import { db, auth } from '../firebase.js';
 import { parseOrderPayoutWorkbook } from '../marketplace-settlement.js';
 import {isReturnedOrder} from '../order-return.js';
-import { collection, getDocs, query, where, writeBatch, doc, onSnapshot } from 'firebase/firestore';
+import {loadSalesV4,markSharedDirty} from '../shared-read-v4.js';
+import { doc, runTransaction } from 'firebase/firestore';
 
 const props = defineProps({
     userId: { type: String, default: '' },
@@ -111,7 +112,7 @@ async function inspectSettlement(){
 async function confirmSettlement(){
  if(!canConfirmSettlement.value)return;
  settlementBusy.value=true;settlementError.value='';settlementMessage.value='';
- try{const r=await settlementRequest('settlement_confirm');const transactions=r.transactions.map(t=>({...t,tanggalPencairan:new Date(t.tanggalPencairan)}));const record={...r.keuanganRecord,tanggal:new Date(r.keuanganRecord.tanggal)};emit('completed',{transactions,financeUpdate:true,keuanganRecord:record});settlementMessage.value=r.count+' pesanan terkonfirmasi. Total pencairan '+formatCurrency(r.total)+' tersimpan satu kali; stok tetap.';settlementRows.value=settlementRows.value.map(x=>({...x,already:true}));await loadPendingTransactions();}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+ try{const r=await settlementRequest('settlement_confirm');const transactions=r.transactions.map(t=>({...t,tanggalPencairan:new Date(t.tanggalPencairan)}));const record={...r.keuanganRecord,tanggal:new Date(r.keuanganRecord.tanggal)};markSharedDirty('sales','finance');emit('completed',{transactions,financeUpdate:true,keuanganRecord:record});settlementMessage.value=r.count+' pesanan terkonfirmasi. Total pencairan '+formatCurrency(r.total)+' tersimpan satu kali; stok tetap.';settlementRows.value=settlementRows.value.map(x=>({...x,already:true}));await loadPendingTransactions();}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
 }
 const pendingTransactions = ref([]);
 const pendingLoading = ref(false);
@@ -148,25 +149,22 @@ function pendingDateKey(tx) {
 function transactionHpp(tx) {
     return Number(tx.totalHpp) || (tx.items || []).reduce((sum, item) => sum + (Number(item.hpp) || 0) * (Number(item.qty) || 0), 0);
 }
-function applyPendingSnapshot(documents) {
-    const all=documents.map(item=>({id:item.id,...item.data()}));
+function applyPendingSnapshot(all) {
     pendingTransactions.value=all.filter(tx=>!isReturnedOrder(tx)&&['','belumcair','waiting'].includes(norm(tx.statusPencairan))).sort((a,b)=>(pendingDateKey(a)||'').localeCompare(pendingDateKey(b)||''));
     if(!selectedPendingTransactions.value.length){const first=pendingTransactions.value.map(pendingDateKey).find(key=>key.startsWith(calendarMonth.value));if(first)selectedPendingDay.value=first;}
 }
+let pendingGeneration=0;
 async function loadPendingTransactions() {
-    if(!props.userId)return;pendingLoading.value=true;
-    try{const snap=await getDocs(query(collection(db,'transactions'),where('userId','==',props.userId)));applyPendingSnapshot(snap.docs);}
-    catch(error){resolutionMessage.value=error.message||'Pesanan belum dapat dimuat.';}
-    finally{pendingLoading.value=false;}
+    const uid=props.userId,g=++pendingGeneration;
+    if(!uid){pendingTransactions.value=[];return;}
+    pendingLoading.value=true;
+    try{const rows=await loadSalesV4(uid);if(g===pendingGeneration&&uid===props.userId)applyPendingSnapshot(rows);}
+    catch(error){if(g===pendingGeneration)resolutionMessage.value=error.message||'Pesanan belum dapat dimuat.';}
+    finally{if(g===pendingGeneration)pendingLoading.value=false;}
 }
-let stopPending=null;
-function subscribePendingTransactions(){
-    if(stopPending)stopPending();pendingTransactions.value=[];if(!props.userId)return;
-    const uid=props.userId;pendingLoading.value=true;
-    stopPending=onSnapshot(query(collection(db,'transactions'),where('userId','==',uid)),snap=>{if(uid!==props.userId)return;applyPendingSnapshot(snap.docs);pendingLoading.value=false;},error=>{if(uid===props.userId){resolutionMessage.value=error.message||'Daftar pesanan belum dapat diperbarui.';pendingLoading.value=false;}});
-}
-watch(()=>props.userId,subscribePendingTransactions);
-onBeforeUnmount(()=>{if(stopPending)stopPending();});
+function onPendingFocus(){if(!document.hidden)void loadPendingTransactions();}
+watch(()=>props.userId,loadPendingTransactions);
+onBeforeUnmount(()=>{pendingGeneration++;window.removeEventListener('focus',onPendingFocus);document.removeEventListener('visibilitychange',onPendingFocus);});
 function selectFirstPendingDay() {
     const first = pendingTransactions.value.map(pendingDateKey).find(key => key.startsWith(calendarMonth.value));
     selectedPendingDay.value = first || calendarMonth.value + '-01';
@@ -177,22 +175,27 @@ async function markLost(orderId, channelId) {
         const txs = pendingTransactions.value.filter(tx => norm(tx.marketplaceOrderId) === norm(orderId) && norm(tx.channelId) === norm(channelId));
         const hpp = txs.reduce((sum, tx) => sum + transactionHpp(tx), 0);
         if (!txs.length || hpp <= 0) throw new Error('Transaksi tidak ditemukan atau HPP belum diisi. Lengkapi HPP sebelum mencatat barang hilang.');
-        const batch = writeBatch(db);
-        txs.forEach(tx => {
-            batch.update(doc(db, 'transactions', tx.id), { statusPencairan: 'Barang Hilang', statusDataMarketplace: 'hilang', barangHilangDikonfirmasiManual: true });
-            const expenseId = 'marketplace-loss-' + tx.id;
-            batch.set(doc(db, 'keuangan', expenseId), {
-                userId: props.userId, jenis: 'pengeluaran', kategori: 'Kerugian Barang Marketplace',
-                tipeBiaya: 'operasional', jumlah: transactionHpp(tx), amount: transactionHpp(tx),
-                tanggal: new Date(), channel: tx.channel || '', channelId: tx.channelId || '',
-                marketplaceOrderId: orderId, transactionId: tx.id,
-                sumber: 'marketplace_order_loss', catatan: 'Barang hilang. HPP dicatat sebagai pengeluaran.'
-            }, { merge: true });
+        await runTransaction(db,async transaction=>{
+            const refs=txs.map(tx=>doc(db,'transactions',tx.id));
+            const fresh=await Promise.all(refs.map(ref=>transaction.get(ref)));
+            for(let i=0;i<fresh.length;i++){
+                const t=fresh[i].data();
+                if(!t||t.userId!==props.userId||norm(t.marketplaceOrderId)!==norm(orderId)||norm(t.channelId)!==norm(channelId)||isReturnedOrder(t)||!['','belumcair','waiting'].includes(norm(t.statusPencairan))||transactionHpp(t)!==transactionHpp(txs[i]))throw Error('Status pesanan berubah. Muat ulang sebelum mencatat barang hilang.');
+            }
+            for(let i=0;i<txs.length;i++){
+                const tx=txs[i];
+                transaction.update(refs[i],{statusPencairan:'Barang Hilang',statusDataMarketplace:'hilang',barangHilangDikonfirmasiManual:true});
+                transaction.set(doc(db,'keuangan','marketplace-loss-'+tx.id),{
+                    userId:props.userId,jenis:'pengeluaran',kategori:'Kerugian Barang Marketplace',tipeBiaya:'operasional',jumlah:transactionHpp(tx),amount:transactionHpp(tx),
+                    tanggal:new Date(),channel:tx.channel||'',channelId:tx.channelId||'',marketplaceOrderId:orderId,transactionId:tx.id,sumber:'marketplace_order_loss',catatan:'Barang hilang. HPP dicatat sebagai pengeluaran.'
+                },{merge:true});
+            }
         });
-        await batch.commit(); resolutionMessage.value = 'Pesanan ' + orderId + ' ditandai hilang. Pengeluaran HPP ' + formatCurrency(hpp) + ' sudah dicatat.'; await loadPendingTransactions();
+        markSharedDirty('sales','finance');
+        resolutionMessage.value = 'Pesanan ' + orderId + ' ditandai hilang. Pengeluaran HPP ' + formatCurrency(hpp) + ' sudah dicatat.'; await loadPendingTransactions();
     } catch (error) { resolutionMessage.value = error?.message || 'Pencatatan barang hilang gagal.'; }
 }
-onMounted(subscribePendingTransactions);
+onMounted(()=>{void loadPendingTransactions();window.addEventListener('focus',onPendingFocus);document.addEventListener('visibilitychange',onPendingFocus);});
 
 function formatCurrency(value) {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(value) || 0);

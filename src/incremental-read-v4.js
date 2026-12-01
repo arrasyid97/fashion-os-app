@@ -135,8 +135,10 @@ const requestChanges = async (
     firebaseFunctions,
     moduleName,
     sinceVersion,
-    metadataOnly = false
+    metadataOnly = false,
+    transport = null
 ) => {
+    if (transport) return normalizeResponse({data: await transport({moduleName,sinceVersion,metadataOnly})});
     const callable =
         httpsCallable(
             firebaseFunctions,
@@ -157,13 +159,14 @@ const requestChangesWithDirtyWait =
         firebaseFunctions,
         moduleName,
         sinceVersion,
-        dirty
+        dirty,
+        transport
     }) => {
         let response =
             await requestChanges(
                 firebaseFunctions,
                 moduleName,
-                sinceVersion
+                sinceVersion,false,transport
             );
 
         if (!dirty) {
@@ -185,7 +188,7 @@ const requestChangesWithDirtyWait =
                 await requestChanges(
                     firebaseFunctions,
                     moduleName,
-                    sinceVersion
+                    sinceVersion,false,transport
                 );
         }
 
@@ -198,12 +201,14 @@ const runIncrementalModuleSyncV4 =
         moduleName,
         cacheKey,
         validatePayload,
-        mergeChanges
+        mergeChanges,
+        transport = null,
+        expectedUserId = null
     }) => {
         const snapshot =
             await readModuleCacheSnapshot(
                 moduleName,
-                cacheKey
+                cacheKey,expectedUserId
             );
 
         const hasValidSnapshot =
@@ -235,12 +240,12 @@ const runIncrementalModuleSyncV4 =
                     firebaseFunctions,
                     moduleName,
                     0,
-                    true
+                    true,transport
                 )
                 : await requestChangesWithDirtyWait({
                     firebaseFunctions,
                     moduleName,
-                    sinceVersion,
+                    sinceVersion,transport,
                     dirty:
                         snapshot?.dirty ===
                         true
@@ -320,7 +325,7 @@ const runIncrementalModuleSyncV4 =
             moduleName,
             cacheKey,
             payload,
-            response.currentVersion
+            response.currentVersion,expectedUserId
         );
 
         return {
@@ -341,7 +346,7 @@ const runIncrementalModuleSyncV4 =
 export const syncIncrementalModuleV4 =
     options => {
         const requestKey =
-            `${options.moduleName}::${options.cacheKey}`;
+            `${options.expectedUserId||''}::${options.moduleName}::${options.cacheKey}`;
 
         if (
             activeSyncRequests.has(
@@ -378,7 +383,8 @@ export const finalizeFullReloadV4 =
         payload,
         baselineVersion,
         validatePayload,
-        mergeChanges
+        mergeChanges,
+        expectedUserId = null
     }) => {
         if (!validatePayload(payload)) {
             return {
@@ -435,7 +441,7 @@ export const finalizeFullReloadV4 =
                 moduleName,
                 cacheKey,
                 finalPayload,
-                response.currentVersion
+                response.currentVersion,expectedUserId
             );
 
             return {

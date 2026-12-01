@@ -62,9 +62,10 @@
 <script setup>
 /* global defineProps */
 import {ref,computed,watch} from 'vue';
-import {auth} from '../firebase.js';
+import {loadMonitorV4} from '../shared-read-v4.js';
+import monitorCore from '../../server/ads-monitor-core.cjs';
 import AdsProfitCharts from './AdsProfitCharts.vue';
-const props=defineProps({userId:{type:String,default:''}});
+const props=defineProps({userId:{type:String,default:''},settingsData:{type:Object,default:()=>({})}});
 const day=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d).filter(p=>p.type!=='literal').reduce((a,p)=>(a[p.type]=p.value,a),{});
 const p=day(new Date()),today=p.year+'-'+p.month+'-'+p.day;
 const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -104,13 +105,12 @@ let generation=0;
 async function load(){
  const g=++generation;error.value='';result.value=null;
  if(!props.userId){loading.value=false;return;}
- if(!start.value||!end.value||start.value>end.value||end.value>today){error.value='Periode tidak valid.';loading.value=false;return;}
+ if(!start.value||!end.value||start.value>end.value||end.value>today||(Date.parse(end.value)-Date.parse(start.value))/86400000>=366){error.value='Periode tidak valid (maksimal 366 hari).';loading.value=false;return;}
  loading.value=true;
  try{
-  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
-  const token=await user.getIdToken();
-  const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'ads_profit_monitor',start:start.value,end:end.value})});
-  const data=await response.json();if(!response.ok)throw Error(data.message||'Gagal membaca monitoring.');
+  const periodStart=start.value,periodEnd=end.value;
+  const all=await loadMonitorV4(props.userId);
+  const data={start:periodStart,end:periodEnd,today,rows:monitorCore.aggregate({...all,settings:props.settingsData,start:periodStart,end:periodEnd,today})};
   if(g===generation)result.value=data;
  }catch(e){if(g===generation)error.value=e.message||'Gagal membaca monitoring.';}finally{if(g===generation)loading.value=false;}
 }

@@ -193,8 +193,9 @@
 <script setup>
 /* global defineProps, defineEmits */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { collection, deleteDoc, doc, getDocs, query, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase.js';
+import {loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
 import { reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
@@ -325,16 +326,13 @@ async function loadData() {
     loading.value = true;
     loadError.value = '';
     try {
-        const [partnerSnap, recordSnap, financeSnap, transactionSnap] = await Promise.all([
-            getDocs(query(collection(db, 'investors'), where('userId', '==', props.userId))),
-            getDocs(query(collection(db, 'investor_payments'), where('userId', '==', props.userId))),
-            getDocs(query(collection(db, 'keuangan'), where('userId', '==', props.userId))),
-            getDocs(query(collection(db, 'transactions'), where('userId', '==', props.userId)))
-        ]);
-        partners.value = partnerSnap.docs.map(item => ({ id: item.id, ...item.data() })).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'id'));
-        records.value = recordSnap.docs.map(item => ({ id: item.id, ...item.data() }));
-        financeRecords.value = financeSnap.docs.map(item => ({ id: item.id, ...item.data() }));
-        transactions.value = transactionSnap.docs.map(item => ({ id: item.id, ...item.data() }));
+        const uid=props.userId;
+        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid),loadFinanceV4(uid),loadSalesV4(uid)]);
+        if(uid!==props.userId)return;
+        partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
+        records.value=investment.records;
+        financeRecords.value=finance;
+        transactions.value=sales;
         if (!reportPartnerId.value && partners.value.length) reportPartnerId.value = partners.value[0].id;
         if (!capitalForm.value.partnerId && partners.value.length) capitalForm.value.partnerId = partners.value[0].id;
         if (!returnForm.value.partnerId && partners.value.length) returnForm.value.partnerId = partners.value[0].id;
@@ -361,7 +359,7 @@ async function createPartner() {
         const finance = { userId: props.userId, jenis: 'pemasukan', kategori: 'Modal Kerja Sama', jumlah: initialAmount, amount: initialAmount, tanggal: date, catatan: 'Modal awal dari ' + name, sumber: 'kerja_sama_modal', investorId: partnerRef.id, isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true };
         const batch = writeBatch(db);
         batch.set(partnerRef, partner); batch.set(capitalRef, record); batch.set(financeRef, finance);
-        await batch.commit();
+        await batch.commit(); markSharedDirty('investment','finance');
         partners.value = [...partners.value, { id: partnerRef.id, ...partner }];
         appendRecord({ id: capitalRef.id, ...record });
         appendFinance({ id: financeRef.id, ...finance });
@@ -433,7 +431,7 @@ async function savePartnerEdits() {
                 jumlah: initialAmount, amount: initialAmount, tanggal: date, catatan: 'Modal awal dari ' + name
             });
         }
-        await batch.commit();
+        await batch.commit(); markSharedDirty('investment','finance');
         partners.value = partners.value.map(item => item.id === partner.id
             ? { ...item, name, amount: initialAmount, profitShare, startDate: date }
             : item);
@@ -459,7 +457,7 @@ async function removePartner(partner) {
     if (!partner?.id || !props.userId) return;
     saving.value = true; loadError.value = ''; successMessage.value = '';
     try {
-        await deleteDoc(doc(db, 'investors', partner.id));
+        await deleteDoc(doc(db, 'investors', partner.id)); markSharedDirty('investment');
         partners.value = partners.value.filter(item => item.id !== partner.id);
         if (reportPartnerId.value === partner.id) reportPartnerId.value = partners.value[0]?.id || '';
         if (capitalForm.value.partnerId === partner.id) capitalForm.value.partnerId = partners.value[0]?.id || '';
@@ -486,7 +484,7 @@ async function addCapital() {
         const note = capitalForm.value.note.trim() || 'Tambahan modal kerja sama';
         const record = { userId: props.userId, investorId: partner.id, investorName: partner.name, recordType: 'capital_contribution', amount: value, amountPaid: value, paymentDate: date, paymentMethod: 'setoran_modal', note, totalPayment: 0 };
         const finance = { userId: props.userId, jenis: 'pemasukan', kategori: 'Modal Kerja Sama', jumlah: value, amount: value, tanggal: date, catatan: note + ' · ' + partner.name, sumber: 'kerja_sama_modal', investorId: partner.id, isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true };
-        const batch = writeBatch(db); batch.set(recordRef, record); batch.set(financeRef, finance); await batch.commit();
+        const batch = writeBatch(db); batch.set(recordRef, record); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
         appendRecord({ id: recordRef.id, ...record }); appendFinance({ id: financeRef.id, ...finance });
         capitalForm.value = { ...capitalForm.value, amount: '', note: '' }; successMessage.value = 'Tambahan modal berhasil dicatat.';
     } catch (error) { loadError.value = error?.message || 'Tambahan modal gagal disimpan.'; }
@@ -504,7 +502,7 @@ async function recordProfitPayment() {
         const date = localDate(profitPaymentForm.value.date);
         const payment = { userId: props.userId, investorId: partner.id, investorName: partner.name, recordType: 'profit_share', period: profitSummary.value.label, periodStart: periodStart.value, periodEnd: periodEnd.value, payoutTotal: profitSummary.value.payout, hppTotal: profitSummary.value.hpp, operatingExpenses: profitSummary.value.expenses, profitBasis: profitSummary.value.profit, profitSharePercentage: amount(partner.profitShare), shareDue: profitSummary.value.shareDue, amountPaid: value, investorShare: value, totalPayment: value, paymentDate: date, paymentMethod: profitPaymentForm.value.method, note: 'Pembayaran bagian laba periode ' + profitSummary.value.label };
         const finance = { userId: props.userId, jenis: 'pengeluaran', kategori: 'Pembayaran Bagi Hasil', jumlah: value, amount: value, tanggal: date, catatan: 'Bagi hasil ' + partner.name + ' · ' + profitSummary.value.label, sumber: 'kerja_sama_modal_bagi_hasil', investorId: partner.id, isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true, isProfitDistribution: true, periodeLabaTahun: Number(periodEnd.value.slice(0, 4)), periodeLabaBulan: Number(periodEnd.value.slice(5, 7)), periodeMulai: periodStart.value, periodeSelesai: periodEnd.value };
-        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit();
+        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
         appendRecord({ id: paymentRef.id, ...payment }); appendFinance({ id: financeRef.id, ...finance });
         profitPaymentForm.value = { amount: '', date: today, method: 'transfer' };
         successMessage.value = 'Pembayaran bagi hasil berhasil dicatat dan ditautkan ke dasar perhitungannya.';
@@ -522,7 +520,7 @@ async function recordOwnerProfitPayment() {
         const date = localDate(ownerProfitPaymentForm.value.date);
         const payment = { userId: props.userId, recordType: 'owner_profit_share', beneficiaryType: 'owner_operator', beneficiaryName: 'Pemilik/Pengelola', period: profitSummary.value.label, periodStart: periodStart.value, periodEnd: periodEnd.value, payoutTotal: profitSummary.value.payout, hppTotal: profitSummary.value.hpp, operatingExpenses: profitSummary.value.expenses, profitBasis: profitSummary.value.profit, profitSharePercentage: profitSummary.value.ownerSharePercent, shareDue: profitSummary.value.ownerShareDue, amountPaid: value, totalPayment: value, paymentDate: date, paymentMethod: ownerProfitPaymentForm.value.method, note: 'Pembayaran bagian pengelola untuk periode ' + profitSummary.value.label };
         const finance = { userId: props.userId, jenis: 'pengeluaran', kategori: 'Pembayaran Bagian Pengelola', jumlah: value, amount: value, tanggal: date, catatan: 'Bagian pengelola · ' + profitSummary.value.label, sumber: 'kerja_sama_modal_bagi_hasil', isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true, isProfitDistribution: true, isOwnerProfitDistribution: true, periodeLabaTahun: Number(periodEnd.value.slice(0, 4)), periodeLabaBulan: Number(periodEnd.value.slice(5, 7)), periodeMulai: periodStart.value, periodeSelesai: periodEnd.value };
-        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit();
+        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
         appendRecord({ id: paymentRef.id, ...payment }); appendFinance({ id: financeRef.id, ...finance });
         ownerProfitPaymentForm.value = { amount: '', date: today, method: 'transfer' };
         successMessage.value = 'Pembayaran bagian pengelola berhasil dicatat dan ditautkan ke dasar perhitungannya.';
@@ -541,7 +539,7 @@ async function recordPrincipalReturn() {
         const note = returnForm.value.note.trim() || 'Pengembalian pokok modal';
         const payment = { userId: props.userId, investorId: partner.id, investorName: partner.name, recordType: 'principal_return', amount: value, amountPaid: value, totalPayment: value, paymentDate: date, paymentMethod: returnForm.value.method, note };
         const finance = { userId: props.userId, jenis: 'pengeluaran', kategori: 'Pengembalian Modal Kerja Sama', jumlah: value, amount: value, tanggal: date, catatan: note + ' · ' + partner.name, sumber: 'pengembalian_modal_kerja_sama', investorId: partner.id, isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true };
-        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit();
+        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
         appendRecord({ id: paymentRef.id, ...payment }); appendFinance({ id: financeRef.id, ...finance });
         returnForm.value = { ...returnForm.value, amount: '', note: '' };
         successMessage.value = 'Pengembalian modal tercatat terpisah dari laba.';

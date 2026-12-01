@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { journalAdsWrite } = require('./ads-read-v4.cjs');
 const text = v => String(v ?? '').trim();
 const norm = v => text(v).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
 const id = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -221,7 +222,7 @@ async function shopeeAds({db,userId,input}){
         if(sum!==total)fail('Jumlah rincian tidak sama dengan Summary. Impor dibatalkan.');
         const refs=[...entries].map(([k,v])=>({ref:reports.doc(k),v}));
         // Upsert one document per order/release date. Reimport is idempotent.
-        for(let i=0;i<refs.length;i+=400){const batch=db.batch();for(const x of refs.slice(i,i+400))batch.set(x.ref,x.v);await batch.commit();}
+        for(let i=0;i<refs.length;i+=400)await journalAdsWrite(db,userId,refs.slice(i,i+400).map(x=>({ref:x.ref,data:x.v,collectionName:platform+'_ads_income'})));
         return {count:refs.length,total};
     }
     const model=text(input.model);
@@ -258,7 +259,7 @@ async function shopeeAds({db,userId,input}){
         if(!conditions.includes(condition))fail('Pilih kondisi iklan.');
         const record={channelId:ctx.channel.id,model,date,spend,condition,settings:s,omzet:optional(input.omzet,'Omzet'),views:optional(input.views,'Tayangan'),clicks:optional(input.clicks,'Klik'),cart:optional(input.cart,'Tambah keranjang')};
         if(record.views!==null&&record.clicks!==null&&record.clicks>record.views)fail('Klik tidak boleh melebihi tayangan.');
-        await logs.doc(id(ctx.channel.id,model,date)).set(record);return {saved:true};
+        await journalAdsWrite(db,userId,[{ref:logs.doc(id(ctx.channel.id,model,date)),data:record,collectionName:platform+'_ads_daily'}]);return {saved:true};
     }
     if(action!=='load')fail('Tindakan tidak dikenal.');
     const [txSnap,logSnap,reportSnap]=await Promise.all([

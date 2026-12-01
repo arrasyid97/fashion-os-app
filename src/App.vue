@@ -9,6 +9,7 @@ import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue'
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
+import {loadAdsV4,summarizeAdsYear} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
@@ -3897,10 +3898,8 @@ watch([activePage, currentUser, () => uiState.laporanKeuanganTahun], async ([pag
     if(!Number.isInteger(Number(year))||Number(year)<2000||Number(year)>2100)return;
     reportAds.value.loading=true;
     try{
-        const token=await user.getIdToken();
-        const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'report_ads_summary',year:Number(year)})});
-        const result=await response.json();
-        if(!response.ok)throw Error(result.message||'Gagal membaca pendataan iklan.');
+        const ads=await loadAdsV4(user.uid);
+        const result={months:summarizeAdsYear(ads,Number(year))};
         if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',months:result.months||[]};
     }catch(e){if(generation===reportAdsGeneration)reportAds.value={loading:false,error:e.message||'Pendataan iklan belum dapat dibaca.',months:[]};}
 }, {immediate:true});
@@ -4710,6 +4709,7 @@ function handleMarketplaceImportCompleted(payload) {
         upsertById(dashboardPeriodData.finance, record);
         if (isDateToday(record.tanggal)) upsertById(dashboardTodayData.finance, record);
     });
+    if(financeRecords.length){invalidateModuleCache('finance');dataFetched.finance=false;dashboardSummaryV2MemoryCache.clear();}
     const importedTransactions = payload?.transactions || [];
     if (!importedTransactions.length) return;
 
@@ -20271,14 +20271,14 @@ void [
 </div>
 
 <div v-if="activePage === 'pendataan-iklan'">
-    <ShopeeAdsTracking :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
+    <ShopeeAdsTracking :settings-data="state.settings" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
 </div>
 <div v-if="activePage === 'pendataan-iklan-tiktok'">
-    <ShopeeAdsTracking :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
+    <ShopeeAdsTracking :settings-data="state.settings" :key="'tiktok-'+currentUser?.uid" platform="tiktok" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @expense-updated="handleFabricShoppingUpdated" />
 </div>
 
 <div v-if="activePage === 'monitoring-iklan-profit'">
-    <AdsProfitMonitor :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
+    <AdsProfitMonitor :settings-data="state.settings" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
 </div>
 
 <div v-if="activePage === 'konfirmasi-berhasil'">

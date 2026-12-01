@@ -120,7 +120,9 @@
 /* global defineProps, defineEmits */
 import {ref,computed,watch,onMounted,nextTick} from 'vue';
 import {auth} from '../firebase.js';
-const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'}});
+import {loadMonitorV4, markSharedDirty} from '../shared-read-v4.js';
+import analytics from '../../server/ads-analytics.cjs';
+const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'},settingsData:{type:Object,default:()=>({})}});
 const emit=defineEmits(['expense-updated']);
 const brand=computed(()=>props.platform==='tiktok'?'TikTok':'Shopee');
 const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
@@ -309,7 +311,7 @@ async function api(action,extra={}){
 }
 async function load(){
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],load);
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value='';model.value='';}catch(e){error.value=e.message;}finally{busy.value=false;}});
@@ -322,7 +324,7 @@ async function postExpense(row){
  busy.value=true;error.value='';message.value='';
  try{
   const result=await api('post_expense',{date:row.date,expectedSpend:row.spend});
-  emit('expense-updated',result);
+  markSharedDirty('finance');emit('expense-updated',result);
   if(g!==generation)return;
   row.expensePosted=!result.removed;
   row.expenseAmount=result.removed?null:row.spend;

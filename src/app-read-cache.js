@@ -339,8 +339,11 @@ export const readModuleCache = async (
 // keamanan data ditentukan oleh incrementalVersion dan jurnal server.
 export const readModuleCacheSnapshot = async (
     moduleName,
-    cacheKey
+    cacheKey,
+    expectedUserId = null
 ) => {
+    if (expectedUserId && expectedUserId !== activeUserId) return null;
+    const snapshotUserId = activeUserId;
     if (
         !cacheEnabled ||
         !activeUserId ||
@@ -363,7 +366,7 @@ export const readModuleCacheSnapshot = async (
         );
 
         if (
-            !record ||
+            !record || snapshotUserId !== activeUserId || record.userId !== snapshotUserId ||
             record.schemaVersion !==
                 CACHE_SCHEMA_VERSION ||
             typeof record.payload !== 'string'
@@ -476,8 +479,11 @@ export const writeIncrementalModuleCache =
         moduleName,
         cacheKey,
         payload,
-        incrementalVersion
+        incrementalVersion,
+        expectedUserId = null
     ) => {
+        if (expectedUserId && expectedUserId !== activeUserId) return false;
+        const snapshotUserId = activeUserId;
         if (
             !cacheEnabled ||
             !activeUserId ||
@@ -518,9 +524,7 @@ export const writeIncrementalModuleCache =
                 store => store.put(record)
             );
 
-            localStorage.removeItem(
-                dirtyStorageKey(
-                    activeUserId,
+            localStorage.removeItem(dirtyStorageKey(snapshotUserId,
                     moduleName
                 )
             );
