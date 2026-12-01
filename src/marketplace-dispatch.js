@@ -39,6 +39,8 @@ function headerMap(row, platform) {
     ));
 }
 
+const SIMPLE_COLUMNS={orderId:['No Pesanan','ID Pesanan','Order ID'],sku:['SKU','Seller SKU','Nomor Referensi SKU'],color:['Warna','Color'],size:['Ukuran','Size'],qty:['Qty','Jumlah','Quantity']};
+function simpleHeader(row){const m=new Map(row.map((v,i)=>[dispatchKey(v),i]));return Object.fromEntries(Object.entries(SIMPLE_COLUMNS).map(([k,a])=>[k,a.map(dispatchKey).map(v=>m.get(v)).find(i=>i!==undefined)]));}
 const TEMPLATE_MARKERS={fashionosshopee:'shopee',fashionostiktok:'tiktok'};
 const templateMarker=table=>TEMPLATE_MARKERS[dispatchKey(table[0]?.[0])]||'';
 export function findDispatchSheets(workbook, XLSX, platform) {
@@ -49,6 +51,8 @@ export function findDispatchSheets(workbook, XLSX, platform) {
     for(const {name,table} of sheets){
         const marker=templateMarker(table);
         if(template&&marker!==platform)continue;
+        const simpleIndex=table.slice(0,20).findIndex(row=>Object.values(simpleHeader(row)).every(i=>i!==undefined)&&row.filter(v=>dispatchText(v)).length===5);
+        if(!marker&&simpleIndex>=0){result.push({name,table,headerIndex:simpleIndex,columns:simpleHeader(table[simpleIndex]),simple:true});continue;}
         const headerIndex=table.slice(0,20).findIndex(row=>{
             const map=headerMap(row,platform);
             return ['orderId','status','sku','qty','variation'].every(field=>map[field]!==undefined);
@@ -96,7 +100,30 @@ export function dispatchUnitPrice(value) {
     const normalized=/^\d{1,3}(?:\.\d{3})+$/.test(raw)?raw.replace(/\./g,''):/^\d{1,3}(?:,\d{3})+$/.test(raw)?raw.replace(/,/g,''):raw;
     return /^\d+$/.test(normalized)&&Number.isSafeInteger(Number(normalized))?Number(normalized):null;
 }
-export function parseDispatchSheet(sheet, platform) {
+export function parseDispatchSheet(sheet, platform, importDate='') {
+    if(sheet.simple){
+        const date=dispatchOrderDate(importDate);
+        if(!date)throw Error('Pilih tanggal pesanan terlebih dahulu.');
+        const grouped=new Map(),warnings=[];
+        const cell=(r,k)=>r[sheet.columns[k]];
+        sheet.table.slice(sheet.headerIndex+1).forEach((r,i)=>{
+            if(!r.some(v=>dispatchText(v)))return;
+            const rowNumber=sheet.headerIndex+i+2;
+            const id=cell(r,'orderId'),orderId=dispatchText(id),sku=dispatchText(cell(r,'sku')),color=dispatchText(cell(r,'color')),size=dispatchText(cell(r,'size')),q=dispatchText(cell(r,'qty')),qty=/^[0-9]+$/.test(q)?Number(q):0;
+            if(!/^[a-z0-9_-]{1,120}$/i.test(orderId)||typeof id==='number'&&(!Number.isSafeInteger(id)||Math.abs(id)>=1e15)){warnings.push('Baris '+rowNumber+': nomor pesanan tidak valid. Simpan nomor panjang sebagai teks.');return;}
+            const key=dispatchKey(orderId);
+            if(!grouped.has(key))grouped.set(key,{key,orderId,platform,status:'Perlu dikirim (template)',trackingNumbers:[],packageIds:[],items:[],issues:[],excludedReason:'',createdAt:date,simple:true});
+            const order=grouped.get(key),variation=color+', '+size;
+            const identity=JSON.stringify([dispatchKey(sku),dispatchColor(color),dispatchSize(size)]);
+            const occurrence=order.items.filter(x=>x.identity===identity).length,issues=[];
+            if(!sku||!color||!size)issues.push('SKU, warna dan ukuran wajib diisi (baris '+rowNumber+').');
+            if(!Number.isSafeInteger(qty)||qty<1||qty>1000000)issues.push('Qty wajib bilangan bulat positif (baris '+rowNumber+').');
+            if(typeof cell(r,'sku')==='number'&&Math.abs(cell(r,'sku'))>=1e15)issues.push('SKU panjang harus berupa teks (baris '+rowNumber+').');
+            order.items.push({key:identity+':'+occurrence,identity,rowNumber,sellerSku:sku,platformSkuId:'',platformProductId:'',name:'',variation,color,size,qty:Number.isSafeInteger(qty)&&qty>0?qty:0,unitPrice:null,lineRevenue:null,issues});
+        });
+        const orders=[...grouped.values()];
+        return {orders,warnings,descriptionsSkipped:0,sourceRows:orders.reduce((s,o)=>s+o.items.length,0),qty:orders.reduce((s,o)=>s+o.items.reduce((n,i)=>n+i.qty,0),0)};
+    }
     const grouped = new Map();
     const warnings = [];
     let descriptionsSkipped = 0;
@@ -180,7 +207,7 @@ export function matchDispatchProduct(item, products, models = []) {
     return matches.length === 1 ? matches[0] : null;
 }
 
-export function resolveDispatchOrders(orders, products, models = [], overrides = {}) {
+export function resolveDispatchOrders(orders, products, models = [], overrides = {}, channelId='') {
     return orders.map(order => {
         const items = order.items.map(item => {
             const overrideId = overrides[order.key + ':' + item.key];
@@ -189,7 +216,13 @@ export function resolveDispatchOrders(orders, products, models = [], overrides =
             const issues = [...(item.issues || [])];
             if (!matched?.id) issues.push('SKU, warna, dan ukuran belum cocok dengan satu produk Inventaris.');
             else if (!(matched.hpp > 0)) issues.push('HPP produk belum diisi.');
-            return { ...item, product: matched, issues };
+            let unitPrice=item.unitPrice,lineRevenue=item.lineRevenue;
+            if(order.simple&&matched){
+                const price=dispatchUnitPrice(matched.product.hargaJual?.[channelId]);
+                if(price===null||price<=0||!Number.isSafeInteger(price*item.qty))issues.push('Harga jual untuk toko ini belum diisi pada Harga & HPP.');
+                else {unitPrice=price;lineRevenue=price*item.qty;}
+            }
+            return { ...item, unitPrice,lineRevenue, product: matched, issues };
         });
         return { ...order, items, qty: items.reduce((sum, item) => sum + item.qty, 0), totalHpp: items.reduce((sum, item) => sum + (item.product?.hpp || 0) * item.qty, 0), issues: [...(order.issues || []), ...items.flatMap(item => item.issues)] };
     });
