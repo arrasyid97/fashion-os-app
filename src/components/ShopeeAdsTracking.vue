@@ -19,7 +19,7 @@
       <article class="panel"><small>Omzet produk<button type="button" class="help-btn" aria-label="Bantuan Omzet produk" @click.stop.prevent="openHelp('revenue')">?</button></small><strong>{{rp(day.omzet)}}</strong><small>HPP {{rp(day.hpp)}}</small></article>
       <article class="panel"><small>Biaya iklan / pcs<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pcs" @click.stop.prevent="openHelp('cpa')">?</button></small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pesanan" @click.stop.prevent="openHelp('cpo')">?</button></small><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}<button type="button" class="help-btn" aria-label="Bantuan Omzet / iklan" @click.stop.prevent="openHelp('ratio')">?</button></small></article>
     </div>
-    <p class="text-xs text-slate-500">Omzet setelah diskon produk, sebelum voucher pesanan dan biaya marketplace. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
+    <p class="text-xs text-slate-500">Omzet berdasarkan harga dari file marketplace atau harga master saat konfirmasi pengiriman. Harga master bukan omzet diskon aktual. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
     <p v-if="day.proxyQty||day.unresolved||day.missingPriceQty" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ada data tanggal, retur, harga atau rincian penghasilan yang belum lengkap. Jangan anggap omzet/laba kosong sebagai nol.</p>
     <div class="grid gap-4 lg:grid-cols-2">
       <form class="panel space-y-3" @submit.prevent="save">
@@ -81,13 +81,12 @@
       <h3 class="font-bold text-lg">Laba aktual per model<button type="button" class="help-btn" aria-label="Bantuan Laba aktual per model" @click.stop.prevent="openHelp('actual')">?</button></h3>
       <p class="text-sm text-slate-500">Periode berdasarkan tanggal pesanan, bukan tanggal dana cair. Hanya periode 7 hari dengan catatan iklan dan rincian penghasilan lengkap yang dibandingkan; belum termasuk operasional umum. Pesanan yang belum tercatat di OS tidak ikut.</p>
       <div class="grid gap-3 sm:grid-cols-2"><article v-for="(w,i) in [data.analysis.actual,data.analysis.actualPrevious]" :key="i" class="rounded-lg border p-3"><small>{{i===0?'Periode aktual terbaru':'Periode aktual sebelumnya'}}</small><template v-if="w"><p>7 hari berakhir {{w.end}}</p><strong :class="w.profit<0?'text-red-700':'text-emerald-700'">{{rp(w.profit)}}</strong><p>{{w.qty}} pcs · {{rp(w.per)}} / pcs</p></template><p v-else>Belum lengkap</p></article></div>
-      <details><summary class="cursor-pointer font-semibold">Impor rincian penghasilan {{brand}}<button type="button" class="help-btn" aria-label="Bantuan Impor rincian penghasilan" @click.stop.prevent="openHelp('import')">?</button></summary>
-        <p class="text-sm mt-2">File asli atau format standar (ID Pesanan, Tanggal Pesanan, Tanggal Pencairan, Penghasilan Bersih, Potongan Iklan/Topup sebagai nilai negatif). Untuk format standar, isi total sesuai Summary marketplace. Impor ini tidak mengubah saldo kas atau stok. Pesanan campuran tanpa rincian SKU yang cocok ditandai belum lengkap.</p>
-        <label class="block mt-2">Total resmi pencairan file (Rp; wajib jika tanpa Summary)<button type="button" class="help-btn" aria-label="Bantuan Total resmi pencairan" @click.stop.prevent="openHelp('expected')">?</button><input v-model.number="expectedTotal" class="field" type="number" step="1"></label>
-        <input type="file" accept=".xlsx,.xls,.csv" @change="readIncome" :disabled="busy||!subscriptionActive" class="mt-3 w-full">
-        <p v-if="preview" class="mt-2">{{preview.orders.length}} rincian · {{rp(preview.total)}}. <button type="button" class="primary" @click="importIncome" :disabled="busy||!subscriptionActive">Simpan rincian</button></p>
-        <p class="text-sm mt-2">{{data.reportCount}} rincian tersimpan · {{data.unmatched}} ID belum cocok · {{data.mixed}} pesanan campuran belum cocok untuk model ini.</p>
-      </details>
+      <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+        <p class="font-semibold text-emerald-800">Penghasilan otomatis dari Konfirmasi Pesanan Berhasil <button type="button" class="help-btn" aria-label="Bantuan penghasilan otomatis" @click.stop.prevent="openHelp('autoIncome')">?</button></p>
+        <p class="mt-1 text-slate-700">Tidak perlu impor penghasilan lagi di sini. Laba diperbarui dari pesanan yang sudah dikonfirmasi cair saat halaman dimuat.</p>
+        <p class="mt-1 text-xs text-slate-600">{{data.autoCount||0}} pesanan dengan dana cair tercatat · {{data.mixed||0}} pesanan campuran belum dapat dibagi per model · {{data.adsDeductionUnknown||0}} pesanan belum diketahui potongan iklannya · {{data.payoutMismatch||0}} pesanan dengan selisih sumber dana.</p>
+        <button type="button" class="mt-2 rounded-lg border bg-white px-3 py-2 text-sm font-semibold" :disabled="busy" @click="load">Perbarui data pencairan</button>
+      </div>
     </div>
     <div class="panel">
       <h3 class="font-bold">Riwayat 30 hari<button type="button" class="help-btn" aria-label="Bantuan Riwayat 30 hari" @click.stop.prevent="openHelp('history')">?</button></h3>
@@ -115,12 +114,11 @@
 /* global defineProps */
 import {ref,computed,watch,onMounted,nextTick} from 'vue';
 import {auth} from '../firebase.js';
-import * as XLSX from 'xlsx';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'}});
 const brand=computed(()=>props.platform==='tiktok'?'TikTok':'Shopee');
 const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
 const today=p.year+'-'+p.month+'-'+p.day;
-const channels=ref([]),models=ref([]),channel=ref(''),model=ref(''),date=ref(today),busy=ref(false),error=ref(''),message=ref(''),data=ref(null),preview=ref(null),expectedTotal=ref('');
+const channels=ref([]),models=ref([]),channel=ref(''),model=ref(''),date=ref(today),busy=ref(false),error=ref(''),message=ref(''),data=ref(null);
 const form=ref({settings:{},spend:'',condition:''});
 const day=computed(()=>data.value?.rows.find(r=>r.date===date.value)||{});
 const rp=v=>v===null||v===undefined?'—':'Rp'+Math.round(v).toLocaleString('id-ID');
@@ -129,7 +127,7 @@ const trendDays=ref(7);
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
-const helpTexts={"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
+const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model dengan dana yang belum dipotong iklan, laba aktual = dana dilepas − HPP − biaya iklan harian. Pesanan campuran atau potongan iklan yang belum diketahui ditandai belum lengkap. Catatan penghasilan lama tetap dibaca bila tersedia. Tidak ada pencatatan kas dari halaman ini."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
   "shop": [
     "Toko",
     "Pilih toko yang ingin dievaluasi. Catatan iklan setiap toko dipisahkan."
@@ -303,52 +301,12 @@ async function api(action,extra={}){
  const result=await response.json();if(!response.ok)throw Error(result.message||'Permintaan gagal.');return result;
 }
 async function load(){
- const g=++generation;data.value=null;preview.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
+ const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
  busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],load);
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value='';model.value='';}catch(e){error.value=e.message;}finally{busy.value=false;}});
 async function save(){if(busy.value||!props.subscriptionActive)return;busy.value=true;error.value='';message.value='';try{await api('save',form.value);await load();if(!error.value)message.value='Catatan tersimpan.';}catch(e){error.value=e.message;}finally{busy.value=false;}}
-const norm=v=>String(v??'').toLowerCase().replace(/[^a-z0-9]/g,'');
-const num=v=>typeof v==='number'?v:/^-?\d+$/.test(String(v).trim())?Number(v):NaN;
-async function readIncome(event){
- preview.value=null;error.value='';message.value='';const file=event.target.files?.[0];if(!file)return;
- try{
-  const b=XLSX.read(await file.arrayBuffer(),{type:'array'});const matrix=n=>XLSX.utils.sheet_to_json(b.Sheets[n],{header:1,defval:'',raw:true});
-  const summary=b.SheetNames.find(n=>norm(n)==='summary'||norm(n)==='ringkasan');
-  const labels=props.platform==='tiktok'?['jumlahpenyelesaianpembayaran','totalsettlementamount']:['totalyangdilepas','totaldanadilepaskan','totaldanadilepas','totaldilepas'];
-  const sr=summary?matrix(summary).find(row=>row.some(v=>labels.includes(norm(v)))):null;
-  const total=sr?[...sr].reverse().map(num).find(Number.isFinite):num(expectedTotal.value);
-  if(!Number.isSafeInteger(total))throw Error('Isi total pencairan resmi dari Summary.');
-  const aliases={id:['nopesanan','idpesanan','idpesananpenyesuaian','orderid'],date:['waktupesanandibuat','tanggalpesanan','waktupemesanan','ordertime'],release:['tanggaldanadilepaskan','tanggalpencairan','waktupembayaranpesanan','settlementtime'],net:['totalpenghasilan','penghasilanbersih','jumlahpenyelesaianpembayaran','settlementamount'],kind:['lihatberdasarkan','jenistransaksi'],topup:['biayaisisaldootomatisdaripenghasilan','potonganiklantopup','biayaiklangmvmax'],product:['idproduk','productid'],sku:['idsku','skuid'],related:['idpesananterkait']};
-  const getCols=row=>Object.fromEntries(Object.entries(aliases).map(([k,a])=>[k,row.map(norm).findIndex(x=>a.includes(x))]));
-  let selected=null;
-  for(const n of b.SheetNames){const rows=matrix(n),ix=rows.slice(0,25).findIndex(row=>{const c=getCols(row);return ['id','date','release','net'].every(k=>c[k]>=0)});if(ix>=0){selected={rows,ix,c:getCols(rows[ix])};break;}}
-  if(!selected)throw Error('Kolom ID Pesanan, Tanggal Pesanan, Tanggal Pencairan, dan Penghasilan Bersih wajib tersedia.');
-  const {rows,ix,c}=selected,groups=new Map();
-  for(const r of rows.slice(ix+1)){
-    const raw=r[c.id];if(raw===''||raw==null)continue;if(typeof raw==='number'&&!Number.isSafeInteger(raw))throw Error('ID panjang harus disimpan sebagai teks di spreadsheet.');
-    const kind=c.kind<0?'':norm(r[c.kind]);if(props.platform==='shopee'&&kind&&!['order','sku'].includes(kind))continue;
-    const related=c.related>=0?String(r[c.related]||'').trim():'';const id=props.platform==='tiktok'&&related&&!['/','-'].includes(related)?related:String(raw).trim();
-    const net=num(r[c.net]);if(!Number.isSafeInteger(net))throw Error('Penghasilan tidak valid: '+id);
-    const topup=c.topup<0||r[c.topup]===''?0:num(r[c.topup]);if(!Number.isSafeInteger(topup)||topup>0)throw Error('Potongan iklan/topup harus angka negatif atau nol.');
-    const orderDate=r[c.date],releaseDate=r[c.release],key=id.toUpperCase()+'|'+String(releaseDate);
-    if(!groups.has(key))groups.set(key,{orderId:id,orderDate,releaseDate,orders:[],parts:[]});
-    const g=groups.get(key);if(String(g.orderDate)!==String(orderDate))throw Error('Tanggal pesanan berbeda untuk ID '+id);
-    if(props.platform==='shopee'&&kind==='sku')g.parts.push({productId:c.product<0?'':String(r[c.product]||''),skuId:c.sku<0?'':String(r[c.sku]||''),net,topup});
-    else g.orders.push({net,topup});
-  }
-  const orders=[...groups.values()].map(g=>{
-    if(props.platform==='shopee'&&g.orders.length>1)throw Error('Baris Order ganda: '+g.orderId);
-    const basis=g.orders.length?g.orders:g.parts,net=basis.reduce((s,r)=>s+r.net,0),topup=basis.reduce((s,r)=>s+r.topup,0);
-    if(g.parts.length&&(g.parts.reduce((s,r)=>s+r.net,0)!==net||g.parts.reduce((s,r)=>s+r.topup,0)!==topup))throw Error('Rincian SKU tidak cocok: '+g.orderId);
-    return {orderId:g.orderId,orderDate:g.orderDate,releaseDate:g.releaseDate,net,topup,parts:g.parts};
-  });
-  if(!orders.length||orders.reduce((s,r)=>s+r.net,0)!==total)throw Error('Total rincian tidak sama dengan total pencairan resmi. Periksa file dan potongan duplikat.');
-  preview.value={orders,total};
- }catch(e){error.value=e.message;}
-}
-async function importIncome(){if(!preview.value||busy.value||!props.subscriptionActive)return;busy.value=true;error.value='';message.value='';try{const r=await api('import',preview.value);await load();if(!error.value)message.value=r.count+' rincian penghasilan tersimpan. Total '+rp(r.total);}catch(e){error.value=e.message;}finally{busy.value=false;}}
 </script>
 <style scoped>
 .panel{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;min-width:0;color:#334155}.panel strong{display:block;font-size:1.2rem;overflow-wrap:anywhere}.panel small{display:block;color:#64748b}.field{display:block;width:100%;min-width:0;border:1px solid #cbd5e1;background:white;color:#1e293b;border-radius:8px;padding:9px;margin-top:4px}.primary{background:#4f46e5;color:white;padding:9px 15px;border-radius:8px;font-weight:600}.primary:disabled{opacity:.5}th,td{text-align:left;padding:8px;border-bottom:1px solid #e2e8f0;white-space:nowrap}dt{font-size:.8rem;color:#64748b}dd{font-weight:600}
