@@ -1504,6 +1504,8 @@ const finishIndexedDbStartup =
 
 const loadDataForPage = async (pageName) => {
     if (!currentUser.value) return;
+    // Ads pages own their data loader; do not trigger unrelated dashboard/finance reads.
+    if (pageName === 'pendataan-iklan' || pageName === 'pendataan-iklan-tiktok') return;
 
     // Permintaan pertama tetap berjalan.
     // Permintaan kedua untuk halaman yang sama dilewati
