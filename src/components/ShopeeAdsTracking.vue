@@ -93,7 +93,7 @@ async function api(action,extra={}){
 }
 async function load(){
  const g=++generation;data.value=null;preview.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',stage:'auto',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],load);
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels[0]?.id||'';model.value=r.models[0]||'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
