@@ -47,13 +47,13 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const sum=(w,k)=>w.reduce((n,r)=>n+(Number(r[k])||0),0);
     const blocked=new Set(['Tidak tahu','Dijeda / stok / promo berubah','Saldo habis','Tambahan tidak jalan','Iklan dijeda','Stok bermasalah','Promo berubah']);
     const summarize=w=>{
-        const qty=sum(w,'qty'),spend=sum(w,'spend'),cap=sum(w,'cap'),hpp=sum(w,'hpp');
+        const qty=sum(w,'qty'),orders=sum(w,'orderCount'),spend=sum(w,'spend'),cap=sum(w,'cap'),hpp=sum(w,'hpp');
         const records=w.every(r=>r.logged&&r.settings&&!r.proxyQty&&!r.duplicate);
         const complete=records&&w.every(r=>!r.unresolved&&!blocked.has(r.condition));
         const omzet=w.every(r=>Number.isFinite(r.omzet)&&!r.missingPriceQty)?sum(w,'omzet'):null;
         const actualComplete=records&&w.every(r=>r.final===true&&Number.isFinite(r.profit));
         const profit=actualComplete?sum(w,'profit'):null;
-        return {complete,actualComplete,days:w.filter(r=>r.logged).length,qty,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
+        return {complete,actualComplete,days:w.filter(r=>r.logged).length,qty,orders,cpo:orders?spend/orders:null,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
     };
     const end=asOf===today?shift(asOf,-1):asOf;
     const w=window(end),prev=window(shift(end,-7)),a=summarize(w),b=summarize(prev);
@@ -199,7 +199,7 @@ async function shopeeAds({db,userId,input}){
     }
     if(action!=='load')fail('Tindakan tidak dikenal.');
     const [txSnap,logSnap,reportSnap]=await Promise.all([
-        db.collection('transactions').where('userId','==',userId).get(),logs.where('channelId','==',ctx.channel.id).get(),reports.where('channelId','==',ctx.channel.id).get()
+        db.collection('transactions').where('userId','==',userId).where('channelId','==',ctx.channel.id).get(),logs.where('channelId','==',ctx.channel.id).where('model','==',model).get(),reports.where('channelId','==',ctx.channel.id).get()
     ]);
     const allReports=new Map();
     reportSnap.forEach(doc=>{const r=doc.data(),k=String(r.orderId).toUpperCase();if(!allReports.has(k))allReports.set(k,[]);allReports.get(k).push(r);});
@@ -209,7 +209,7 @@ async function shopeeAds({db,userId,input}){
         const key=text(t.marketplaceOrderId).toUpperCase();if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(t);
     });
     const daily=new Map();let cumulative=0,unmatched=0,mixed=0;let marginNet=0,marginHpp=0,marginQty=0;
-    const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
+    const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,orderCount:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
     for(const [key,txs] of grouped){
         const t=txs[0],items=t.items||[],rs=allReports.get(key)||[];
         const selected=items.filter(i=>modelOf(i,ctx)===model);
@@ -221,7 +221,10 @@ async function shopeeAds({db,userId,input}){
         const day=getDay(d);
         if(txs.length!==1){day.duplicate=true;day.unresolved=true;continue;}
         const qty=selected.reduce((n,i)=>n+(Number(i.qty)||0),0),hpp=selected.reduce((n,i)=>n+(Number(i.hpp)||0)*(Number(i.qty)||0),0);
-        if(!qty||selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0)){day.unresolved=true;continue;}
+        if(!qty){day.unresolved=true;continue;}
+        // Count distinct, confirmed non-returned orders per model, even if HPP is incomplete.
+        if(!returned(t))day.orderCount++;
+        if(selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0)){day.unresolved=true;continue;}
         const isMixed=items.some(i=>modelOf(i,ctx)!==model);
         if(returned(t)){day.unresolved=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
         cumulative+=qty;day.qty+=qty;day.hpp+=hpp;day.activeCount++;
@@ -256,11 +259,11 @@ async function shopeeAds({db,userId,input}){
     const earliest=saved[0]?.date&&saved[0].date<start? (saved[0].date<shift(date,-365)?shift(date,-365):saved[0].date):start;
     for(const r of saved)if(r.date<earliest)active=r.settings;
     for(let d=earliest;d<=date;d=shift(d,1)){
-        const source=byDate.get(d);if(source)active=source.settings;const day=daily.get(d)||{date:d,qty:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false};
+        const source=byDate.get(d);if(source)active=source.settings;const day=daily.get(d)||{date:d,qty:0,orderCount:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false};
         const final=day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        rows.push({...day,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        rows.push({...day,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
     return {current,rows:rows.slice(-30),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
 }
