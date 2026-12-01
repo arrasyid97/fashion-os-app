@@ -31,13 +31,13 @@
             <label>{{platform==='shopee'?'Batas harian':'Anggaran harian GMV Max'}}<input v-model.number="form.settings.cap" class="field" type="number" min="1" required></label>
             <label v-if="platform==='tiktok'">Mode GMV Max<select v-model="form.settings.mode" class="field"><option value="target">Target ROI</option><option value="max">Max Delivery</option></select></label>
             <label v-if="platform==='shopee'||form.settings.mode!=='max'">{{platform==='shopee'?'Target ROAS':'Target ROI'}}<input v-model.number="form.settings.roas" class="field" type="number" min="0.01" step="0.01"></label>
-            <label>Fase produk<select v-model="form.settings.stage" class="field"><option value="auto">Deteksi otomatis</option><option value="launch">Produk baru / pengujian</option></select></label>
+            <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)</p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
             <label>Batas biaya tes produk baru<input v-model.number="form.settings.maxTest" class="field" type="number" min="1" required></label>
             <label>Batas rugi aktual<input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" required></label>
             <label>Target sisa / pcs<input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
           <details class="mt-3"><summary>Lanjutan</summary><div class="grid gap-3 mt-2 sm:grid-cols-2">
-            <label>Hari tes<input v-model.number="form.settings.launchDays" class="field" type="number" min="3" max="30" required></label>
+            <label>Hari awal pengujian<input v-model.number="form.settings.launchDays" class="field" type="number" min="3" max="30" required></label>
             <label>Batas maksimal anggaran<input v-model.number="form.settings.manualCap" class="field" type="number" min="0"></label>
             <label>Perubahan anggaran (%)<input v-model.number="form.settings.step" class="field" type="number" min="1" max="20" required></label>
             <label>Pcs sebelum tercatat di OS<input v-model.number="form.settings.priorQty" class="field" type="number" min="0" required></label>
@@ -48,7 +48,7 @@
         <p v-if="!subscriptionActive">Langganan aktif diperlukan untuk menyimpan.</p>
       </form>
       <div class="panel space-y-3">
-        <h3 class="font-bold text-lg">Saran iklan</h3><p class="text-sm text-slate-500">{{data.analysis.phase}}</p><strong class="text-indigo-700">{{data.analysis.action}}</strong><p>{{data.analysis.reason}}</p>
+        <h3 class="font-bold text-lg">Saran iklan</h3><p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><strong class="text-indigo-700">{{data.analysis.action}}</strong><p>{{data.analysis.reason}}</p>
         <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(data.analysis.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(data.analysis.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
         <h4 class="font-semibold">Perbandingan 7 hari</h4>
@@ -93,7 +93,7 @@ async function api(action,extra={}){
 }
 async function load(){
  const g=++generation;data.value=null;preview.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',stage:'auto',launchDays:7,...r.current,margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const r=await api('load');if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',stage:'auto',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],load);
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels[0]?.id||'';model.value=r.models[0]||'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
