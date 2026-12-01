@@ -12,6 +12,16 @@ async function recordOrderReturn({db,userId,input,now=new Date()}){
   if(!snap.exists||snap.data().userId!==userId)fail(403,'Transaksi tidak ditemukan pada akun ini.');
   const tx=snap.data(),returnRef=db.collection('returns').doc(returnId),known=await transaction.get(returnRef);
   if(known.exists||tx.returnCompleted===true)return {transaction:{...tx,id:snap.id},returnRecord:known.exists?{...known.data(),id:known.id}:null,stockAfter:{},alreadyReturned:true};
+  if(input.bulkGuard){
+   const g=input.bulkGuard,norm=v=>String(v??'').trim().toUpperCase(),status=v=>String(v??'').trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+   if(norm(tx.marketplaceOrderId)!==norm(g.orderId)||String(tx.channelId||'')!==g.channelId)fail(409,'ID atau toko berubah sejak pratinjau. Cari ulang pesanan.');
+   if(tx.deleted||tx.isDeleted||tx.archived||tx.deletedAt||[tx.status,tx.statusPencairan,tx.statusDataMarketplace,tx.orderOutcome].map(status).some(v=>['deleted','dihapus','nonaktif','void','archived','arsip','baranghilang','hilang','lost','dibatalkan','batal','cancelled','canceled'].includes(v)))fail(409,'Status pesanan berubah atau perlu pemeriksaan manual.');
+   const variants=[...new Set([g.orderId,g.orderId.toUpperCase(),g.orderId.toLowerCase(),String(tx.marketplaceOrderId)])];
+   const same=await transaction.get(db.collection('transactions').where('userId','==',userId).where('marketplaceOrderId','in',variants));
+   if(same.docs.length!==1||same.docs[0].id!==snap.id)fail(409,'ID pesanan tidak lagi unik. Periksa transaksi secara manual.');
+   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+   if(day>today)fail(400,'Tanggal retur tidak boleh di masa depan.');
+  }
   if(tx.stockDeductionApplied!==true)fail(409,'Pengurangan stok pesanan ini belum dapat dipastikan. Periksa transaksi sebelum mengembalikan stok.');
   if(!Array.isArray(tx.items)||!tx.items.length)fail(409,'Rincian produk pesanan tidak lengkap.');
   const old=await transaction.get(db.collection('returns').where('userId','==',userId).where('originalTransactionId','==',snap.id));

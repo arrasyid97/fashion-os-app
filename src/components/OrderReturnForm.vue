@@ -2,7 +2,10 @@
 <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div class="border-b border-slate-100 bg-gradient-to-r from-indigo-50 to-white p-5 sm:p-6"><p class="text-xs font-bold uppercase tracking-wide text-indigo-600">Pencatatan retur</p><h2 class="mt-1 text-xl font-bold text-slate-900">Terima barang kembali</h2><p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Cari pesanan, periksa isi paket, lalu simpan retur. Seluruh isi pesanan akan dibatalkan dari perhitungan penjualan dan dikembalikan ke stok. Catat setelah barang retur diterima di gudang.</p></div>
     <div class="space-y-5 p-5 sm:p-6">
-        <ReturnOrderSearch :key="searchKey" :user-id="userId" :transactions="transactions" @selected="selectTransaction" @clear="clearSelection" />
+        <div class="flex flex-wrap gap-2"><button type="button" @click="switchMode('single')" :disabled="saving||bulkBusy" :class="mode==='single'?'bg-indigo-600 text-white':'bg-slate-100 text-slate-700'" class="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">Scan / cari satuan</button><button type="button" @click="switchMode('bulk')" :disabled="saving||bulkBusy" :class="mode==='bulk'?'bg-indigo-600 text-white':'bg-slate-100 text-slate-700'" class="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">Tempel banyak ID pesanan</button></div>
+        <BulkOrderReturn v-if="mode==='bulk'" :user-id="userId" :subscription-active="subscriptionActive" :initial-text="bulkText" @completed="emit('completed',$event)" @busy="bulkBusy=$event" />
+        <template v-else>
+        <ReturnOrderSearch :key="searchKey" :user-id="userId" :transactions="transactions" @selected="selectTransaction" @clear="clearSelection" @bulk-paste="openBulkPaste" />
         <div v-if="selected" class="space-y-4">
             <div class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4"><div><p class="text-xs font-semibold text-slate-500">ID pesanan</p><p class="mt-1 break-all font-mono font-bold text-slate-900">{{ selected.marketplaceOrderId || selected.id }}</p><p class="mt-1 text-sm text-slate-600">{{ selected.channel || 'Marketplace' }}</p></div><span class="rounded-full px-3 py-1 text-xs font-bold" :class="selected.returnCompleted ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-900'">{{ selected.returnCompleted ? 'Retur sudah tercatat' : isReturnedOrder(selected) ? 'Retur belum diselesaikan di gudang' : totalQty + ' pcs akan kembali' }}</span></div>
             <div class="overflow-x-auto rounded-xl border border-slate-200"><table class="w-full min-w-[520px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">Produk / SKU</th><th class="p-3">Warna / ukuran</th><th class="p-3 text-right">Qty pesanan</th></tr></thead><tbody class="divide-y divide-slate-100"><tr v-for="(item,index) in selected.items || []" :key="index"><td class="p-3"><p class="font-semibold text-slate-800">{{ item.nama || item.sku }}</p><p class="mt-1 font-mono text-xs text-slate-500">{{ item.sku }}</p></td><td class="p-3 text-slate-600">{{ item.warna || '—' }} · {{ item.ukuran || item.varian || '—' }}</td><td class="p-3 text-right font-bold">{{ item.qty }} pcs</td></tr></tbody></table></div>
@@ -11,6 +14,7 @@
             <p v-if="selected.returnCompleted" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pesanan ini sudah ditangani. Stok tidak akan ditambahkan lagi.</p>
         </div>
         <div v-else class="rounded-xl border border-dashed border-slate-200 p-6 text-center"><p class="font-semibold text-slate-700">Pilih pesanan untuk mencatat retur</p><p class="mt-1 text-sm text-slate-500">Rincian barang akan tampil di sini setelah pesanan dipilih.</p></div>
+        </template>
         <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ error }}</p><p v-if="message" role="status" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</p>
     </div>
 </section>
@@ -21,9 +25,13 @@ import {computed,ref} from 'vue';
 import {auth} from '../firebase.js';
 import {isReturnedOrder} from '../order-return.js';
 import ReturnOrderSearch from './ReturnOrderSearch.vue';
+import BulkOrderReturn from './BulkOrderReturn.vue';
 const props=defineProps({userId:{type:String,default:''},transactions:{type:Array,default:()=>[]},subscriptionActive:{type:Boolean,default:true}});
 const emit=defineEmits(['completed']);
 const selected=ref(null),saving=ref(false),reason=ref(''),error=ref(''),message=ref(''),searchKey=ref(0);
+const mode=ref('single'),bulkText=ref(''),bulkBusy=ref(false);
+function switchMode(v){if(saving.value||bulkBusy.value)return;mode.value=v;selected.value=null;error.value='';message.value='';}
+function openBulkPaste(value){if(saving.value||bulkBusy.value)return;bulkText.value=value;switchMode('bulk');}
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 const returnDate=ref(today());
 const totalQty=computed(()=>(selected.value?.items||[]).reduce((sum,item)=>sum+(Number(item.qty)||0),0));
