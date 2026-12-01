@@ -22,7 +22,9 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             if (!productId || !/^[a-z0-9_-]{1,128}$/i.test(productId) || !Number.isSafeInteger(item.qty) || item.qty <= 0 || item.qty > 1000000) fail(400, 'Produk dan jumlah pcs tidak valid.');
             const unitPrice = item.unitPrice == null ? null : item.unitPrice;
             if(unitPrice!==null&&(!Number.isSafeInteger(unitPrice)||unitPrice<0||!Number.isSafeInteger(unitPrice*item.qty))) fail(400,'Harga produk pada file tidak valid.');
-            return { productId, qty: item.qty, unitPrice, platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
+            const lineRevenue = item.lineRevenue == null ? (unitPrice===null?null:unitPrice*item.qty) : item.lineRevenue;
+            if(lineRevenue!==null&&(!Number.isSafeInteger(lineRevenue)||lineRevenue<0))fail(400,'Omzet produk pada file tidak valid.');
+            return { productId, qty: item.qty, unitPrice, lineRevenue, platformProductId:text(item.platformProductId).slice(0,100), platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
         });
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
         return { orderId, items, orderDate: dayKey(order.orderCreatedAt), packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
@@ -79,18 +81,20 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             order.items.forEach(item => {
                 const p = products.get(item.productId);
                 const model = (settings.modelProduk || []).find(model => String(model.id) === String(p.model_id || p.modelId));
-                const lineRevenue = item.unitPrice === null ? null : item.unitPrice * item.qty;
+                const lineRevenue = item.lineRevenue;
                 if (merged.has(item.productId)) {
                     const prev=merged.get(item.productId);
                     prev.qty += item.qty;
                     prev.omzetProduk = prev.omzetProduk===null||lineRevenue===null?null:prev.omzetProduk+lineRevenue;
                     prev.hargaJualUnit = prev.hargaJualUnit===item.unitPrice?prev.hargaJualUnit:null;
+                    if(prev.platformProductId!==item.platformProductId)prev.platformProductId='';
+                    if(prev.platformSkuId!==item.platformSkuId)prev.platformSkuId='';
                     return;
                 }
                 merged.set(item.productId, { docId: item.productId, sku: p.sku || item.platformSellerSku, qty: item.qty, hpp: p.hpp, omzetProduk: lineRevenue, hargaJualUnit: item.unitPrice,
                     nama: model?.namaModel || p.product_name || p.nama || p.sku || '', warna: p.color || p.warna || model?.warna || '',
                     ukuran: p.variant || p.varian || p.ukuran || model?.ukuran || '', varian: p.variant || p.varian || p.ukuran || model?.ukuran || '',
-                    model_id: p.model_id || p.modelId || '', platformSellerSku: item.platformSellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variasiEkspor });
+                    model_id: p.model_id || p.modelId || '', platformSellerSku: item.platformSellerSku, platformSkuId: item.platformSkuId, platformProductId: item.platformProductId, variasiEkspor: item.variasiEkspor });
             });
             const items = [...merged.values()];
             const totalHpp = items.reduce((sum, item) => sum + item.hpp * item.qty, 0);
