@@ -6,6 +6,7 @@ import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
+import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
 import MarketplaceTransactionHistory from './components/MarketplaceTransactionHistory.vue';
@@ -102,6 +103,7 @@ const sidebarGroupForPage = {
     'statistik-penjualan': 'penjualan',
     keuangan: 'keuangan',
     'roas-dashboard': 'keuangan',
+        'pendataan-iklan': 'keuangan',
     'roas-calculator': 'keuangan',
     investasi: 'keuangan',
     'laporan-transaksi': 'keuangan',
@@ -10086,6 +10088,7 @@ function changePage(pageName) {
 
         keuangan: 'keuangan',
         'roas-dashboard': 'keuangan',
+        'pendataan-iklan': 'keuangan',
         'roas-calculator': 'keuangan',
         investasi: 'keuangan',
         'laporan-transaksi': 'keuangan',
@@ -20033,6 +20036,7 @@ void [
 
     <div v-show="uiState.sidebarGroups.keuangan" class="ml-4 space-y-1">
         <a href="#" @click.prevent="changePage('keuangan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'keuangan' }">Keuangan</a>
+        <a href="#" @click.prevent="changePage('pendataan-iklan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'pendataan-iklan' }">Pendataan Iklan Shopee</a>
         <a href="#" @click.prevent="changePage('roas-dashboard')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-dashboard' }">Dashboard ROAS</a>
         <a href="#" @click.prevent="changePage('roas-calculator')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'roas-calculator' }">Kalkulator ROAS</a>
         <a href="#" @click.prevent="changePage('investasi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'investasi' }">Modal &amp; Bagi Hasil</a>
@@ -20256,6 +20260,10 @@ void [
             @refresh-products="refreshMarketplaceDispatchProducts"
         />
     </div>
+</div>
+
+<div v-if="activePage === 'pendataan-iklan'">
+    <ShopeeAdsTracking :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
 </div>
 
 <div v-if="activePage === 'konfirmasi-berhasil'">
