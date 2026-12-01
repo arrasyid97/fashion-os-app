@@ -41,7 +41,7 @@ export function parseSettlementWorkbook(workbook,XLSX,channelName){
 const badStatus=t=>t.deleted||t.isDeleted||t.returnCompleted||[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['deleted','dihapus','void','nonaktif','retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(key(v)));
 const samePeriod=(t,start,end)=>t.periodePencairanMulai===start&&t.periodePencairanSelesai===end;
 const canonical=lines=>JSON.stringify(lines.map(i=>[i.productId,i.sku,i.color,i.size,i.qty,i.net,i.modelId]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
-export function matchSettlementOrder(order,transactions,channelId,start,end,noAdsDeduction=false){
+export function matchSettlementOrder(order,transactions,channelId,start,end){
  const hits=transactions.filter(t=>text(t.marketplaceOrderId).toUpperCase()===order.orderId.toUpperCase()&&String(t.channelId)===String(channelId));
  if(hits.length!==1)throw Error(hits.length?'ID memiliki beberapa transaksi/paket. Perlu pemeriksaan manual.':'ID tidak ditemukan pada toko ini.');
  const tx=hits[0];
@@ -63,8 +63,8 @@ export function matchSettlementOrder(order,transactions,channelId,start,end,noAd
  if(existing&&(!samePeriod(tx,start,end)||canonical(tx.rincianPelepasanDana)!==canonical(details)))throw Error('Rincian pencairan sudah tersimpan dengan periode atau nilai berbeda. Periksa sebelum mengubah data.');
  const settled=key(tx.statusPencairan)==='sudahcair';
  if(settled&&!samePeriod(tx,start,end))throw Error('Pesanan sudah cair pada periode lain atau tanggal lama belum jelas.');
- const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_rincian',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,rincianPelepasanDana:details,totalDanaDilepasRincian:order.net,pencairanTanpaPotonganIklan:noAdsDeduction===true||tx.pencairanTanpaPotonganIklan===true};
- return {tx,update,already:existing&&settled&&tx.pencairanTanpaPotonganIklan===update.pencairanTanpaPotonganIklan};
+ const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_rincian',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,rincianPelepasanDana:details,totalDanaDilepasRincian:order.net};
+ return {tx,update,already:existing&&settled};
 }
 
 export function parseOrderPayoutWorkbook(workbook,XLSX,channelName){
@@ -98,7 +98,7 @@ export function parseOrderPayoutWorkbook(workbook,XLSX,channelName){
  }
  return {orders:[...map.values()],total,tab,platform};
 }
-export function matchOrderPayout(order,transactions,channelId,start,end,noAdsDeduction=false){
+export function matchOrderPayout(order,transactions,channelId,start,end){
  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||start>end)throw Error('Periode pencairan tidak valid.');
  const hits=transactions.filter(t=>text(t.marketplaceOrderId).toUpperCase()===order.orderId.toUpperCase()&&String(t.channelId)===String(channelId));
  if(hits.length!==1)throw Error(hits.length?'ID memiliki beberapa transaksi/paket; perlu pemeriksaan manual.':'ID tidak ditemukan pada toko ini.');
@@ -110,6 +110,6 @@ export function matchOrderPayout(order,transactions,channelId,start,end,noAdsDed
  if(exists&&tx.totalDanaDilepasRincian!==order.net)throw Error('Dana berbeda dari rincian yang sudah disimpan. Periksa penyesuaian secara manual.');
  if(Array.isArray(tx.rincianPelepasanDana)&&tx.rincianPelepasanDana.length&&tx.rincianPelepasanDana.reduce((s,i)=>s+Number(i.net),0)!==order.net)throw Error('Dana tidak cocok dengan rincian SKU sebelumnya.');
  if(key(tx.statusPencairan)==='sudahcair'&&!samePeriod(tx,start,end))throw Error('Sudah dikonfirmasi pada periode lain atau periode lama tidak jelas.');
- const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,pencairanTanpaPotonganIklan:noAdsDeduction===true||tx.pencairanTanpaPotonganIklan===true};
- return {tx,update,qty,hpp,already:exists&&key(tx.statusPencairan)==='sudahcair'&&tx.pencairanTanpaPotonganIklan===update.pencairanTanpaPotonganIklan};
+ const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net};
+ return {tx,update,qty,hpp,already:exists&&key(tx.statusPencairan)==='sudahcair'};
 }

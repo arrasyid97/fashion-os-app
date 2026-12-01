@@ -6,7 +6,7 @@ const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const platformOf=v=>/shopee/i.test(v||'')?'shopee':/tiktok|tokopedia/i.test(v||'')?'tiktok':'';
 const bad=t=>t.deleted===true||t.isDeleted===true||t.returnCompleted===true||[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['deleted','dihapus','void','nonaktif','retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(key(v)));
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-function match(order,hits,channel,start,end,noAdsDeduction){
+function match(order,hits,channel,start,end){
  if(hits.length!==1)throw Error(hits.length?'ID mempunyai beberapa transaksi/paket; perlu pemeriksaan manual.':'ID tidak ditemukan pada toko ini.');
  const t=hits[0];
  if(bad(t))throw Error('Pesanan retur, hilang, batal atau dihapus.');
@@ -21,8 +21,8 @@ function match(order,hits,channel,start,end,noAdsDeduction){
  if(Array.isArray(t.rincianPelepasanDana)&&t.rincianPelepasanDana.length&&t.rincianPelepasanDana.reduce((s,i)=>s+Number(i.net),0)!==order.net)throw Error('Dana berbeda dari rincian SKU sebelumnya.');
  if(key(t.statusPencairan)==='sudahcair'&&(t.periodePencairanMulai!==start||t.periodePencairanSelesai!==end))throw Error('Sudah cair pada periode lain atau periode lama belum jelas.');
  if(Number.isFinite(t.penghasilanBersihMarketplace)&&t.penghasilanBersihMarketplace!==order.net)throw Error('Dana berbeda dari penghasilan bersih yang sudah tercatat.');
- const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,penghasilanBersihMarketplace:order.net,pencairanTanpaPotonganIklan:noAdsDeduction===true||t.pencairanTanpaPotonganIklan===true};
- const already=old&&key(t.statusPencairan)==='sudahcair'&&t.pencairanTanpaPotonganIklan===update.pencairanTanpaPotonganIklan&&t.penghasilanBersihMarketplace===order.net;
+ const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,penghasilanBersihMarketplace:order.net};
+ const already=old&&key(t.statusPencairan)==='sudahcair'&&t.penghasilanBersihMarketplace===order.net;
  return {t,update,qty,hpp,already};
 }
 async function settlement({db,userId,input}){
@@ -46,7 +46,7 @@ async function settlement({db,userId,input}){
    for(const d of snap.docs){const t=d.data();if(String(t.channelId)===channelId)found.set(d.id,{...t,id:d.id});}
   }
   const index=new Map();for(const t of found.values()){const k=text(t.marketplaceOrderId).toUpperCase();if(!index.has(k))index.set(k,[]);index.get(k).push(t);}
-  const matched=[],rows=orders.map(o=>{try{const m=match(o,index.get(o.orderId.toUpperCase())||[],channel,start,end,input.noAdsDeduction);matched.push(m);return {orderId:o.orderId,net:o.net,qty:m.qty,hpp:m.hpp,already:m.already,items:m.t.items.map(i=>({nama:i.nama||'',sku:i.sku||'',warna:i.warna||i.color||'',ukuran:i.ukuran||i.varian||i.variant||'',qty:i.qty}))};}catch(e){return {orderId:o.orderId,net:o.net,error:e.message};}});
+  const matched=[],rows=orders.map(o=>{try{const m=match(o,index.get(o.orderId.toUpperCase())||[],channel,start,end);matched.push(m);return {orderId:o.orderId,net:o.net,qty:m.qty,hpp:m.hpp,already:m.already,items:m.t.items.map(i=>({nama:i.nama||'',sku:i.sku||'',warna:i.warna||i.color||'',ukuran:i.ukuran||i.varian||i.variant||'',qty:i.qty}))};}catch(e){return {orderId:o.orderId,net:o.net,error:e.message};}});
   const summaries=await get(db.collection('keuangan').where('userId','==',userId).where('channelId','==',channelId));
   const overlaps=summaries.docs.map(d=>({...d.data(),id:d.id})).filter(r=>r.isMarketplaceIncomeReport===true&&r.status!=='nonaktif'&&r.status!=='deleted').filter(r=>{const a=dayKey(r.periodeMulai)||dayKey(r.tanggal),b=dayKey(r.periodeSelesai)||dayKey(r.tanggal);return !a||!b||a<=end&&b>=start;});
   if(overlaps.length>1)fail(409,'Beberapa ringkasan pencairan lama bertumpang tindih; periksa Keuangan.');

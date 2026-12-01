@@ -23,9 +23,8 @@
             </div>
             <label class="block text-sm font-semibold">File pelepasan dana (.xlsx)<input type="file" accept=".xlsx,.xls" @change="readSettlement" :disabled="settlementBusy||!selectedMarketplaceId" class="mt-1 block w-full rounded-lg border p-2"></label>
             <p v-if="settlementFile" class="text-sm text-slate-600">{{settlementFile}}</p>
-            <label class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="noAdsDeduction" :disabled="settlementBusy"><span>Dana per pesanan belum dipotong top up saldo iklan atau biaya iklan langsung. Centang hanya jika sudah dipastikan dari laporan marketplace; jika tidak, laba aktual iklan menunggu rincian potongan yang sesuai.</span></label>
             <label class="block text-sm font-semibold">Total resmi dana dilepas dari ringkasan marketplace<input v-model.number="officialTotal" type="number" min="0" step="1" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2" placeholder="Cocokkan dengan total file"></label>
-            <p class="text-xs text-slate-500">Gunakan satu file lengkap untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi.</p>
+            <p class="text-xs text-slate-500">Gunakan satu file lengkap untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika file sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
             <button type="button" @click="inspectSettlement" :disabled="settlementBusy||!settlementData||!validSettlementPeriod" class="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:bg-slate-300">{{settlementBusy?'Memproses…':'Periksa pesanan di Fashion OS'}}</button>
             <p v-if="settlementError" role="alert" class="whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{settlementError}}</p>
             <p v-if="settlementMessage" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{settlementMessage}}</p>
@@ -88,11 +87,11 @@ const props = defineProps({
 const emit = defineEmits(['completed']);
 const selectedMarketplaceId=ref('');
 const payoutPeriodStart=ref(localDateKey(new Date())),payoutPeriodEnd=ref(localDateKey(new Date()));
-const settlementFile=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref(''),noAdsDeduction=ref(false);
+const settlementFile=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
 const validSettlementPeriod=computed(()=>!!payoutPeriodStart.value&&!!payoutPeriodEnd.value&&payoutPeriodStart.value<=payoutPeriodEnd.value&&payoutPeriodEnd.value<=localDateKey(new Date()));
 const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&validSettlementPeriod.value&&settlementData.value&&settlementRows.value.length===settlementData.value.orders.length&&!settlementRows.value.some(r=>r.error)&&officialTotal.value!==''&&Number(officialTotal.value)===settlementData.value.total);
-watch([selectedMarketplaceId,()=>props.userId],()=>{settlementData.value=null;settlementRows.value=[];settlementFile.value='';officialTotal.value='';noAdsDeduction.value=false;settlementError.value='';settlementMessage.value='';});
-watch([payoutPeriodStart,payoutPeriodEnd,noAdsDeduction],()=>{settlementRows.value=[];settlementMessage.value='';});
+watch([selectedMarketplaceId,()=>props.userId],()=>{settlementData.value=null;settlementRows.value=[];settlementFile.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
+watch([payoutPeriodStart,payoutPeriodEnd],()=>{settlementRows.value=[];settlementMessage.value='';});
 async function readSettlement(event){
  const file=event.target.files?.[0];event.target.value='';if(!file||settlementBusy.value)return;
  settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';settlementBusy.value=true;
@@ -101,7 +100,7 @@ async function readSettlement(event){
 async function settlementRequest(action){
  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
  const token=await user.getIdToken();
- const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,platform:settlementData.value.platform,channelId:String(selectedMarketplaceId.value),start:payoutPeriodStart.value,end:payoutPeriodEnd.value,orders:settlementData.value.orders,officialTotal:officialTotal.value,noAdsDeduction:noAdsDeduction.value})});
+ const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,platform:settlementData.value.platform,channelId:String(selectedMarketplaceId.value),start:payoutPeriodStart.value,end:payoutPeriodEnd.value,orders:settlementData.value.orders,officialTotal:officialTotal.value})});
  const result=await response.json();if(!response.ok)throw Error(result.message||'Pencairan gagal diproses.');return result;
 }
 async function inspectSettlement(){
