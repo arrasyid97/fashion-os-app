@@ -66,3 +66,50 @@ export function matchSettlementOrder(order,transactions,channelId,start,end,noAd
  const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_rincian',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,rincianPelepasanDana:details,totalDanaDilepasRincian:order.net,pencairanTanpaPotonganIklan:noAdsDeduction===true||tx.pencairanTanpaPotonganIklan===true};
  return {tx,update,already:existing&&settled&&tx.pencairanTanpaPotonganIklan===update.pencairanTanpaPotonganIklan};
 }
+
+export function parseOrderPayoutWorkbook(workbook,XLSX,channelName){
+ const platform=dispatchPlatform(channelName);
+ if(!platform)throw Error('Pilih toko Shopee atau TikTok.');
+ const target=platform==='shopee'?'shopeesiapimpor':'tiktok';
+ const tab=workbook.SheetNames.find(n=>key(n)===target);
+ if(!tab)throw Error('Tab '+(platform==='shopee'?'Shopee Siap Impor':'TikTok')+' tidak ditemukan.');
+ const matrix=n=>XLSX.utils.sheet_to_json(workbook.Sheets[n],{header:1,defval:'',raw:true});
+ const read=(table,source=false)=>{
+  const headers=table.findIndex(r=>r.some(v=>['nopesanan','idpesanan','orderid'].includes(key(v)))&&r.some(v=>key(v)==='danadilepas'));
+  if(headers<0)throw Error('Kolom No Pesanan dan Dana Dilepas wajib ada.');
+  const h=table[headers],a=h.findIndex(v=>['nopesanan','idpesanan','orderid'].includes(key(v))),b=h.findIndex(v=>key(v)==='danadilepas'),type=h.findIndex(v=>key(v)==='lihatberdasarkan');
+  if(source&&type<0)throw Error('Kolom Lihat berdasarkan pada tab Shopee hilang.');
+  const map=new Map();let total=0;
+  for(let i=headers+1;i<table.length;i++){
+   const r=table[i];if(!r.some(v=>text(v)))continue;
+   if(source&&key(r[type])!=='order'){if(key(r[type])!=='sku')throw Error('Baris '+(i+1)+': Lihat berdasarkan harus Order atau SKU.');continue;}
+   const id=text(r[a]),net=integer(r[b]);
+   if(!/^[a-z0-9_-]{1,120}$/i.test(id)||typeof r[a]==='number'&&(!Number.isSafeInteger(r[a])||Math.abs(r[a])>=1e15)||net===null||net<0)throw Error('Baris '+(i+1)+': nomor pesanan atau dana tidak valid. ID panjang harus teks; retur/dana negatif ditangani terpisah.');
+   const k=id.toUpperCase();if(map.has(k))throw Error('Nomor pesanan ganda: '+id+'. Periksa sumber; jangan menjumlahkan duplikat tanpa verifikasi.');
+   map.set(k,{orderId:id,net});total+=net;
+  }
+  if(!map.size||map.size>3000||!Number.isSafeInteger(total))throw Error('Gunakan 1–3.000 pesanan per file.');
+  return {map,total};
+ };
+ const {map,total}=read(matrix(tab));
+ if(platform==='shopee'){
+  const raw=workbook.SheetNames.find(n=>key(n)==='shopee');
+  if(raw){const src=read(matrix(raw),true);if(src.map.size!==map.size||src.total!==total||[...src.map].some(([k,v])=>map.get(k)?.net!==v.net))throw Error('Hasil filter Order tidak cocok dengan sumber Shopee. Buka Google Sheets dan unduh kembali setelah rumus terhitung.');}
+ }
+ return {orders:[...map.values()],total,tab,platform};
+}
+export function matchOrderPayout(order,transactions,channelId,start,end,noAdsDeduction=false){
+ if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(start)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(end)||start>end)throw Error('Periode pencairan tidak valid.');
+ const hits=transactions.filter(t=>text(t.marketplaceOrderId).toUpperCase()===order.orderId.toUpperCase()&&String(t.channelId)===String(channelId));
+ if(hits.length!==1)throw Error(hits.length?'ID memiliki beberapa transaksi/paket; perlu pemeriksaan manual.':'ID tidak ditemukan pada toko ini.');
+ const tx=hits[0];if(badStatus(tx))throw Error('Pesanan retur, hilang, batal atau dihapus.');
+ if(tx.stockDeductionApplied===false)throw Error('Pengurangan stok pesanan belum dipastikan.');
+ const items=tx.items||[];if(!items.length||items.some(i=>!Number.isSafeInteger(Number(i.qty))||Number(i.qty)<=0||!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0))throw Error('Rincian transaksi atau HPP belum lengkap.');
+ const qty=items.reduce((n,i)=>n+Number(i.qty),0),hpp=items.reduce((n,i)=>n+Number(i.qty)*Number(i.hpp),0);
+ const exists=Number.isSafeInteger(tx.totalDanaDilepasRincian);
+ if(exists&&tx.totalDanaDilepasRincian!==order.net)throw Error('Dana berbeda dari rincian yang sudah disimpan. Periksa penyesuaian secara manual.');
+ if(Array.isArray(tx.rincianPelepasanDana)&&tx.rincianPelepasanDana.length&&tx.rincianPelepasanDana.reduce((s,i)=>s+Number(i.net),0)!==order.net)throw Error('Dana tidak cocok dengan rincian SKU sebelumnya.');
+ if(key(tx.statusPencairan)==='sudahcair'&&!samePeriod(tx,start,end))throw Error('Sudah dikonfirmasi pada periode lain atau periode lama tidak jelas.');
+ const update={statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalPencairan:new Date(end+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,pencairanTanpaPotonganIklan:noAdsDeduction===true||tx.pencairanTanpaPotonganIklan===true};
+ return {tx,update,qty,hpp,already:exists&&key(tx.statusPencairan)==='sudahcair'&&tx.pencairanTanpaPotonganIklan===update.pencairanTanpaPotonganIklan};
+}
