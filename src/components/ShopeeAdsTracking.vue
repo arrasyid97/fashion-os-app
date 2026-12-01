@@ -52,8 +52,29 @@
         <h3 class="font-bold text-lg">Saran iklan<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3><p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><strong class="text-indigo-700">{{data.analysis.action}}</strong><p>{{data.analysis.reason}}</p>
         <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(data.analysis.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(data.analysis.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
-        <h4 class="font-semibold">Perbandingan 7 hari<button type="button" class="help-btn" aria-label="Bantuan Perbandingan 7 hari" @click.stop.prevent="openHelp('week')">?</button></h4>
-        <div v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{count(w.orders)}} pesanan · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pesanan {{rp(w.cpo)}} · biaya/pcs {{rp(w.cpa)}}</p><p>{{w.complete?'Data catatan lengkap':'Data belum lengkap'}}</p></div>
+        <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
+        <div v-if="data.trends?.length" class="space-y-3">
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Periode evaluasi">
+            <button v-for="t in data.trends" :key="t.n" type="button" class="rounded-lg border px-3 py-2 text-sm font-semibold" :class="trendDays===t.n?'bg-indigo-600 text-white border-indigo-600':'bg-white text-slate-700 border-slate-200'" :aria-pressed="trendDays===t.n" @click="trendDays=t.n">{{t.n===1?'Harian':t.n+' hari'}}</button>
+          </div>
+          <template v-if="selectedTrend">
+            <p class="text-xs text-slate-500">{{periodPurpose[trendDays]}}</p>
+            <div v-for="(w,i) in [selectedTrend.current,selectedTrend.previous]" :key="i" class="rounded-lg bg-slate-50 p-3">
+              <b>{{i===0?'Periode terpilih':'Periode sebelumnya'}}</b>
+              <p class="text-xs text-slate-500">{{w.start}} — {{w.end}}</p>
+              <p>{{w.days}}/{{w.n}} hari tercatat · {{count(w.orders)}} pesanan · {{count(w.qty)}} pcs</p>
+              <p>Omzet {{rp(w.omzet)}} · Iklan {{rp(w.spend)}}</p>
+              <p>Biaya/pesanan {{rp(w.cpo)}} · Biaya/pcs {{rp(w.cpa)}}</p>
+              <p>Laba aktual {{rp(w.profit)}}</p>
+              <p class="text-xs mt-1">{{w.todayPartial?'Hari masih berjalan':w.complete?'Catatan tersedia':'Data belum lengkap'}}</p>
+            </div>
+            <div v-if="selectedTrend.growth" class="rounded-lg border p-3 text-sm">
+              <b>Perubahan antarperiode</b><p>Penjualan pcs {{pct(selectedTrend.growth.qty)}} · Pesanan {{pct(selectedTrend.growth.orders)}}</p><p>Biaya iklan {{pct(selectedTrend.growth.spend)}} · Biaya/pcs {{pct(selectedTrend.growth.cpa)}}</p><p>Perubahan laba aktual {{rp(selectedTrend.profitGrowth)}}</p>
+            </div>
+            <p class="text-sm">{{selectedTrend.note}}</p>
+          </template>
+        </div>
+        <div v-else v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{count(w.orders)}} pesanan · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pesanan {{rp(w.cpo)}} · biaya/pcs {{rp(w.cpa)}}</p></div>
       </div>
     </div>
     <div class="panel space-y-3">
@@ -104,7 +125,11 @@ const form=ref({settings:{},spend:'',condition:''});
 const day=computed(()=>data.value?.rows.find(r=>r.date===date.value)||{});
 const rp=v=>v===null||v===undefined?'—':'Rp'+Math.round(v).toLocaleString('id-ID');
 const count=v=>v===null||v===undefined?'—':Number(v).toLocaleString('id-ID');
-const helpTexts={
+const trendDays=ref(7);
+const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
+const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
+const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
+const helpTexts={"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
   "shop": [
     "Toko",
     "Pilih toko yang ingin dievaluasi. Catatan iklan setiap toko dipisahkan."
