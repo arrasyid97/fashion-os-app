@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
+import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
 import MarketplaceTransactionHistory from './components/MarketplaceTransactionHistory.vue';
@@ -9591,6 +9592,27 @@ Jika data retur dihapus dari Manajemen Retur, maka nilai retur juga seharusnya t
 
 
 // --- METHODS ---
+function handleProductPricesSaved(updates) {
+    const uid = currentUser.value?.uid;
+    if (!uid || !Array.isArray(updates)) return;
+    if (!Array.isArray(state.productPrices)) state.productPrices = [];
+    for (const u of updates) {
+        const product = state.produk.find(p => p.docId === u.id);
+        if (!product) continue;
+        if (u.hpp !== undefined) product.hpp = u.hpp;
+        if (!product.hargaJual || typeof product.hargaJual !== 'object') product.hargaJual = {};
+        for (const [mid, price] of Object.entries(u.prices || {})) {
+            product.hargaJual[mid] = price;
+            const id = u.id + '-' + mid;
+            const row = {id, product_id:u.id, product_sku:u.sku||'',marketplace_id:mid,price,userId:uid};
+            const ix=state.productPrices.findIndex(p=>p.product_id===u.id && String(p.marketplace_id)===mid);
+            if(ix>=0)state.productPrices.splice(ix,1,row);else state.productPrices.push(row);
+        }
+        // Keep any other local inventory projection in sync after a successful database commit.
+        const visible=state.inventoryPaginated?.find(p=>p.docId===u.id);
+        if(visible && visible!==product){if(u.hpp!==undefined)visible.hpp=u.hpp;visible.hargaJual={...visible.hargaJual,...u.prices};}
+    }
+}
 async function saveData() {
     if (!currentUser.value) return alert("Anda harus login untuk menyimpan data.");
 
@@ -20807,7 +20829,7 @@ SKU-BAJU-PUTIH-S"
             <div class="mb-6 border-b border-slate-200 pb-6">
                 <h2 class="text-3xl font-bold text-slate-800">Harga & HPP Produk</h2>
                 <p class="mt-1 text-slate-500">
-                    Atur HPP untuk setiap produk, warna, dan ukuran.
+                    Atur HPP dan harga jual per marketplace, satu per satu atau massal berdasarkan model, warna dan ukuran.
                 </p>
             </div>
 
@@ -20833,68 +20855,7 @@ SKU-BAJU-PUTIH-S"
                 </form>
             </div>
 
-            <div v-else>
-                <div class="mb-4">
-                    <h3 class="text-xl font-semibold text-slate-800">Daftar HPP per Varian</h3>
-                    <p class="mt-1 text-sm text-slate-500">
-                        Isi HPP setiap varian. Nilai ini menjadi modal barang pada transaksi.
-                    </p>
-                </div>
-
-                <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                    <table class="w-full min-w-[760px] text-left text-sm">
-                        <thead class="bg-slate-100 text-xs uppercase text-slate-700">
-                            <tr>
-                                <th class="p-3">Nama Produk</th>
-                                <th class="p-3">SKU</th>
-                                <th class="p-3">Warna</th>
-                                <th class="p-3">Ukuran</th>
-                                <th class="p-3">HPP</th>
-                                <th class="p-3">Aksi</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            <tr v-if="!state.produk || state.produk.length === 0">
-                                <td colspan="6" class="p-8 text-center text-slate-500">
-                                    Produk belum ditemukan. Periksa halaman Inventaris.
-                                </td>
-                            </tr>
-
-                            <tr
-                                v-for="product in state.produk"
-                                :key="product.docId || product.sku || product.nama"
-                                class="border-t border-slate-200"
-                            >
-                                <td class="p-3 font-medium text-slate-800">{{ product.nama || '-' }}</td>
-                                <td class="p-3 font-mono">{{ product.sku || '-' }}</td>
-                                <td class="p-3">{{ product.warna || '-' }}</td>
-                                <td class="p-3">{{ product.varian || '-' }}</td>
-
-                                <td class="p-3">
-                                    <input
-                                        :value="formatInputNumber(product.hpp)"
-                                        @input="product.hpp = $event.target.value.trim() === '' ? null : parseInputNumber($event.target.value); markProductAsEdited(product.docId)"
-                                        class="w-36 rounded-lg border border-slate-300 p-2 text-right"
-                                        inputmode="numeric"
-                                        placeholder="Masukkan HPP"
-                                    >
-                                </td>
-
-                                <td class="p-3">
-                                    <button
-                                        @click="saveData()"
-                                        :disabled="isSaving || !isSubscriptionActive"
-                                        class="rounded-lg bg-green-600 px-4 py-2 font-bold text-white disabled:bg-slate-300"
-                                    >
-                                        {{ isSaving ? 'Menyimpan...' : 'Simpan HPP' }}
-                                    </button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+            <ProductPriceEditor v-else :key="currentUser?.uid" :products="state.produk || []" :model-settings="state.settings.modelProduk || []" :channels="state.settings.marketplaces || []" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @saved="handleProductPricesSaved" />
         </section>
     </div>
 </div>

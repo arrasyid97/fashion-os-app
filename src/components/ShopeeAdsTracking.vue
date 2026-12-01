@@ -13,7 +13,7 @@
   <p v-else-if="!models.length">Tambahkan model produk di Pengaturan.</p>
   <template v-if="data">
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <article class="panel"><small>Pcs kumulatif tercatat</small><strong>{{data.cumulative}} / 10.000</strong><progress class="w-full" :value="Math.min(data.cumulative,10000)" max="10000"></progress></article>
+      <article class="panel"><small>Total pcs kumulatif</small><strong>{{Number(data.cumulative||0).toLocaleString('id-ID')}} pcs</strong></article>
       <article class="panel"><small>Pcs tanggal ini</small><strong>{{day.qty}}</strong><small>{{day.pendingQty}} belum cair · {{day.settledQty}} cair</small></article>
       <article class="panel"><small>Omzet produk</small><strong>{{rp(day.omzet)}}</strong><small>HPP {{rp(day.hpp)}}</small></article>
       <article class="panel"><small>Biaya iklan / pcs</small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}</small></article>
