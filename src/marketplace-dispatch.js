@@ -20,14 +20,14 @@ export function dispatchSize(value) {
 
 const COLUMNS = {
     shopee: {
-        orderId: ['No. Pesanan', 'ID Pesanan'], status: ['Status Pesanan'], sku: ['Nomor Referensi SKU', 'Seller SKU'],
-        variation: ['Nama Variasi'], qty: ['Jumlah'], tracking: ['No. Resi'], package: ['ID Paket'],
-        name: ['Nama Produk'], unitPrice: ['Harga Setelah Diskon', 'Harga Satuan Setelah Diskon'], created: ['Waktu Pesanan Dibuat'], cancelled: ['Status Pembatalan/ Pengembalian']
+        orderId: ['No. Pesanan', 'ID Pesanan'], status: ['Status Pesanan'], sku: ['Nomor Referensi SKU', 'Seller SKU', 'SKU'],
+        variation: ['Nama Variasi'], qty: ['Jumlah'], tracking: ['No. Resi','Nomor Resi'], package: ['ID Paket'],
+        name: ['Nama Produk'], unitPrice: ['Harga Setelah Diskon', 'Harga Satuan Setelah Diskon','Harga Jual Satuan'], lineRevenue:['Omzet Produk'], productId:['ID Produk','Product ID'], created: ['Waktu Pesanan Dibuat','Tanggal Pesanan'], cancelled: ['Status Pembatalan/ Pengembalian','Status Retur/Batal']
     },
     tiktok: {
-        orderId: ['Order ID'], status: ['Order Status'], sku: ['Seller SKU'], skuId: ['SKU ID'],
-        variation: ['Variation'], qty: ['Quantity'], tracking: ['Tracking ID'], package: ['Package ID'],
-        name: ['Product Name'], created: ['Created Time'], cancelled: ['Cancelation/Return Type', 'Cancellation/Return Type']
+        orderId: ['Order ID','ID Pesanan'], status: ['Order Status','Status Pesanan'], sku: ['Seller SKU','SKU'], skuId: ['SKU ID'],
+        variation: ['Variation','Nama Variasi'], qty: ['Quantity','Jumlah'], tracking: ['Tracking ID','Nomor Resi'], package: ['Package ID','ID Paket'],
+        name: ['Product Name','Nama Produk'], created: ['Created Time','Tanggal Pesanan'], cancelled: ['Cancelation/Return Type', 'Cancellation/Return Type','Status Retur/Batal'], unitPrice:['Harga Jual Satuan'], lineRevenue:['SKU Subtotal After Discount','Subtotal SKU Setelah Diskon','Omzet Produk'], productId:['Product ID','ID Produk']
     }
 };
 const SHIPPABLE = new Set(['perludikirim', 'toship', 'awaitingshipment', 'awaitingcollection', 'menunggupengambilan', 'readytoship', 'siapdikirim', 'dikirim', 'terkirim', 'shipped', 'delivered', 'completed', 'selesai', 'intransit', 'dalampengiriman']);
@@ -105,8 +105,10 @@ export function parseDispatchSheet(sheet, platform) {
         const identity = JSON.stringify([dispatchKey(sellerSku), dispatchKey(platformSkuId), dispatchKey(variation)]);
         const occurrence = order.items.filter(item => item.identity === identity).length;
         const unitPrice=dispatchUnitPrice(cell(row,'unitPrice'));
-        const lineRevenue=unitPrice!==null&&Number.isSafeInteger(qty)&&qty>0&&Number.isSafeInteger(unitPrice*qty)?unitPrice*qty:null;
-        const item = { key: identity + ':' + occurrence, identity, rowNumber, sellerSku, platformSkuId, unitPrice, lineRevenue,
+        const explicitRevenue=dispatchUnitPrice(cell(row,'lineRevenue'));
+        const lineRevenue=explicitRevenue!==null?explicitRevenue:unitPrice!==null&&Number.isSafeInteger(qty)&&qty>0&&Number.isSafeInteger(unitPrice*qty)?unitPrice*qty:null;
+        const platformProductId=dispatchText(cell(row,'productId'));
+        const item = { key: identity + ':' + occurrence, identity, rowNumber, sellerSku, platformSkuId, platformProductId, unitPrice, lineRevenue,
             name: dispatchText(cell(row, 'name')), variation, color: dimensions[0] || '', size: dimensions.slice(1).join(', '), qty: Number.isSafeInteger(qty) && qty > 0 ? qty : 0, issues: [] };
         if (!item.qty) item.issues.push('Jumlah pcs harus bilangan bulat lebih dari nol (baris ' + rowNumber + ').');
         if (!item.sellerSku) item.issues.push('SKU penjual kosong (baris ' + rowNumber + ').');
