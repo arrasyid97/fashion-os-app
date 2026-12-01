@@ -12,6 +12,7 @@ import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import {loadAdsV4,summarizeAdsYear} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
+import FinanceValidation from './components/FinanceValidation.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
 import MarketplaceTransactionHistory from './components/MarketplaceTransactionHistory.vue';
 import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
@@ -3809,6 +3810,12 @@ const laporanKeuanganData = computed(() => {
     return {months,yearlyTotals};
 });
 
+async function refreshFinanceValidationData(){
+    const uid=currentUser.value?.uid;if(!uid)throw Error('Silakan masuk kembali.');
+    invalidateModuleCache('sales');invalidateModuleCache('finance');
+    await Promise.all([fetchTransactionAndReturnData(uid,false,null,null,true),fetchKeuanganData(true)]);
+    if(currentUser.value?.uid!==uid)throw Error('Akun berubah.');
+}
 const profitDistributionForm = reactive({
     month: new Date().getMonth() + 1,
     recipient: '',
@@ -21614,6 +21621,7 @@ SKU-BAJU-PUTIH-S"
 <p v-else-if="reportAds.error" class="mt-3 text-sm text-amber-800">{{ reportAds.error }} — pemeriksaan biaya iklan belum lengkap.</p>
 <div v-else class="mt-3 overflow-x-auto"><table class="w-full min-w-[560px] text-sm"><thead><tr class="bg-slate-50"><th class="p-3 text-left">Bulan</th><th class="p-3 text-right">Shopee terpakai</th><th class="p-3 text-right">TikTok terpakai</th><th class="p-3 text-right">Iklan di Keuangan</th></tr></thead><tbody><tr v-for="(month,i) in laporanKeuanganData.months" :key="month.monthName" class="border-b"><td class="p-3 capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.shopeeCount ? formatCurrency(reportAds.months[i].shopee) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.tiktokCount ? formatCurrency(reportAds.months[i].tiktok) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.advertisingCosts) }}</td></tr></tbody></table></div>
 <p class="mt-2 text-xs text-amber-800">Periksa potongan iklan pada dana dilepas dan biaya iklan di pembukuan sebelum tutup bulan atau pembagian laba. Tidak adanya catatan iklan bukan bukti biaya Rp0.</p></section>
+<FinanceValidation :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :transactions="state.transaksi || []" :finance="state.keuangan || []" :category-type="getExpenseTypeByCategory" :refresh-data="refreshFinanceValidationData" />
 <section class="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5">
 <h3 class="font-bold text-slate-900">Catat bagi hasil dan pengembalian modal</h3>
 <p class="mt-1 text-sm text-slate-600">Gunakan halaman Modal &amp; Bagi Hasil agar setiap pembayaran tertaut ke periode, laba, persentase kesepakatan, dan nominal yang benar-benar dibayarkan. Pembayaran modal dan bagi hasil tidak mengubah laba usaha.</p>

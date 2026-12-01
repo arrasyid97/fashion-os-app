@@ -108,6 +108,22 @@
                     <p v-if="profitSummary.overlapping" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rentang ini bertumpang tindih dengan periode bagi hasil yang sudah dicatat. Gunakan rentang yang sama persis atau periode baru yang tidak tumpang tindih.</p>
                     <p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
                     <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Ringkasan di atas tetap menampilkan total pencairan, HPP, biaya, dan laba periode setelah pembayaran dicatat. Pembayaran mengurangi sisa bagian yang belum dibayarkan, bukan laba periode. Setelah berhasil disimpan, kolom nominal dikosongkan agar pembayaran tidak tercatat dua kali.</p>
+                    <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                        <h3 class="font-bold text-slate-800">Validasi laba langsung ke Firebase</h3>
+                        <p class="text-xs text-slate-600">Wajib sebelum mencatat bagi hasil. Pembayaran akan diperiksa ulang di server saat disimpan.</p>
+                        <button type="button" @click="validatePeriod" :disabled="verifying || saving || loading || !periodStart || !periodEnd || periodStart > periodEnd || periodEnd >= today" class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300">{{ verifying ? 'Memeriksa server…' : 'Validasi data keuangan' }}</button>
+                        <p v-if="periodEnd >= today" class="text-xs text-amber-800">Pilih periode yang telah berakhir (maksimal kemarin).</p>
+                        <p v-if="verificationError" class="text-sm text-red-700">{{verificationError}}</p>
+                        <template v-if="verification">
+                            <p class="text-sm font-semibold" :class="verificationReady?'text-emerald-700':'text-amber-800'">{{verificationReady?'Lulus validasi — siap mencatat pembayaran':'Belum siap mencatat pembayaran'}}</p>
+                            <p class="text-xs text-slate-600">Waktu pemeriksaan: {{new Date(verification.validatedAt).toLocaleString('id-ID')}}</p>
+                            <div v-for="check in verification.checks" :key="check.id" class="rounded-lg bg-white border p-2 text-xs">
+                                <p :class="check.ok?'text-emerald-700':'text-red-700'" class="font-semibold">{{check.ok?'✓':'✕'}} {{check.label}} <span v-if="!check.ok">({{check.issues}} masalah)</span></p><p class="mt-1 text-slate-600">{{check.detail}}</p>
+                            </div>
+                            <div v-if="verification.differences.length" class="text-xs text-red-700"><p class="font-semibold">Cache berbeda dari server. Muat ulang data, lalu validasi ulang.</p><p v-for="d in verification.differences" :key="d.key">{{d.label}}: cache {{currency(d.local)}} / server {{currency(d.server)}}</p><button type="button" class="mt-2 underline" @click="refreshForValidation">Sinkronkan data ulang</button></div>
+                            <label v-if="verification.ok && !verification.differences.length" class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="attested" class="mt-1"><span>Saya sudah mencocokkan pencairan, refund, potongan top-up, biaya iklan dan pengeluaran dengan laporan marketplace/bukti pembayaran. Semua biaya periode ini sudah dicatat.</span></label>
+                        </template>
+                    </div>
                     <div class="mt-4 flex flex-col gap-4 rounded-xl border border-slate-200 p-4 lg:flex-row lg:items-end lg:justify-between">
                         <div><p class="text-sm font-semibold text-slate-800">Bagian pemodal terpilih: {{ profitSummary.missingSummary ? 'Belum lengkap' : currency(profitSummary.shareDue) }}</p><p class="mt-1 text-xs text-slate-500">Sudah dibayarkan: {{ currency(profitSummary.paid) }} · Sisa bagian pemodal ini: {{ profitSummary.missingSummary ? '—' : currency(profitSummary.remaining) }}</p><p v-if="!profitSummary.payout" class="mt-1 text-xs text-amber-700">Belum ada dana pencairan positif pada rentang ini. Periksa data pencairan sebelum membagi laba.</p></div>
                         <div class="grid gap-3 sm:grid-cols-3">
@@ -195,6 +211,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { collection, deleteDoc, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase.js';
+import {profitRequest,compareProfit} from '../profit-validation.js';
 import {loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
 import { reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
@@ -219,6 +236,11 @@ const capitalForm = ref({ partnerId: '', amount: '', date: today, note: '' });
 const reportPartnerId = ref('');
 const periodStart = ref(thisMonthStart);
 const periodEnd = ref(today);
+const verification=ref(null), verifying=ref(false), verificationError=ref(''), attested=ref(false);
+const verificationReady=computed(()=>verification.value?.ok===true&&verification.value.start===periodStart.value&&verification.value.end===periodEnd.value&&!verification.value.differences.length&&attested.value&&!verifying.value);
+let verificationGeneration=0;
+function clearVerification(){verificationGeneration++;verification.value=null;attested.value=false;verificationError.value='';verifying.value=false;}
+watch([periodStart,periodEnd,reportPartnerId,()=>props.userId,partners,records,financeRecords,transactions],clearVerification);
 const profitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
 const ownerProfitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
 const returnForm = ref({ partnerId: '', amount: '', date: today, method: 'transfer', note: '' });
@@ -233,20 +255,20 @@ const profitSummary = computed(() => {
     const selectedId = reportPartnerId.value;
     const start = periodStart.value;
     const end = periodEnd.value;
-    const calculation = reportFinancePeriod(transactions.value, financeRecords.value, start, end, props.categoryType);
+    const calculation = verification.value?.start===start&&verification.value?.end===end&&verification.value?.ok&&verification.value.differences.length===0?verification.value.calculation:reportFinancePeriod(transactions.value, financeRecords.value, start, end, props.categoryType);
     const {payoutAmount:payout,soldHpp:hpp,operatingCosts:expenses,advertisingCosts,netProfit:profit,missingSummary,settledOrders}=calculation;
     const overlapping = reportDistributionOverlap(records.value,start,end);
     const validPeriod = !!start && !!end && start<=end && end<=today;
     const partner = partners.value.find(item => item.id === selectedId);
-    const shareDue = Math.max(0, profit) * (amount(partner?.profitShare) / 100);
+    const shareDue = Math.floor(Math.max(0, profit) * (amount(partner?.profitShare) / 100));
     const label = periodLabel(start, end);
     const paid = records.value.filter(item => item.investorId === selectedId && isProfitShareRecordForPeriod(item, start, end, label)).reduce((sum, item) => sum + amount(item.amountPaid ?? item.investorShare), 0);
     const partnerSharePercentTotal = partners.value.reduce((sum, item) => sum + amount(item.profitShare), 0);
     const ownerSharePercent = Math.max(0, 100 - partnerSharePercentTotal);
-    const ownerShareDue = Math.max(0, profit) * ownerSharePercent / 100;
+    const ownerShareDue = Math.floor(Math.max(0, profit) * ownerSharePercent / 100);
     const ownerPaid = records.value.filter(item => item.recordType === 'owner_profit_share' && isProfitShareRecordForPeriod(item, start, end, label)).reduce((sum, item) => sum + amount(item.amountPaid), 0);
     const ownerRemaining = Math.max(0, ownerShareDue - ownerPaid);
-    const ready = validPeriod && !loading.value && !loadError.value && !missingSummary && !overlapping && partnerSharePercentTotal<=100 && settledOrders>0 && profit!==null;
+    const ready = validPeriod && !loading.value && !loadError.value && !missingSummary && !overlapping && partnerSharePercentTotal<=100 && settledOrders>0 && profit!==null && verificationReady.value;
     return { payout, hpp, expenses, advertisingCosts, profit, missingSummary, overlapping, validPeriod, settledOrders, ready, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
 });
 
@@ -266,6 +288,7 @@ function dateKey(date) {
 function toDate(value) {
     if (!value) return null;
     if (value?.toDate) return value.toDate();
+    if (value?.seconds!==undefined || value?._seconds!==undefined) return new Date(Number(value.seconds??value._seconds)*1000);
     if (value instanceof Date) return value;
     if (typeof value === 'number') return new Date(value);
     const d = new Date(value);
@@ -490,43 +513,44 @@ async function addCapital() {
     } catch (error) { loadError.value = error?.message || 'Tambahan modal gagal disimpan.'; }
     finally { saving.value = false; }
 }
-async function recordProfitPayment() {
-    const partner = selectedPartner.value;
-    const value = amount(profitPaymentForm.value.amount || profitSummary.value.remaining);
-    if (saving.value || !props.subscriptionActive || !profitSummary.value.ready || !partner || value <= 0 || value > profitSummary.value.remaining || !props.userId) return;
-    if (!window.confirm('Pastikan biaya iklan dan biaya operasional sudah dibukukan, dana cair telah direkonsiliasi, dan pembayaran bagi hasil ini benar-benar dilakukan. Lanjutkan pencatatan?')) return;
-    saving.value = true; loadError.value = ''; successMessage.value = '';
-    try {
-        const paymentRef = doc(collection(db, 'investor_payments'));
-        const financeRef = doc(collection(db, 'keuangan'));
-        const date = localDate(profitPaymentForm.value.date);
-        const payment = { userId: props.userId, investorId: partner.id, investorName: partner.name, recordType: 'profit_share', period: profitSummary.value.label, periodStart: periodStart.value, periodEnd: periodEnd.value, payoutTotal: profitSummary.value.payout, hppTotal: profitSummary.value.hpp, operatingExpenses: profitSummary.value.expenses, profitBasis: profitSummary.value.profit, profitSharePercentage: amount(partner.profitShare), shareDue: profitSummary.value.shareDue, amountPaid: value, investorShare: value, totalPayment: value, paymentDate: date, paymentMethod: profitPaymentForm.value.method, note: 'Pembayaran bagian laba periode ' + profitSummary.value.label };
-        const finance = { userId: props.userId, jenis: 'pengeluaran', kategori: 'Pembayaran Bagi Hasil', jumlah: value, amount: value, tanggal: date, catatan: 'Bagi hasil ' + partner.name + ' · ' + profitSummary.value.label, sumber: 'kerja_sama_modal_bagi_hasil', investorId: partner.id, isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true, isProfitDistribution: true, periodeLabaTahun: Number(periodEnd.value.slice(0, 4)), periodeLabaBulan: Number(periodEnd.value.slice(5, 7)), periodeMulai: periodStart.value, periodeSelesai: periodEnd.value };
-        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
-        appendRecord({ id: paymentRef.id, ...payment }); appendFinance({ id: financeRef.id, ...finance });
-        profitPaymentForm.value = { amount: '', date: today, method: 'transfer' };
-        successMessage.value = 'Pembayaran bagi hasil berhasil dicatat dan ditautkan ke dasar perhitungannya.';
-    } catch (error) { loadError.value = error?.message || 'Pembayaran bagi hasil gagal dicatat.'; }
-    finally { saving.value = false; }
+async function validatePeriod(){
+    const uid=props.userId,start=periodStart.value,end=periodEnd.value,g=++verificationGeneration;
+    verification.value=null;attested.value=false;verificationError.value='';verifying.value=true;
+    try{
+        const result=await profitRequest(uid,'profit_validate',{start,end});
+        if(g!==verificationGeneration||uid!==props.userId)return;
+        const local=reportFinancePeriod(transactions.value,financeRecords.value,start,end,props.categoryType);
+        const differences=compareProfit(local,result.calculation);
+        const localShares=profitSummary.value;
+        const investor=result.beneficiaries.find(x=>x.id===reportPartnerId.value),owner=result.beneficiaries.find(x=>x.id==='owner');
+        if(investor&&(investor.remaining!==localShares.remaining||investor.due!==localShares.shareDue))differences.push({key:'investor',label:'Sisa bagian pemodal',local:localShares.remaining,server:investor.remaining});
+        if(owner&&(owner.remaining!==localShares.ownerRemaining||owner.due!==localShares.ownerShareDue))differences.push({key:'owner',label:'Sisa bagian pengelola',local:localShares.ownerRemaining,server:owner.remaining});
+        verification.value={...result,differences};
+    }catch(e){if(g===verificationGeneration)verificationError.value=e.message;}
+    finally{if(g===verificationGeneration)verifying.value=false;}
 }
-async function recordOwnerProfitPayment() {
-    const value = amount(ownerProfitPaymentForm.value.amount || profitSummary.value.ownerRemaining);
-    if (saving.value || !props.subscriptionActive || !profitSummary.value.ready || value <= 0 || value > profitSummary.value.ownerRemaining || !props.userId) return;
-    if (!window.confirm('Pastikan biaya iklan dan operasional sudah dibukukan, dana cair telah direkonsiliasi, dan laba ini benar-benar diambil. Lanjutkan pencatatan?')) return;
-    saving.value = true; loadError.value = ''; successMessage.value = '';
-    try {
-        const paymentRef = doc(collection(db, 'investor_payments'));
-        const financeRef = doc(collection(db, 'keuangan'));
-        const date = localDate(ownerProfitPaymentForm.value.date);
-        const payment = { userId: props.userId, recordType: 'owner_profit_share', beneficiaryType: 'owner_operator', beneficiaryName: 'Pemilik/Pengelola', period: profitSummary.value.label, periodStart: periodStart.value, periodEnd: periodEnd.value, payoutTotal: profitSummary.value.payout, hppTotal: profitSummary.value.hpp, operatingExpenses: profitSummary.value.expenses, profitBasis: profitSummary.value.profit, profitSharePercentage: profitSummary.value.ownerSharePercent, shareDue: profitSummary.value.ownerShareDue, amountPaid: value, totalPayment: value, paymentDate: date, paymentMethod: ownerProfitPaymentForm.value.method, note: 'Pembayaran bagian pengelola untuk periode ' + profitSummary.value.label };
-        const finance = { userId: props.userId, jenis: 'pengeluaran', kategori: 'Pembayaran Bagian Pengelola', jumlah: value, amount: value, tanggal: date, catatan: 'Bagian pengelola · ' + profitSummary.value.label, sumber: 'kerja_sama_modal_bagi_hasil', isCapitalPartnershipTransfer: true, excludeFromProfitCalculation: true, isProfitDistribution: true, isOwnerProfitDistribution: true, periodeLabaTahun: Number(periodEnd.value.slice(0, 4)), periodeLabaBulan: Number(periodEnd.value.slice(5, 7)), periodeMulai: periodStart.value, periodeSelesai: periodEnd.value };
-        const batch = writeBatch(db); batch.set(paymentRef, payment); batch.set(financeRef, finance); await batch.commit(); markSharedDirty('investment','finance');
-        appendRecord({ id: paymentRef.id, ...payment }); appendFinance({ id: financeRef.id, ...finance });
-        ownerProfitPaymentForm.value = { amount: '', date: today, method: 'transfer' };
-        successMessage.value = 'Pembayaran bagian pengelola berhasil dicatat dan ditautkan ke dasar perhitungannya.';
-    } catch (error) { loadError.value = error?.message || 'Pembayaran bagian pengelola gagal dicatat.'; }
-    finally { saving.value = false; }
+async function refreshForValidation(){
+    markSharedDirty('sales','finance','investment');clearVerification();await loadData();await validatePeriod();
 }
+async function recordVerifiedPayment(owner){
+    const partner=selectedPartner.value,form=owner?ownerProfitPaymentForm:profitPaymentForm;
+    const limit=owner?profitSummary.value.ownerRemaining:profitSummary.value.remaining;
+    const value=amount(form.value.amount||limit),v=verification.value;
+    if(saving.value||!props.subscriptionActive||!profitSummary.value.ready||(!owner&&!partner)||!Number.isSafeInteger(value)||value<=0||value>limit||!v)return;
+    if(!window.confirm('Catat pembayaran yang benar-benar sudah dilakukan sebesar '+currency(value)+'? Server akan memeriksa kembali data sebelum menyimpan.'))return;
+    saving.value=true;loadError.value='';successMessage.value='';
+    try{
+        const result=await profitRequest(props.userId,'profit_record',{start:v.start,end:v.end,digest:v.digest,attested:true,beneficiary:owner?'owner':partner.id,amount:value,paymentDate:form.value.date,method:form.value.method});
+        markSharedDirty('investment','finance');
+        appendRecord({...result.payment,paymentDate:toDate(result.payment.paymentDate)});
+        appendFinance({...result.finance,tanggal:toDate(result.finance.tanggal)});
+        form.value={amount:'',date:today,method:'transfer'};
+        successMessage.value=result.already?'Pembayaran sudah tercatat; tidak dibuat duplikat.':'Pembayaran terverifikasi berhasil dicatat.';
+    }catch(e){loadError.value=e.message||'Pencatatan gagal. Periksa riwayat sebelum mencoba lagi.';}
+    finally{clearVerification();saving.value=false;}
+}
+async function recordProfitPayment(){await recordVerifiedPayment(false);}
+async function recordOwnerProfitPayment(){await recordVerifiedPayment(true);}
 async function recordPrincipalReturn() {
     const partner = returnPartner.value;
     const value = amount(returnForm.value.amount);

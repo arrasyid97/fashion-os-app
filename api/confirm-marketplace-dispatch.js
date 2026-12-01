@@ -7,6 +7,7 @@ const { shopeeAds } = require('../server/shopee-ads.cjs');
 const { adsReadV4 } = require('../server/ads-read-v4.cjs');
 const { adsProfitMonitor } = require('../server/ads-profit-monitor.cjs');
 const { reportAdsSummary } = require('../server/report-ads-summary.cjs');
+const { validateProfit, recordProfit, closeProfitReport } = require('../server/profit-validation.cjs');
 const { settlement } = require('../server/marketplace-settlement.cjs');
 function getApp() {
     const name = 'marketplace-dispatch';
@@ -29,13 +30,13 @@ module.exports = async function handler(request, response) {
         const app = getApp();
         let user;
         try { user = await app.auth().verifyIdToken(token[1]); } catch (_) { return response.status(401).json({ message: 'Sesi berakhir. Silakan masuk kembali.' }); }
-        const actions = { check: inspectDispatchOrders, confirm: confirmDispatchBatch, prepare_delete: prepareOrderDeletion, delete: deleteMarketplaceOrder, return_index: returnSearchIndex, return_transaction: returnSearchTransaction, record_return: recordOrderReturn, shopee_ads: shopeeAds, settlement_check: settlement, settlement_confirm: settlement, report_ads_summary: reportAdsSummary, ads_profit_monitor: adsProfitMonitor, ads_read_v4: adsReadV4 };
+        const actions = { check: inspectDispatchOrders, confirm: confirmDispatchBatch, prepare_delete: prepareOrderDeletion, delete: deleteMarketplaceOrder, return_index: returnSearchIndex, return_transaction: returnSearchTransaction, record_return: recordOrderReturn, shopee_ads: shopeeAds, settlement_check: settlement, settlement_confirm: settlement, report_ads_summary: reportAdsSummary, ads_profit_monitor: adsProfitMonitor, ads_read_v4: adsReadV4, profit_validate: validateProfit, profit_record: recordProfit, profit_close: closeProfitReport };
         if (!Object.hasOwn(actions, request.body?.action)) return response.status(400).json({ message: 'Tindakan tidak valid.' });
         const action = actions[request.body.action];
         const result = await action({ db: app.firestore(), userId: user.uid, input: request.body });
         return response.status(200).json(result);
     } catch (error) {
         if (!error.status) console.error('Marketplace dispatch failed:', error.code || error.message);
-        return response.status(error.status || 500).json({ message: error.status ? error.message : 'Konfirmasi belum berhasil. Coba lagi; pesanan yang sudah tercatat tidak akan mengurangi stok dua kali.', code: error.code || 'dispatch_failed', ...(error.shortages ? { shortages: error.shortages } : {}), ...(error.orderId ? { orderId: error.orderId } : {}) });
+        return response.status(error.status || 500).json({ message: error.status ? error.message : String(request.body?.action||'').startsWith('profit_') ? 'Validasi atau pencatatan keuangan belum terkonfirmasi. Periksa riwayat dan lakukan validasi ulang.' : 'Konfirmasi belum berhasil. Coba lagi; pesanan yang sudah tercatat tidak akan mengurangi stok dua kali.', code: error.code || 'dispatch_failed', ...(error.shortages ? { shortages: error.shortages } : {}), ...(error.orderId ? { orderId: error.orderId } : {}) });
     }
 };
