@@ -27,7 +27,9 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             return { productId, qty: item.qty, unitPrice, lineRevenue, platformProductId:text(item.platformProductId).slice(0,100), platformSellerSku: text(item.platformSellerSku).slice(0, 250), platformSkuId: text(item.platformSkuId).slice(0, 100), variasiEkspor: text(item.variasiEkspor).slice(0, 300) };
         });
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
-        return { orderId, items, orderDate: dayKey(order.orderCreatedAt), packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
+        const simple=order.simple===true,orderDate=dayKey(order.orderCreatedAt);
+        if(simple&&(!orderDate||orderDate>shipDate||orderDate>dayKey(now)))fail(400,'Tanggal pesanan template wajib valid dan tidak boleh melebihi tanggal pengiriman atau hari ini.', 'invalid_order_date',{orderId});
+        return { orderId, items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
     });
     if (new Set(orders.map(order => key(order.orderId))).size !== orders.length) fail(400, 'ID pesanan ganda dalam konfirmasi yang sama.');
     const allProductIds = [...new Set(orders.flatMap(order => order.items.map(item => item.productId)))];
@@ -73,6 +75,21 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             if (!Number.isFinite(hpp) || hpp <= 0 || !Number.isSafeInteger(stock)) fail(409, 'HPP atau stok ' + (product.product_name || product.sku || snap.id) + ' belum valid.', 'product_not_ready');
             products.set(snap.id, { ...product, hpp, stock, ref: snap.ref });
         });
+        // Read current marketplace prices on the server, within the same transaction as stock and HPP.
+        const simpleProductIds=[...new Set(newOrders.filter(o=>o.simple).flatMap(o=>o.items.map(i=>i.productId)))];
+        const priceSnapshots=await Promise.all(simpleProductIds.map(id=>transaction.get(db.collection('product_prices').doc(id+'-'+channelId))));
+        const prices=new Map();
+        for(let i=0;i<priceSnapshots.length;i++){
+            const snap=priceSnapshots[i],id=simpleProductIds[i],p=snap.exists?snap.data():null;
+            if(!p||p.userId!==userId||String(p.product_id)!==id||String(p.marketplace_id)!==channelId||!Number.isSafeInteger(p.price)||p.price<=0)fail(409,'Harga jual '+(products.get(id)?.sku||id)+' untuk toko ini belum valid. Isi Harga & HPP terlebih dahulu.','product_price_not_ready');
+            prices.set(id,p.price);
+        }
+        for(const order of newOrders)if(order.simple)for(const item of order.items){
+            const price=prices.get(item.productId),revenue=price*item.qty;
+            if(!Number.isSafeInteger(revenue))fail(400,'Total omzet produk melewati batas angka.');
+            if(item.unitPrice!==price||item.lineRevenue!==revenue)fail(409,'Harga jual '+(products.get(item.productId)?.sku||item.productId)+' telah berubah. Muat ulang stok dan pencocokan, periksa omzet, lalu konfirmasi lagi.','product_price_changed',{orderId:order.orderId});
+            item.unitPrice=price;item.lineRevenue=revenue;
+        }
         const needs = new Map();
         newOrders.forEach(order => order.items.forEach(item => needs.set(item.productId, (needs.get(item.productId) || 0) + item.qty)));
         for (const [id, qty] of needs) if (!Number.isSafeInteger(products.get(id).stock - qty)) fail(400, 'Jumlah stok setelah pengurangan melewati batas angka.');
@@ -98,6 +115,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             });
             const items = [...merged.values()];
             const totalHpp = items.reduce((sum, item) => sum + item.hpp * item.qty, 0);
+            if(items.some(i=>i.omzetProduk!==null&&!Number.isSafeInteger(i.omzetProduk)))fail(400,'Subtotal omzet melewati batas angka.');
             const totalOmzetProduk = items.every(i=>Number.isSafeInteger(i.omzetProduk)) ? items.reduce((s,i)=>s+i.omzetProduk,0) : null;
             if(totalOmzetProduk!==null&&!Number.isSafeInteger(totalOmzetProduk))fail(400,'Total omzet melewati batas angka.');
             if (!Number.isFinite(totalHpp) || totalHpp > Number.MAX_SAFE_INTEGER) fail(400, 'Total HPP pesanan melewati batas angka.');
@@ -106,7 +124,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                 trackingNumber: order.trackingNumbers[0] || '', trackingNumbers: order.trackingNumbers,
                 tanggal: date, tanggalTerkirim: date, ...(order.orderDate ? { tanggalPesanan: order.orderDate } : {}), inputSource: 'marketplace_shipped_export', confirmationSource: 'pending_export_manual_confirmation',
                 shipmentConfirmed: true, shipmentConfirmedAt: now, importBatchId: text(input.batchId).slice(0, 150),
-                items, totalHpp, totalOmzetProduk, statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
+                items, totalHpp, totalOmzetProduk, omzetSource: order.simple?'master_price_snapshot':'marketplace_export', statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
                 statusPencairan: 'Belum Cair', stockDeductionApplied: true, sourceFileName: text(input.sourceFileName).slice(0, 250) };
         });
         const stockAfter = {};
