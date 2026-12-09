@@ -13447,20 +13447,118 @@ function openFabricCategorySettings() {
     changePage('pengaturan');
 }
 
-async function addModelProduk() {
-    if (!currentUser.value) return alert("Anda harus login.");
-    const newModel = {
-        id: `MODEL-${Date.now()}`,
-        namaModel: 'Model Baru',
-        warna: '',
-        ukuran: '',
-        yardPerModel: 0,
-        hargaMaklun: 0,
-        hargaJahit: 0,
+
+function modelVariantKey(model) {
+    return JSON.stringify([model.namaModel, model.warna, model.ukuran].map(value => String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID')));
+}
+
+function buildBulkModelVariants(form, existing) {
+    const clean = value => String(value ?? '').trim().replace(/\s+/g, ' ');
+    const name = clean(form.namaModel);
+    if (!name || name.length > 120 || name.toLowerCase() === 'model baru') throw new Error('Isi nama model yang sebenarnya (maksimal 120 karakter).');
+    const colors = [...new Map(String(form.warnaList || '').split(/[,;\r\n]+/).map(clean).filter(Boolean).map(value => [value.toLocaleLowerCase('id-ID'), value])).values()];
+    if (!colors.length || colors.some(value => value.length > 80)) throw new Error('Isi minimal satu warna, maksimal 80 karakter per warna.');
+    const rows = Array.isArray(form.sizes) ? form.sizes : [];
+    if (!rows.length || colors.length * rows.length > 200) throw new Error('Maksimal 200 kombinasi sekali simpan.');
+    const sizes = new Set();
+    const candidates = [];
+    for (const row of rows) {
+        const ukuran = clean(row.ukuran);
+        if (!ukuran || ukuran.length > 40) throw new Error('Isi ukuran pada setiap baris (maksimal 40 karakter).');
+        const sizeKey = ukuran.toLocaleLowerCase('id-ID');
+        if (sizes.has(sizeKey)) throw new Error('Ukuran yang sama tidak boleh dimasukkan dua kali.');
+        sizes.add(sizeKey);
+        const costs = {};
+        for (const field of ['yardPerModel', 'hargaMaklun', 'hargaJahit']) {
+            const value = Number(row[field]);
+            if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) throw new Error('Yard dan biaya harus berupa angka nol atau lebih.');
+            costs[field] = value;
+        }
+        for (const warna of colors) candidates.push({ namaModel: name, warna, ukuran, ...costs });
+    }
+    const known = new Set(existing.map(modelVariantKey));
+    const fresh = candidates.filter(row => !known.has(modelVariantKey(row)));
+    return { total: candidates.length, skipped: candidates.length - fresh.length, fresh };
+}
+
+const bulkModelForm = ref({ namaModel: '', warnaList: '', sizes: [] });
+
+function addModelProduk(seed = {}) {
+    if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
+    bulkModelForm.value = {
+        namaModel: seed.namaModel === 'Model Baru' ? '' : (seed.namaModel || ''),
+        warnaList: seed.warna || '',
+        sizes: [{
+            ukuran: seed.ukuran || '',
+            yardPerModel: seed.yardPerModel ?? 0,
+            hargaMaklun: seed.hargaMaklun ?? 0,
+            hargaJahit: seed.hargaJahit ?? 0
+        }]
     };
-    state.settings.modelProduk.push(newModel);
-    await saveData();
-    alert('Model Produk baru berhasil ditambahkan.');
+    showModal('bulkModelProduk');
+}
+
+function addBulkModelSize() {
+    const rows = bulkModelForm.value.sizes;
+    if (rows.length >= 50) return;
+    const previous = rows[rows.length - 1] || {};
+    rows.push({
+        ukuran: '',
+        yardPerModel: previous.yardPerModel ?? 0,
+        hargaMaklun: previous.hargaMaklun ?? 0,
+        hargaJahit: previous.hargaJahit ?? 0
+    });
+}
+
+const bulkModelPreview = computed(() => {
+    try {
+        return buildBulkModelVariants(bulkModelForm.value, state.settings.modelProduk || []);
+    } catch (error) {
+        return { total: 0, skipped: 0, fresh: [], error: error.message };
+    }
+});
+
+async function saveBulkModelProduk() {
+    if (isSaving.value || !currentUser.value || !isSubscriptionActive.value) return;
+    const form = JSON.parse(JSON.stringify(bulkModelForm.value));
+    let preview;
+    try {
+        preview = buildBulkModelVariants(form, state.settings.modelProduk || []);
+    } catch (error) {
+        return alert(error.message);
+    }
+    if (!preview.fresh.length) return alert('Semua varian sudah terdaftar. Tidak ada data yang diubah.');
+    isSaving.value = true;
+    const uid = currentUser.value.uid;
+    try {
+        const settingsRef = doc(db, 'settings', uid);
+        const result = await runTransaction(db, async transaction => {
+            const snapshot = await transaction.get(settingsRef);
+            if (!snapshot.exists()) throw new Error('Pengaturan belum tersedia di server. Muat ulang halaman terlebih dahulu.');
+            const existing = snapshot.data().modelProduk ?? [];
+            if (!Array.isArray(existing)) throw new Error('Format model produk tidak valid. Tidak ada data yang diubah.');
+            const plan = buildBulkModelVariants(form, existing);
+            const ids = new Set(existing.map(row => row.id));
+            const newRows = plan.fresh.map(row => {
+                let id;
+                do { id = 'MODEL-' + doc(collection(db, 'settings')).id; } while (ids.has(id));
+                ids.add(id);
+                return { id, ...row };
+            });
+            const next = [...existing, ...newRows];
+            if (newRows.length) transaction.update(settingsRef, { modelProduk: next });
+            return { next, added: newRows.length, skipped: plan.skipped };
+        });
+        if (currentUser.value?.uid !== uid) return;
+        state.settings.modelProduk = result.next;
+        hideModal();
+        alert(result.added + ' varian baru ditambahkan. ' + result.skipped + ' kombinasi sudah ada dan tidak diubah.');
+    } catch (error) {
+        console.error('Gagal menambah varian model:', error);
+        alert('Varian gagal disimpan: ' + error.message);
+    } finally {
+        isSaving.value = false;
+    }
 }
 
 async function removeModelProduk(modelId) {
@@ -22059,7 +22157,7 @@ SKU-BAJU-PUTIH-S"
         Informasi
     </button>
 </div>
-        <button @click="addModelProduk" class="bg-blue-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-700 text-sm" :disabled="!isSubscriptionActive">+ Tambah Model</button>
+        <button @click="addModelProduk()" class="bg-blue-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-700 text-sm" :disabled="!isSubscriptionActive">+ Tambah Model / Varian</button>
     </div>
     
     <div class="mb-4">
@@ -26117,10 +26215,63 @@ BAJU-PUTIH-M</pre>
     </div>
 </div>
 
-<div v-if="uiState.modalType === 'editModelProduk' || uiState.modalType === 'addModelProduk'" class="fixed inset-0 bg-black bg-opacity-50 z-40 flex items-start justify-center p-20">
+
+<div v-if="uiState.modalType === 'bulkModelProduk'" class="bg-white rounded-lg shadow-xl p-4 sm:p-6 max-w-3xl w-full max-h-[85vh] flex flex-col">
+    <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
+    <p class="text-sm text-slate-500 mb-4">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
+    <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
+        <div class="space-y-4 overflow-y-auto pr-1">
+            <div>
+                <label class="block text-sm font-medium text-slate-700">Nama Model</label>
+                <input v-model="bulkModelForm.namaModel" type="text" maxlength="120" required :disabled="isSaving" placeholder="Contoh: Syira Abaya" class="mt-1 w-full p-2 border rounded-md">
+            </div>
+            <div>
+                <label class="block text-sm font-medium text-slate-700">Daftar Warna</label>
+                <textarea v-model="bulkModelForm.warnaList" rows="3" required :disabled="isSaving" placeholder="Hitam, Burgundy, Denim, Taupe" class="mt-1 w-full p-2 border rounded-md"></textarea>
+                <p class="text-xs text-slate-500">Pisahkan dengan koma atau baris baru.</p>
+            </div>
+            <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label class="text-sm font-medium text-slate-700">Ukuran dan biaya per ukuran</label>
+                    <button type="button" @click="addBulkModelSize" :disabled="isSaving || bulkModelForm.sizes.length >= 50" class="text-sm font-semibold text-indigo-600 disabled:opacity-50">+ Tambah Ukuran</button>
+                </div>
+                <p class="text-xs text-slate-500 mb-2">Biaya berlaku untuk semua warna pada ukuran ini. Baris baru menyalin biaya baris sebelumnya.</p>
+                <div v-for="(row, index) in bulkModelForm.sizes" :key="index" class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 mb-2 border rounded-lg">
+                    <label class="text-xs text-slate-600">Ukuran<input v-model="row.ukuran" type="text" maxlength="40" required :disabled="isSaving" placeholder="M" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Kain (yard)<input v-model.number="row.yardPerModel" type="number" min="0" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Jahit (Rp)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
+                </div>
+            </div>
+            <div class="bg-slate-50 border rounded-lg p-3 text-sm">
+                <p v-if="bulkModelPreview.error" class="text-slate-600">{{ bulkModelPreview.error }}</p>
+                <template v-else>
+                    <p class="font-semibold">{{ bulkModelPreview.total }} kombinasi · {{ bulkModelPreview.fresh.length }} baru · {{ bulkModelPreview.skipped }} sudah ada</p>
+                    <p class="mt-1 text-xs text-slate-500">Kombinasi yang sudah ada dilewati. ID, biaya, dan data terkait tetap sama.</p>
+                    <details v-if="bulkModelPreview.fresh.length" class="mt-2">
+                        <summary class="cursor-pointer text-indigo-600">Lihat daftar varian baru</summary>
+                        <div class="max-h-40 overflow-y-auto mt-2">
+                            <p v-for="variant in bulkModelPreview.fresh" :key="modelVariantKey(variant)" class="py-1 text-xs">{{ variant.namaModel }} — {{ variant.warna }} — {{ variant.ukuran }}</p>
+                        </div>
+                    </details>
+                </template>
+                <p class="text-xs text-slate-500 mt-2">Hanya daftar model yang ditambah, bukan stok, SKU atau HPP inventaris. Maksimal 200 kombinasi sekali simpan.</p>
+            </div>
+        </div>
+        <div class="flex justify-end gap-2 border-t pt-3">
+            <button type="button" @click="hideModal" :disabled="isSaving" class="bg-slate-200 py-2 px-4 rounded-lg">Batal</button>
+            <button type="submit" :disabled="isSaving || !isSubscriptionActive || !bulkModelPreview.fresh.length" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg disabled:opacity-50">{{ isSaving ? 'Menyimpan...' : 'Simpan ' + bulkModelPreview.fresh.length + ' Varian Baru' }}</button>
+        </div>
+    </form>
+</div>
+
+<div v-if="uiState.modalType === 'editModelProduk'" class="fixed inset-0 bg-black bg-opacity-50 z-40 flex items-start justify-center p-20">
     <div class="bg-white rounded-lg shadow-xl p-6 max-w-2xl w-full h-full md:max-h-[85vh] flex flex-col">
-        <h3 class="text-xl font-bold mb-4">{{ uiState.modalType === 'addModelProduk' ? 'Tambah Model Produk Baru' : 'Edit Model Produk' }}</h3>
-        <form @submit.prevent="uiState.modalType === 'addModelProduk' ? addModelProduk() : saveModelProdukEdit()" class="space-y-4 overflow-y-auto pr-2">
+        <h3 class="text-xl font-bold mb-2">Edit Model Produk</h3>
+        <button type="button" @click="addModelProduk(uiState.modalData)" :disabled="isSaving || !isSubscriptionActive" class="text-left text-indigo-600 font-semibold text-sm mb-1">+ Tambah varian massal dari model ini</button>
+        <p class="text-xs text-slate-500 mb-4">Form massal hanya menambah kombinasi baru; perubahan pada baris asal tidak ikut disimpan.</p>
+        <form @submit.prevent="saveModelProdukEdit()" class="space-y-4 overflow-y-auto pr-2">
             <div>
                 <label class="block text-sm font-medium text-slate-700">Nama Model</label>
                 <input type="text" v-model="uiState.modalData.namaModel" class="mt-1 w-full p-2 border rounded-md">
@@ -26201,7 +26352,7 @@ BAJU-PUTIH-M</pre>
                                     <label class="block text-xs font-medium">Model Produk</label>
                                     <select v-model="item.modelProdukId" @change="handleModelProdukChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
                                         <option value="">Pilih Model</option>
-                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ model.namaModel }}</option>
+                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ [model.namaModel, model.warna, model.ukuran].filter(Boolean).join(' — ') }}</option>
                                     </select>
                                 </div>
                                 
@@ -26370,7 +26521,7 @@ BAJU-PUTIH-M</pre>
                                     <label class="block text-xs font-medium">Model Produk</label>
                                     <select v-model="item.modelProdukId" @change="handleModelProdukChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
                                         <option value="">Pilih Model</option>
-                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ model.namaModel }}</option>
+                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ [model.namaModel, model.warna, model.ukuran].filter(Boolean).join(' — ') }}</option>
                                     </select>
                                 </div>
                                 
@@ -26592,7 +26743,7 @@ BAJU-PUTIH-M</pre>
                     <label class="block text-sm font-medium text-slate-700 mb-1">Pilih Model Produk</label>
                     <select v-model="uiState.analisisModelSelectedModel" class="w-full p-2 border rounded-md bg-white shadow-sm">
     <option value="" disabled>-- Pilih Model Produk --</option>
-    <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ model.namaModel }}</option>
+    <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ [model.namaModel, model.warna, model.ukuran].filter(Boolean).join(' — ') }}</option>
 </select>
                 </div>
                 <div v-if="uiState.analisisModelFilter === 'model' && uiState.analisisModelSelectedModel">
