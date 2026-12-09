@@ -18,6 +18,7 @@ import MarketplaceTransactionHistory from './components/MarketplaceTransactionHi
 import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
 import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
+import CombinationProduction from './components/CombinationProduction.vue';
 import { fabricShoppingRequest } from './fabric-shopping-api.js';
 import {useMobileLayout} from './mobile-layout.js';
 const {isMobile:isMobileViewport,menuOpen:mobileMenuOpen,navigation:mobileNavigation,trigger:mobileMenuTrigger,openMenu:openMobileMenu,closeMenu:closeMobileMenu}=useMobileLayout();
@@ -4813,6 +4814,31 @@ function handleFabricShoppingUpdated(payload) {
     if (payload.expense || payload.deletedExpenseId) {
         invalidateModuleCache('finance');
         dataFetched.finance = false;
+        dashboardSummaryV2MemoryCache.clear();
+    }
+}
+
+async function handleCombinationUpdated(payload) {
+    if (!currentUser.value) return;
+    if (payload.changed === 'settings') {
+        invalidateModuleCache('settings');
+        dataFetched.settings = false;
+        try {
+            const snapshot = await getDocFromServer(doc(db, 'settings', currentUser.value.uid));
+            if (snapshot.exists()) state.settings.modelProduk = snapshot.data().modelProduk || [];
+        } catch (error) {
+            console.error('Gagal menyegarkan spesifikasi model:', error);
+        }
+    }
+    if (payload.changed === 'fabric') await refreshFabricShoppingStock();
+    if (payload.changed === 'products') {
+        for (const [productId, stock] of Object.entries(payload.stockAfter || {})) {
+            for (const list of [state.produk, state.inventoryPaginated]) {
+                const product = (list || []).find(p => (p.docId || p.id) === productId);
+                if (product) { product.physical_stock = Number(stock); product.stokFisik = Number(stock); }
+            }
+        }
+        invalidateModuleCache('products');
         dashboardSummaryV2MemoryCache.clear();
     }
 }
@@ -13474,25 +13500,41 @@ function buildBulkModelVariants(form, existing) {
             if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) throw new Error('Yard dan biaya harus berupa angka nol atau lebih.');
             costs[field] = value;
         }
-        for (const warna of colors) candidates.push({ namaModel: name, warna, ukuran, ...costs });
+        let combinationRecipe;
+        if (form.combination) {
+            const r = form.recipe || {};
+            const requiredText = value => {
+                const str = clean(value);
+                if (!str || str.length > 80) throw new Error('Lengkapi kode pola, nama bahan utama, nama komponen, bahan dan warna kombinasi.');
+                return str;
+            };
+            const panelYard = Number(row.panelYard);
+            if (!Number.isFinite(panelYard) || panelYard <= 0 || panelYard > 1000) throw new Error('Isi target yard kombinasi lebih dari nol untuk setiap ukuran.');
+            combinationRecipe = {pattern:requiredText(r.pattern),mainFabric:requiredText(r.mainFabric),panelName:requiredText(r.panelName),panelFabric:requiredText(r.panelFabric),panelColor:requiredText(r.panelColor),panelYard};
+        }
+        for (const warna of colors) candidates.push({ namaModel: name, warna, ukuran, ...costs, ...(combinationRecipe ? {combinationRecipe} : {}) });
     }
     const known = new Set(existing.map(modelVariantKey));
     const fresh = candidates.filter(row => !known.has(modelVariantKey(row)));
     return { total: candidates.length, skipped: candidates.length - fresh.length, fresh };
 }
 
-const bulkModelForm = ref({ namaModel: '', warnaList: '', sizes: [] });
+const bulkModelForm = ref({ namaModel: '', warnaList: '', sizes: [], combination: false, recipe: {} });
+const bulkCombinationInfo = ref(false);
 
 function addModelProduk(seed = {}) {
     if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
     bulkModelForm.value = {
         namaModel: seed.namaModel === 'Model Baru' ? '' : (seed.namaModel || ''),
         warnaList: seed.warna || '',
+        combination: !!seed.combinationRecipe,
+        recipe: seed.combinationRecipe ? {...seed.combinationRecipe} : {pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'},
         sizes: [{
             ukuran: seed.ukuran || '',
             yardPerModel: seed.yardPerModel ?? 0,
             hargaMaklun: seed.hargaMaklun ?? 0,
-            hargaJahit: seed.hargaJahit ?? 0
+            hargaJahit: seed.hargaJahit ?? 0,
+            panelYard: seed.combinationRecipe?.panelYard ?? ''
         }]
     };
     showModal('bulkModelProduk');
@@ -13506,7 +13548,8 @@ function addBulkModelSize() {
         ukuran: '',
         yardPerModel: previous.yardPerModel ?? 0,
         hargaMaklun: previous.hargaMaklun ?? 0,
-        hargaJahit: previous.hargaJahit ?? 0
+        hargaJahit: previous.hargaJahit ?? 0,
+        panelYard: previous.panelYard ?? ''
     });
 }
 
@@ -20663,6 +20706,7 @@ SKU-BAJU-PUTIH-S"
 </button>
                 </div>
 
+                <CombinationProduction :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                     <div class="bg-slate-50/50 p-4 rounded-xl border">
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Laporan & Analisis</label>
@@ -22160,6 +22204,7 @@ SKU-BAJU-PUTIH-S"
         <button @click="addModelProduk()" class="bg-blue-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-700 text-sm" :disabled="!isSubscriptionActive">+ Tambah Model / Varian</button>
     </div>
     
+    <CombinationProduction mode="settings" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :models="state.settings.modelProduk || []" @changed="handleCombinationUpdated" />
     <div class="mb-4">
         <input type="text" v-model="uiState.pengaturanModelProdukSearch" placeholder="Cari nama model..." class="w-full p-2 border border-slate-300 rounded-md">
     </div>
@@ -26218,7 +26263,9 @@ BAJU-PUTIH-M</pre>
 
 <div v-if="uiState.modalType === 'bulkModelProduk'" class="bg-white rounded-lg shadow-xl p-4 sm:p-6 max-w-3xl w-full max-h-[85vh] flex flex-col">
     <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
-    <p class="text-sm text-slate-500 mb-4">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
+    <p class="text-sm text-slate-500 mb-2">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
+    <button type="button" @click="bulkCombinationInfo=!bulkCombinationInfo" class="text-left text-sm text-indigo-600 font-semibold mb-2">ⓘ Informasi model kombinasi</button>
+    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Isi kebutuhan yard utama dan panel terpisah. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
     <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
         <div class="space-y-4 overflow-y-auto pr-1">
             <div>
@@ -26229,6 +26276,12 @@ BAJU-PUTIH-M</pre>
                 <label class="block text-sm font-medium text-slate-700">Daftar Warna</label>
                 <textarea v-model="bulkModelForm.warnaList" rows="3" required :disabled="isSaving" placeholder="Hitam, Burgundy, Denim, Taupe" class="mt-1 w-full p-2 border rounded-md"></textarea>
                 <p class="text-xs text-slate-500">Pisahkan dengan koma atau baris baru.</p>
+            </div>
+            <div class="border rounded-lg p-3 space-y-2">
+                <label class="text-sm font-medium"><input type="checkbox" v-model="bulkModelForm.combination" :disabled="isSaving" class="mr-2">Model dengan bahan kombinasi</label>
+                <div v-if="bulkModelForm.combination" class="grid sm:grid-cols-2 gap-2">
+                    <label v-for="f in [{key:'pattern',name:'Kode pola / versi'},{key:'mainFabric',name:'Nama bahan utama'},{key:'panelName',name:'Nama komponen'},{key:'panelFabric',name:'Nama bahan kombinasi'},{key:'panelColor',name:'Warna kombinasi'}]" :key="f.key" class="text-xs">{{ f.name }}<input v-model="bulkModelForm.recipe[f.key]" maxlength="80" required :disabled="isSaving" class="w-full border rounded p-2 mt-1"></label>
+                </div>
             </div>
             <div>
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -26241,6 +26294,7 @@ BAJU-PUTIH-M</pre>
                     <label class="text-xs text-slate-600">Kain (yard)<input v-model.number="row.yardPerModel" type="number" min="0" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Jahit (Rp)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Kombinasi (yard/set)<input v-model.number="row.panelYard" type="number" min="0.000001" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
                 </div>
             </div>

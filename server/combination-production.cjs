@@ -1,0 +1,177 @@
+function fail(status,message){const e=new Error(message);e.status=status;throw e}
+
+function norm(value){return String(value??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('id-ID')}
+
+function label(value,max=100){const s=String(value??'').trim().replace(/\s+/g,' ');if(!s||s.length>max)fail(400,'Nama, bahan, warna dan kode pola wajib diisi dengan benar.');return s}
+
+function id(value){if(typeof value!=='string'||! /^[a-zA-Z0-9_-]{1,150}$/.test(value))fail(400,'ID tidak valid. Muat ulang halaman.');return value}
+
+function number(value,min=0,max=1000000000000,integer=false){if(value===''||value==null||typeof value==='boolean')fail(400,'Isi angka dengan benar.');const n=Number(value);if(!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isSafeInteger(n)))fail(400,'Jumlah atau biaya tidak valid.');return n}
+
+function yard(value){return Math.round(number(value,0,1000000)*1000000)/1000000}
+
+function recipe(input){return {pattern:label(input.pattern,80),mainFabric:label(input.mainFabric),panelName:label(input.panelName,80),panelFabric:label(input.panelFabric),panelColor:label(input.panelColor,80),panelYard:number(input.panelYard,0.000001,1000)}}
+
+function componentKey(model,role){const r=recipe(model.combinationRecipe||{});return JSON.stringify(role==='main'?['main',model.id,norm(model.namaModel),norm(model.ukuran),norm(model.warna),norm(r.pattern),norm(r.mainFabric)]:['panel',norm(model.namaModel),norm(model.ukuran),norm(r.pattern),norm(r.panelName),norm(r.panelFabric),norm(r.panelColor)])}
+
+function allocateLots(lots,qty){
+    let left=number(qty,1,1000000,true);const allocations=[];
+    const sorted=[...lots].sort((a,b)=>Number(a.createdMs)-Number(b.createdMs)||String(a.id).localeCompare(String(b.id)));
+    for(const lot of sorted){
+        const remaining=number(lot.remaining,0,1000000,true),cost=number(lot.costRemaining,0,1000000000000,true);
+        if(!remaining||!left)continue;
+        const used=Math.min(left,remaining);
+        const amount=used===remaining?cost:Math.floor(cost/remaining*used);
+        allocations.push({lotId:lot.id,qty:used,cost:amount,remaining:remaining-used,costRemaining:cost-amount,sourceCode:lot.sourceCode||''});
+        left-=used;
+    }
+    if(left)fail(409,'Stok potongan kurang '+left+' set. Catat pemotongan tambahan atau kurangi jumlah batch.');
+    return allocations;
+}
+
+function calcCutCost(stock,usedYard){const rate=number(stock.hargaBeliPerYard,0.000001,1000000000);const purchased=number(stock.jumlahBeliYard,0.000001,1000000);const admin=number(stock.biayaAdminBatch??0,0,1000000000000);const amount=Math.round(usedYard*(rate+admin/purchased));return number(amount,0,1000000000000,true)}
+
+function qcCost(material,labor,accessories,good){const total=number(material+labor+accessories,0,1000000000000,true);return {totalCost:total,hpp:good?Math.round(total/good*100)/100:null}}
+
+const present = snap => ({...snap.data(), id:snap.id});
+const owned = (snap,uid,message) => {
+    if(!snap.exists || snap.data().userId!==uid) fail(404,message);
+    return present(snap);
+};
+function getModel(rows,modelId) {
+    const m=rows.find(x=>x.id===id(modelId));
+    if(!m)fail(409,'Varian model tidak ditemukan. Muat ulang.');
+    return m;
+}
+function validateProduct(product,model) {
+    if(product.model_id!==model.id || !product.sku || norm(product.color)!==norm(model.warna) || norm(product.variant)!==norm(model.ukuran))fail(409,'Varian inventaris tidak cocok dengan model. Periksa data master terlebih dahulu.');
+}
+function subscribed(row,now) {
+    const key=row.subscriptionStatus==='trial'?'trialEndDate':row.subscriptionStatus==='active'?'subscriptionEndDate':null;
+    const value=key&&row[key];
+    return !!value && (value.toMillis?value.toMillis():value.seconds?value.seconds*1000:new Date(value).getTime())>now;
+}
+async function combinationOperation({db,userId,input,now=new Date()}) {
+    const root=db.collection('combination_production').doc(userId);
+    const lots=root.collection('lots'), batches=root.collection('batches'), ops=root.collection('operations');
+    const settingsRef=db.collection('settings').doc(userId);
+    const action=input.action;
+    if(action==='list') {
+        const [settings,fabric,active,reserved,recent]=await Promise.all([
+            settingsRef.get(),
+            db.collection('fabric_stock').where('userId','==',userId).get(),
+            lots.where('active','==',true).get(),
+            batches.where('status','==','reserved').get(),
+            batches.orderBy('createdMs','desc').limit(60).get()
+        ]);
+        const batchRows=[...new Map([...reserved.docs,...recent.docs].map(s=>[s.id,present(s)])).values()].sort((a,b)=>b.createdMs-a.createdMs);
+        return {models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>x.statusPemakaian!=='selesai'&&Number(x.sisaYard)>0).map(x=>({id:x.id,kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1})),lots:active.docs.map(present).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
+    }
+    if(action==='products'){
+        const m=getModel((await settingsRef.get()).data()?.modelProduk||[],input.modelId);
+        const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
+        return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
+    }
+    if(!['recipe','cut','reserve','finish','cancel','reverseCut'].includes(action))fail(400,'Tindakan tidak valid.');
+    const opId=id(input.operationId);
+    const opRef=ops.doc(opId);
+    // One per-account transaction guard serializes allocation, including new lots
+    // and competing batches. Operation IDs allow safe retry after network loss.
+    const fingerprint=JSON.stringify(input);
+    return db.runTransaction(async tx=>{
+        const [previous,lock,profile]=await Promise.all([tx.get(opRef),tx.get(root),tx.get(db.collection('users').doc(userId))]);
+        if(previous.exists){
+            if(previous.data().fingerprint!==fingerprint)fail(409,'Permintaan lama berbeda. Muat ulang status terlebih dahulu.');
+            return previous.data().result;
+        }
+        if(!profile.exists||!subscribed(profile.data(),now.getTime()))fail(403,'Langganan aktif diperlukan untuk menyimpan produksi.');
+        let result;
+        if(action==='recipe'){
+            const snapshot=await tx.get(settingsRef);
+            if(!snapshot.exists)fail(409,'Pengaturan model belum tersedia.');
+            const rows=snapshot.data().modelProduk||[],m=getModel(rows,input.modelId),r=recipe(input.recipe||{});
+            // Same model + size uses the same panel spec; IDs, cost fields and SKU stay untouched.
+            const next=rows.map(x=>norm(x.namaModel)===norm(m.namaModel)&&norm(x.ukuran)===norm(m.ukuran)?{...x,combinationRecipe:r}:x);
+            tx.update(settingsRef,{modelProduk:next});
+            result={changed:'settings',modelId:m.id};
+        }else if(action==='cut'){
+            const [settings,stockSnap]=await Promise.all([tx.get(settingsRef),tx.get(db.collection('fabric_stock').doc(id(input.fabricId)))]);
+            const m=getModel(settings.data()?.modelProduk||[],input.modelId);
+            const r=recipe(m.combinationRecipe||{});
+            if(!['main','panel'].includes(input.role))fail(400,'Pilih komponen utama atau kombinasi.');
+            const role=input.role,stock=owned(stockSnap,userId,'Gulungan kain tidak ditemukan.');
+            const expectedFabric=role==='main'?r.mainFabric:r.panelFabric,expectedColor=role==='main'?m.warna:r.panelColor;
+            if(norm(stock.namaKain)!==norm(expectedFabric)||norm(stock.warna)!==norm(expectedColor))fail(409,'Nama bahan atau warna kain tidak sesuai dengan spesifikasi model.');
+            if(stock.statusPemakaian==='selesai')fail(409,'Kain sudah ditandai selesai.');
+            const used=yard(input.yard),remaining=yard(stock.sisaYard),qty=number(input.qty,1,1000000,true);
+            if(used<=0||used>remaining)fail(409,'Yard potong harus lebih dari nol dan tidak melebihi sisa kain.');
+            const cost=calcCutCost(stock,used);
+            const lotRef=lots.doc(opId),movementRef=db.collection('fabric_movements').doc();
+            const sourceCode=stock.kodeKain||stock.id;
+            tx.update(stockSnap.ref,{sisaYard:Math.round((remaining-used)*1000000)/1000000});
+            tx.set(movementRef,{userId,fabricId:stock.id,purchaseId:stock.purchaseId||stock.id,kodeKain:sourceCode,namaKain:stock.namaKain,warna:stock.warna,tanggalPotong:now,yardPotong:used,nilaiDialihkan:cost,tujuanProduksi:m.namaModel+' '+m.ukuran+' '+role,catatan:'Potongan kombinasi '+opId,source:'combination_production',combinationLotId:opId,dibuatPada:now});
+            tx.set(lotRef,{userId,key:componentKey(m,role),role,modelId:m.id,model:m.namaModel,size:m.ukuran,color:expectedColor,fabric:expectedFabric,pattern:r.pattern,component:role==='main'?'Badan utama':r.panelName,sourceId:stock.id,sourceCode,sourcePurchaseId:stock.purchaseId||stock.id,sourceMovementId:movementRef.id,yard:used,qty,remaining:qty,cost,costRemaining:cost,active:true,createdMs:now.getTime()});
+            result={changed:'fabric',lotId:lotRef.id};
+        }else if(action==='reserve'){
+            const settings=await tx.get(settingsRef);
+            const m=getModel(settings.data()?.modelProduk||[],input.modelId);
+            const r=recipe(m.combinationRecipe||{});
+            const qty=number(input.qty,1,1000000,true);
+            const productSnap=await tx.get(db.collection('products').doc(id(input.productId)));
+            const product=owned(productSnap,userId,'Produk inventaris tidak ditemukan.');
+            validateProduct(product,m);
+            const keys=[componentKey(m,'main'),componentKey(m,'panel')];
+            const snapshots=await Promise.all(keys.map(key=>tx.get(lots.where('key','==',key).where('active','==',true))));
+            const all=snapshots.map(s=>s.docs.map(present));
+            const allocations=all.flatMap((rows,i)=>allocateLots(rows,qty).map(a=>({...a,role:i===0?'main':'panel'})));
+            if(allocations.length>400)fail(409,'Terlalu banyak lot dalam satu batch. Pecah jumlah produksi.');
+            const materialCost=number(allocations.reduce((s,x)=>s+x.cost,0),0,1000000000000,true);
+            for(const a of allocations)tx.update(lots.doc(a.lotId),{remaining:a.remaining,costRemaining:a.costRemaining,active:a.remaining>0});
+            const batchRef=batches.doc(opId);
+            tx.set(batchRef,{userId,modelId:m.id,model:m.namaModel,color:m.warna,size:m.ukuran,recipe:r,productId:product.id,sku:product.sku,qty,allocations:allocations.map(({lotId,qty,cost,sourceCode,role})=>({lotId,qty,cost,sourceCode,role})),materialCost,worker:label(input.worker,120),serviceType:input.serviceType==='penjahit'?'penjahit':'pemaklun',suggestedLaborRate:Number(input.serviceType==='penjahit'?m.hargaJahit:m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime()});
+            result={changed:'batch',batchId:batchRef.id};
+        }else if(action==='finish'||action==='cancel'){
+            const ref=batches.doc(id(input.batchId));
+            const b=owned(await tx.get(ref),userId,'Batch kombinasi tidak ditemukan.');
+            if(b.status!=='reserved')fail(409,'Batch sudah diproses atau dibatalkan. Muat ulang.');
+            if(action==='cancel'){
+                const snaps=await Promise.all(b.allocations.map(a=>tx.get(lots.doc(a.lotId))));
+                const restored=b.allocations.map((a,i)=>{
+                    const l=owned(snaps[i],userId,'Lot potongan tidak ditemukan.');
+                    if(l.voided||l.remaining+a.qty>l.qty||l.costRemaining+a.cost>l.cost)fail(409,'Saldo lot tidak konsisten. Tidak ada stok yang diubah.');
+                    return {ref:snaps[i].ref,remaining:l.remaining+a.qty,costRemaining:l.costRemaining+a.cost};
+                });
+                restored.forEach(({ref,...fields})=>tx.update(ref,{...fields,active:true}));
+                tx.update(ref,{status:'cancelled',closedMs:now.getTime()});
+                result={changed:'batch',batchId:b.id};
+            }else{
+                const good=number(input.good,0,b.qty,true),labor=number(input.labor,0,1000000000000,true),accessories=number(input.accessories,0,1000000000000,true);
+                const pRef=db.collection('products').doc(id(b.productId));
+                const product=owned(await tx.get(pRef),userId,'Produk inventaris sudah tidak tersedia.');
+                if(product.model_id!==b.modelId||product.sku!==b.sku||norm(product.color)!==norm(b.color)||norm(product.variant)!==norm(b.size))fail(409,'Identitas produk berubah sejak batch dibuat. Periksa inventaris.');
+                const stock=number(product.physical_stock??0,-1000000000,1000000000,true);
+                const final=qcCost(b.materialCost,labor,accessories,good);
+                if(good)tx.update(pRef,{physical_stock:stock+good});
+                tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,closedMs:now.getTime()});
+                result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
+            }
+        }else if(action==='reverseCut'){
+            const ref=lots.doc(id(input.lotId));
+            const lot=owned(await tx.get(ref),userId,'Lot potongan tidak ditemukan.');
+            if(lot.voided||lot.remaining!==lot.qty||lot.costRemaining!==lot.cost)fail(409,'Lot pernah digunakan atau masih dialokasikan. Tidak dapat dikoreksi otomatis.');
+            const stockSnap=await tx.get(db.collection('fabric_stock').doc(id(lot.sourceId)));
+            const stock=owned(stockSnap,userId,'Sumber kain tidak ditemukan.');
+            if(stock.statusPemakaian==='selesai')fail(409,'Gulungan sudah selesai. Koreksi harus diperiksa manual.');
+            const next=yard(Number(stock.sisaYard)+lot.yard);
+            if(next>yard(stock.jumlahBeliYard))fail(409,'Koreksi melebihi jumlah pembelian awal.');
+            tx.update(stockSnap.ref,{sisaYard:next});
+            tx.update(ref,{remaining:0,costRemaining:0,active:false,voided:true,closedMs:now.getTime()});
+            tx.set(db.collection('fabric_movements').doc(),{userId,fabricId:lot.sourceId,purchaseId:lot.sourcePurchaseId,kodeKain:lot.sourceCode,namaKain:lot.fabric,warna:lot.color,tanggalPotong:now,yardPotong:-lot.yard,nilaiDialihkan:-lot.cost,tujuanProduksi:'Koreksi salah input potongan',catatan:'Pembatalan '+lot.id,source:'combination_production',combinationLotId:lot.id,dibuatPada:now});
+            result={changed:'fabric',lotId:lot.id};
+        }
+        tx.set(root,{userId,version:Number(lock.data()?.version||0)+1,updatedMs:now.getTime()},{merge:true});
+        tx.set(opRef,{fingerprint,result,createdMs:now.getTime()});
+        return result;
+    });
+}
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost};
