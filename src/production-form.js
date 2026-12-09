@@ -1,0 +1,43 @@
+export function searchNormalize(v){return String(v??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('id-ID').replace(/[^\p{L}\p{N}]+/gu,' ').trim()}
+
+export function modelLabel(m){return [m?.namaModel,m?.warna,m?.ukuran].filter(Boolean).join(' — ')}
+
+export function searchModels(models,query,limit=25){
+    const q=searchNormalize(query);
+    if(q.replace(/\s/g,'').length<2)return [];
+    const tokens=q.split(/\s+/);
+    return (models||[]).filter(m=>m&&m.id&&m.namaModel).map(m=>{
+        const fields=[m.namaModel,m.warna,m.ukuran,m.combinationRecipe?.pattern].map(searchNormalize);
+        const combined=fields.join(' '),words=combined.split(/\s+/);
+        if(!tokens.every(t=>fields.some(f=>f.includes(t))))return null;
+        const score=(combined.startsWith(q)?100:0)+tokens.reduce((s,t)=>s+(fields.some(f=>f===t)?40:words.some(w=>w.startsWith(t))?20:5),0);
+        return {m,score};
+    }).filter(Boolean).sort((a,b)=>b.score-a.score||modelLabel(a.m).localeCompare(modelLabel(b.m),'id',{numeric:true})||String(a.m.id).localeCompare(String(b.m.id))).slice(0,limit).map(x=>x.m);
+}
+
+export function standardCost(item,serviceType){
+    const valid=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0;
+    const n=v=>valid(v)?Number(v):0;
+    const yard=n(item.totalYard),rate=n(item.hargaKainPerYard),standard=n(item.yardPerModel);
+    const good=valid(item.aktualJadi)&&Number.isSafeInteger(Number(item.aktualJadi))?Number(item.aktualJadi):null;
+    const material=yard*rate,serviceRate=n(serviceType==='penjahit'?item.hargaJahitPerPcs:item.hargaMaklunPerPcs),accessories=n(item.biayaAlat);
+    const target=standard>0&&valid(item.totalYard)?Math.floor(yard/standard):null;
+    const labor=good===null?null:good*serviceRate,total=labor===null?null:material+labor+accessories;
+    const inputsComplete=valid(item.totalYard)&&valid(item.hargaKainPerYard)&&valid(serviceType==='penjahit'?item.hargaJahitPerPcs:item.hargaMaklunPerPcs);
+    return {target,good,material,labor,accessories,total:inputsComplete?total:null,hpp:inputsComplete&&good>0&&total!==null?total/good:null,delta:good!==null&&target!==null?good-target:null,plannedHpp:inputsComplete&&target>0?(material+target*serviceRate+accessories)/target:null};
+}
+
+export function previewFifo(lots,qty){
+    const requested=Number(qty);
+    if(!Number.isSafeInteger(requested)||requested<=0)return null;
+    let left=requested,cost=0;const rows=[];
+    for(const l of [...lots].sort((a,b)=>Number(a.createdMs)-Number(b.createdMs)||String(a.id).localeCompare(String(b.id)))){
+        if(!left)break;
+        const rem=Number(l.remaining),value=Number(l.costRemaining);
+        if(!Number.isSafeInteger(rem)||rem<=0||!Number.isSafeInteger(value)||value<0)continue;
+        const used=Math.min(left,rem),amount=used===rem?value:Math.floor(value/rem*used);
+        rows.push({id:l.id,source:l.sourceCode||'',qty:used,cost:amount});
+        cost+=amount;left-=used;
+    }
+    return {cost,missing:left,rows};
+}

@@ -19,6 +19,8 @@ import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
 import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
+import ProductionModelPicker from './components/ProductionModelPicker.vue';
+import { standardCost } from './production-form.js';
 import { resolvePattern, patternSizeLabel } from './combination-pattern.js';
 import { fabricShoppingRequest } from './fabric-shopping-api.js';
 import {useMobileLayout} from './mobile-layout.js';
@@ -10344,6 +10346,8 @@ function showModal(type, data = {}) {
                 return;
             }
             setupNewProduksiBatch();
+            const selected = (state.settings.modelProduk || []).find(m => m.id === data.selectedProductionModelId);
+            if (selected && !selected.combinationRecipe) selectProductionModel(uiState.newProduksiBatch.kainBahan[0], selected, 'new');
         } else if (type === 'editProduksi' && data) {
             setupEditProduksiBatch(data);
         } else if (type === 'editRetur' && data) {
@@ -11694,6 +11698,44 @@ function removePromotionTier(modelName, channelId, tierIndex) {
     }
 }
 
+const combinationProductionRef = ref(null);
+const productionEntryModelId = ref('');
+const productionEntryModel = computed(() => (state.settings.modelProduk || []).find(m => m.id === productionEntryModelId.value));
+function openProductionEntry() {
+    productionEntryModelId.value = '';
+    showModal('chooseProductionModel');
+}
+function productionModelFor(item) {
+    return (state.settings.modelProduk || []).find(m => m.id === item.modelProdukId);
+}
+function selectProductionModel(item, model, batchType) {
+    if (!model || item.isInventoried || item.modelProdukId === model.id) return;
+    item.modelProdukId = model.id;
+    item.sku = '';
+    item.warnaKain = model.warna || '';
+    item.ukuran = model.ukuran || '';
+    item.yardPerModel = model.yardPerModel ?? null;
+    item.hargaMaklunPerPcs = model.hargaMaklun ?? 0;
+    item.hargaJahitPerPcs = model.hargaJahit ?? 0;
+    if (batchType === 'new' && model.combinationRecipe) item.namaKain = model.combinationRecipe.mainFabric || '';
+}
+function enterSelectedProduction() {
+    const model = productionEntryModel.value;
+    if (!model || !isSubscriptionActive.value) return;
+    if (model.combinationRecipe) {
+        hideModal();
+        combinationProductionRef.value?.openForModel(model.id);
+    } else {
+        showModal('addProduksi', { selectedProductionModelId: model.id });
+    }
+}
+function routeCombinationFromRow(item) {
+    const model = productionModelFor(item);
+    if (!model?.combinationRecipe || !confirm('Buka alur kombinasi untuk model ini? Form batch biasa yang belum disimpan akan ditutup.')) return;
+    hideModal();
+    combinationProductionRef.value?.openForModel(model.id);
+}
+
 function setupNewProduksiBatch() {
     uiState.newProduksiBatch = reactive({
         tanggal: new Date().toISOString().split('T')[0],
@@ -11732,7 +11774,14 @@ async function submitNewProduksiBatch() {
         return alert("Anda harus login untuk membuat batch produksi.");
     }
 
+    if (isSaving.value || !isSubscriptionActive.value) return;
     const newBatchData = JSON.parse(JSON.stringify(uiState.newProduksiBatch));
+    const rows = newBatchData.kainBahan || [];
+    if (!rows.length || rows.some(item => !productionModelFor(item))) return alert('Pilih Model Produk untuk setiap baris.');
+    if (rows.some(item => productionModelFor(item)?.combinationRecipe || item.skuKombinasi || Number(item.aktualJadiKombinasi))) return alert('Model kombinasi wajib diproses melalui Produksi Kombinasi & Stok Potongan.');
+    if (rows.some(item => ['totalYard','hargaKainPerYard','yardPerModel','aktualJadi','hargaMaklunPerPcs','hargaJahitPerPcs','biayaAlat'].some(k => item[k] != null && item[k] !== '' && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) || (item.aktualJadi != null && !Number.isSafeInteger(Number(item.aktualJadi))))) return alert('Periksa angka biaya, yard dan jumlah hasil jadi.');
+    if (rows.some(item => item.sku && !state.produk.some(p => p.sku === item.sku && p.model_id === item.modelProdukId))) return alert('Produk inventaris tidak cocok dengan model. Pilih ulang produk.');
+    newBatchData.costFormVersion = 2;
     
     if (!newBatchData.namaStatus) { // <-- Menggunakan namaStatus untuk validasi
         return alert("Nama Pemaklun/Penjahit wajib diisi.");
@@ -11764,9 +11813,15 @@ async function submitNewProduksiBatch() {
         userId: currentUser.value.uid,
     };
     
+    isSaving.value = true;
     try {
         const batchRef = doc(db, "production_batches", batchId);
-        await setDoc(batchRef, dataToSave);
+        await runTransaction(db, async transaction => {
+            const settings = await transaction.get(doc(db, 'settings', dataToSave.userId));
+            const liveModels = settings.data()?.modelProduk || [];
+            if (rows.some(item => !liveModels.some(m => m.id === item.modelProdukId && !m.combinationRecipe))) throw new Error('Spesifikasi model berubah. Muat ulang dan gunakan alur kombinasi bila perlu.');
+            transaction.set(batchRef, dataToSave);
+        });
 
         state.produksi.unshift(dataToSave); 
         
@@ -11775,7 +11830,9 @@ async function submitNewProduksiBatch() {
 
     } catch (error) {
         console.error("Error menyimpan batch produksi baru:", error);
-        alert("Gagal menyimpan batch produksi baru. Cek console.");
+        alert("Gagal menyimpan batch produksi baru: " + error.message);
+    } finally {
+        isSaving.value = false;
     }
 }
 
@@ -11818,6 +11875,10 @@ function setupEditProduksiBatch(batch) {
 
 async function submitEditProduksiBatch() {
     const editedBatchData = JSON.parse(JSON.stringify(uiState.editProduksiBatch));
+    const original = state.produksi.find(b => b.id === editedBatchData.id);
+    if (!original) return alert('Batch asli tidak ditemukan. Muat ulang.');
+    if ((editedBatchData.kainBahan || []).some(item => productionModelFor(item)?.combinationRecipe && !(original.kainBahan || []).some(old => old.idUnik === item.idUnik && old.modelProdukId === item.modelProdukId))) return alert('Varian kombinasi baru harus dibuat melalui Produksi Kombinasi.');
+    if (editedBatchData.costFormVersion === 2 && (editedBatchData.kainBahan || []).some(item => !productionModelFor(item) || item.skuKombinasi || Number(item.aktualJadiKombinasi))) return alert('Data batch biasa tidak valid.');
     let totalQty = 0;
     let totalBiayaMaterial = 0;
     let totalHargaJasaMaklun = 0;
@@ -11830,7 +11891,7 @@ async function submitEditProduksiBatch() {
         // =========================================================================
         totalQty += (parseInt(item.aktualJadi, 10) || 0);
         
-        totalHargaJasaMaklun += (parseInt(item.aktualJadi, 10) || 0) * (item.hargaMaklunPerPcs || 0);
+        totalHargaJasaMaklun += (parseInt(item.aktualJadi, 10) || 0) * (editedBatchData.costFormVersion === 2 && editedBatchData.produksiType === 'penjahit' ? (item.hargaJahitPerPcs || 0) : (item.hargaMaklunPerPcs || 0));
     });
     
     const finalBatch = { ...editedBatchData, totalQty, totalBiayaMaterial, totalHargaJasaMaklun };
@@ -20712,12 +20773,12 @@ SKU-BAJU-PUTIH-S"
         Informasi
     </button>
 </div>
-                    <button @click="showModal('addProduksi')" class="bg-indigo-600 text-white font-bold py-2.5 px-5 rounded-lg hover:bg-indigo-700 shadow transition-colors" :disabled="!isSubscriptionActive">
+                    <button @click="openProductionEntry" class="bg-indigo-600 text-white font-bold py-2.5 px-5 rounded-lg hover:bg-indigo-700 shadow transition-colors" :disabled="!isSubscriptionActive">
     + Buat Batch Produksi
 </button>
                 </div>
 
-                <CombinationProduction :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
+                <CombinationProduction ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                     <div class="bg-slate-50/50 p-4 rounded-xl border">
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Laporan & Analisis</label>
@@ -26385,6 +26446,18 @@ BAJU-PUTIH-M</pre>
     </form>
 </div>
 
+<div v-if="uiState.modalType === 'chooseProductionModel'" class="bg-white rounded-xl shadow-xl p-4 sm:p-6 max-w-xl w-full max-h-[85vh] overflow-y-auto">
+    <h3 class="text-xl font-bold">Buat Batch Produksi</h3>
+    <p class="text-sm text-slate-500 my-3">Pilih model, warna, dan ukuran. Sistem memilih alur produksi yang sesuai.</p>
+    <ProductionModelPicker v-model="productionEntryModelId" :models="state.settings.modelProduk || []" />
+    <div v-if="productionEntryModel" class="mt-3 bg-indigo-50 rounded p-3 text-sm">
+        <strong>{{ productionEntryModel.combinationRecipe ? 'Produksi dengan kombinasi' : 'Produksi tanpa kombinasi' }}</strong>
+        <p v-if="productionEntryModel.combinationRecipe">{{ productionEntryModel.combinationRecipe.panelName }} — {{ productionEntryModel.combinationRecipe.panelColor }} — {{ productionEntryModel.ukuran }}. Stok potongan diambil otomatis melalui alur batch jahit.</p>
+        <p v-else>Gunakan pencatatan bahan produksi biasa.</p>
+    </div>
+    <details class="mt-3 text-sm text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-600">Informasi</summary><p class="mt-2">Cari dengan minimal 2 huruf atau angka. Gabungkan nama, warna dan ukuran, misal sal mah XL. Model kombinasi masuk ke alur pemotongan dan alokasi stok. Model biasa masuk ke Detail Bahan Produksi.</p></details>
+    <div class="flex justify-end gap-2 mt-4 border-t pt-3"><button type="button" @click="hideModal" class="bg-slate-200 rounded px-4 py-2">Batal</button><button type="button" :disabled="!productionEntryModel || !isSubscriptionActive" @click="enterSelectedProduction" class="bg-indigo-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Lanjutkan</button></div>
+</div>
 <div v-if="uiState.modalType === 'addProduksi'" class="bg-white rounded-lg shadow-xl p-6 max-w-6xl w-full h-full md:max-h-[100vh] flex flex-col">
     <div class="flex items-center gap-4 mb-4">
         <h3 class="text-xl font-bold">Buat Batch Produksi Baru</h3>
@@ -26420,11 +26493,7 @@ BAJU-PUTIH-M</pre>
                         <div class="space-y-3">
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label class="block text-xs font-medium">Model Produk</label>
-                                    <select v-model="item.modelProdukId" @change="handleModelProdukChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
-                                        <option value="">Pilih Model</option>
-                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ [model.namaModel, model.warna, model.ukuran].filter(Boolean).join(' — ') }}</option>
-                                    </select>
+                                    <ProductionModelPicker :model-value="item.modelProdukId || ''" :models="state.settings.modelProduk || []" @select="selectProductionModel(item, $event, 'new')" />
                                 </div>
                                 
                                 <div v-if="item.modelProdukId">
@@ -26441,9 +26510,11 @@ BAJU-PUTIH-M</pre>
                                     </div>
                                 </div>
 
-                                <div class="col-span-2">
-                                    <label class="block text-xs font-medium">SKU Kombinasi (Tulis Manual)</label>
-                                    <input type="text" v-model="item.skuKombinasi" placeholder="Misal: Lengan Merah" class="mt-1 w-full p-2 text-sm border rounded-md">
+                                <div v-if="productionModelFor(item)?.combinationRecipe" class="col-span-2 rounded-lg bg-indigo-50 p-3 text-sm">
+                                    <strong>Komponen Kombinasi (Otomatis)</strong>
+                                    <p>{{ productionModelFor(item).combinationRecipe.panelName }} — {{ productionModelFor(item).combinationRecipe.panelColor }} — {{ productionModelFor(item).ukuran }}</p>
+                                    <p class="text-xs text-slate-600">Model ini harus memakai stok potongan bersama, bukan batch biasa.</p>
+                                    <button type="button" @click="routeCombinationFromRow(item)" class="mt-2 text-indigo-600 font-semibold">Lanjut ke Produksi Kombinasi →</button>
                                 </div>
 
                                 <div><label class="block text-xs font-medium">Nama Kain</label><input list="namaKainHistory" v-model="item.namaKain" type="text" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
@@ -26452,8 +26523,9 @@ BAJU-PUTIH-M</pre>
                                 <datalist id="tokoKainHistory"><option v-for="toko in tokoKainHistory" :key="toko" :value="toko"></option></datalist>
                                 <div><label class="block text-xs font-medium">Warna Kain</label><input v-model="item.warnaKain" type="text" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <div><label class="block text-xs font-medium">Ukuran</label><input v-model="item.ukuran" type="text" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
-                                <div><label class="block text-xs font-medium">Total Yard</label><input list="totalYardHistory" v-model.number="item.totalYard" type="number" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
+                                <div><label class="block text-xs font-medium">Yard terpakai (aktual)</label><input list="totalYardHistory" v-model.number="item.totalYard" type="number" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <datalist id="totalYardHistory"><option v-for="yard in totalYardHistory" :key="yard" :value="yard"></option></datalist>
+                                <div><label class="block text-xs font-medium">Standar yard / pcs</label><input v-model.number="item.yardPerModel" type="number" min="0" step="any" class="mt-1 w-full p-2 border rounded-md"></div>
                                 <div><label class="block text-xs font-medium">Harga/Yard</label><input list="hargaKainPerYardHistory" v-model.number="item.hargaKainPerYard" type="number" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <datalist id="hargaKainPerYardHistory"><option v-for="harga in hargaKainPerYardHistory" :key="harga" :value="harga"></option></datalist>
                                 <div v-if="uiState.newProduksiBatch.produksiType === 'penjahit'">
@@ -26473,67 +26545,31 @@ BAJU-PUTIH-M</pre>
                                             <input v-model.number="item.aktualJadi" type="number" class="w-full p-2 text-sm border rounded-md" placeholder="Jumlah jadi utama">
                                         </div>
                                     </div>
-                                    <div>
-                                        <label class="block text-xs font-medium">Aktual Jadi Kombinasi (pcs)</label>
-                                        <div class="flex items-center gap-2">
-                                            <span class="bg-purple-100 text-purple-800 font-bold px-2 py-1 rounded-md text-xs">{{ item.idUnik }}</span>
-                                            <input v-model.number="item.aktualJadiKombinasi" type="number" class="w-full p-2 text-sm border rounded-md" placeholder="Jumlah komponen pelengkap">
-                                        </div>
-                                    </div>
+                                    
                                 </div>
                             </div>
                         </div>
                         <div>
                             <div class="p-4 bg-white rounded-lg space-y-2 text-sm h-full border sticky top-0">
     <h5 class="font-semibold mb-2 text-center">Ringkasan Biaya Baris Ini</h5>
-    <div class="flex justify-between mt-2">
-        <span class="text-slate-600">Target Qty:</span>
-        <span class="font-medium">{{ calculateRowSummary(item, 'new')?.targetQty || 0 }} pcs</span>
-    </div>
-    <div class="flex justify-between font-bold" :class="calculateRowSummary(item, 'new')?.selisih < 0 ? 'text-red-500' : 'text-emerald-600'">
-        <span>Selisih (Aktual - Target):</span>
-        <span>{{ (calculateRowSummary(item, 'new')?.selisih >= 0 ? '+' : '') + (calculateRowSummary(item, 'new')?.selisih || 0) }} pcs</span>
-    </div>
-    <hr class="my-2">
-    <div class="flex justify-between">
-        <span class="text-slate-600">Total Biaya Kain:</span>
-        <span class="font-medium">{{ formatCurrency(calculateRowSummary(item, 'new')?.totalBiayaKain || 0) }}</span>
-    </div>
-    <div class="flex justify-between">
-        <span class="text-slate-600">Total Biaya {{ uiState.newProduksiBatch.produksiType === 'penjahit' ? 'Jahit' : 'Maklun' }}:</span>
-        <span class="font-medium">{{ formatCurrency(calculateRowSummary(item, 'new')?.totalBiayaJasa || 0) }}</span>
-    </div>
-    <div class="flex justify-between">
-        <span class="text-slate-600">Total Biaya Alat:</span>
-        <span class="font-medium">{{ formatCurrency(calculateRowSummary(item, 'new')?.totalBiayaAlat || 0) }}</span>
-    </div>
-    <div class="flex justify-between font-bold text-slate-800 border-t pt-1 mt-1">
-        <span>Total Biaya Produksi:</span>
-        <span>{{ formatCurrency(calculateRowSummary(item, 'new')?.totalBiayaProduksi || 0) }}</span>
-    </div>
-    <div class="border-t pt-2 mt-2 space-y-1">
-        <div class="flex justify-between text-sm">
-            <span class="flex items-center gap-1 text-slate-600">
-                HPP Ideal/Pcs
-                <button @click.stop="showNestedModal('hppCalculationInfo', { topic: 'ideal' })" type="button" class="help-icon-button-sm">?</button>
-            </span>
-            <span class="font-medium">{{ formatCurrency(calculateRowSummary(item, 'new')?.hppIdeal || 0) }}</span>
-        </div>
-        <div class="flex justify-between text-sm" v-if="calculateRowSummary(item, 'new')?.selisih < 0">
-            <span class="flex items-center gap-1 text-slate-600">
-                Kerugian/Pcs
-                <button @click.stop="showNestedModal('hppCalculationInfo', { topic: 'loss' })" type="button" class="help-icon-button-sm">?</button>
-            </span>
-            <span class="font-medium text-red-500">+ {{ formatCurrency(calculateRowSummary(item, 'new')?.kerugianPerPcs || 0) }}</span>
-        </div>
-        <div class="flex justify-between font-bold text-base text-red-600 border-t pt-1 mt-1">
-            <span class="flex items-center gap-1">
-                HPP Final/Pcs
-                <button @click.stop="showNestedModal('hppCalculationInfo', { topic: 'final' })" type="button" class="help-icon-button-sm">?</button>
-            </span>
-            <span>{{ formatCurrency(calculateRowSummary(item, 'new')?.hpp || 0) }}</span>
-        </div>
-    </div>
+    <template v-if="productionModelFor(item)?.combinationRecipe">
+        <p class="text-indigo-700 text-sm">Biaya kombinasi dihitung dari lot yang digunakan. Buka Produksi Kombinasi untuk saldo, bahan utama, panel, jasa, dan HPP aktual.</p>
+        <button type="button" @click="routeCombinationFromRow(item)" class="text-indigo-600 font-bold">Lihat ringkasan kombinasi</button>
+    </template>
+    <template v-else>
+    <p class="text-xs text-slate-500">Produksi biasa · berdasarkan yard aktual terpakai.</p>
+        <div class="flex justify-between"><span>Target dari yard</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).target ?? '—' }} pcs</strong></div>
+        <div class="flex justify-between"><span>Aktual hasil jadi</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).good ?? 'Belum diisi' }}</strong></div>
+        <div class="flex justify-between"><span>Selisih hasil vs target</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).delta ?? '—' }}</strong></div>
+        <hr>
+        <div class="flex justify-between"><span>Modal kain (yard × harga)</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).material) }}</strong></div>
+        <div class="flex justify-between"><span>Biaya jasa aktual</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).labor === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).labor) }}</strong></div>
+        <div class="flex justify-between"><span>Aksesori / alat total</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).accessories) }}</strong></div>
+        <div class="flex justify-between border-t pt-2"><strong>Total biaya aktual</strong><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).total === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).total) }}</strong></div>
+        <div class="flex justify-between"><span>Estimasi HPP / target pcs</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).plannedHpp === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).plannedHpp) }}</strong></div>
+        <div class="flex justify-between text-indigo-700 border-t pt-2"><strong>HPP aktual / pcs</strong><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).hpp === null ? 'Belum tersedia' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).hpp) }}</strong></div>
+        <p class="text-xs text-slate-500">Isi yard yang benar-benar digunakan, bukan sisa kain. HPP ini tidak mengubah HPP master inventaris.</p>
+    </template>
 </div>
                         </div>
                     </div>
@@ -26555,7 +26591,7 @@ BAJU-PUTIH-M</pre>
         </div>
         <div class="flex justify-end gap-3 mt-6 border-t pt-7">
             <button type="button" @click="hideModal" class="bg-slate-200 py-2 px-4 rounded-lg">Batal</button>
-            <button type="submit" class="bg-indigo-600 text-white py-2 px-4 rounded-lg">Simpan Batch Produksi</button>
+            <button type="submit" :disabled="isSaving || !isSubscriptionActive || uiState.newProduksiBatch.kainBahan.some(row => !row.modelProdukId || productionModelFor(row)?.combinationRecipe)" class="bg-indigo-600 text-white py-2 px-4 rounded-lg disabled:opacity-50">{{ isSaving ? "Menyimpan..." : "Simpan Batch Produksi" }}</button>
         </div>
     </form>
 </div>
@@ -26589,25 +26625,22 @@ BAJU-PUTIH-M</pre>
                         <div class="space-y-3">
                             <div class="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label class="block text-xs font-medium">Model Produk</label>
-                                    <select v-model="item.modelProdukId" @change="handleModelProdukChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
-                                        <option value="">Pilih Model</option>
-                                        <option v-for="model in state.settings.modelProduk" :key="model.id" :value="model.id">{{ [model.namaModel, model.warna, model.ukuran].filter(Boolean).join(' — ') }}</option>
-                                    </select>
+                                    <ProductionModelPicker :model-value="item.modelProdukId || ''" :models="state.settings.modelProduk || []" :disabled="!!item.isInventoried" @select="selectProductionModel(item, $event, 'edit')" />
                                 </div>
                                 
                                 <div v-if="item.modelProdukId">
                                     <label class="block text-xs font-medium">Produk Jadi (Inventaris)</label>
-                                    <select v-model="item.sku" @change="handleProductSkuChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
+                                    <select v-model="item.sku" :disabled="!!item.isInventoried" @change="handleProductSkuChange(item)" class="mt-1 w-full p-2 text-sm border rounded-md bg-white">
                                         <option value="">-- Pilih Produk Jadi --</option>
                                         <option v-for="product in state.produk.filter(p => p.model_id === item.modelProdukId)" :key="product.sku" :value="product.sku">
                                             {{ [state.settings.modelProduk.find(m => m.id === product.model_id)?.namaModel || product.nama || 'Produk', product.warna || 'Tanpa warna', product.varian || 'Tanpa ukuran'].join(' — ') }}
                                         </option>
                                     </select>
                                 </div>
-                                <div class="col-span-2">
-                                    <label class="block text-xs font-medium">SKU Kombinasi (Tulis Manual)</label>
-                                    <input type="text" v-model="item.skuKombinasi" placeholder="Misal: Lengan Merah" class="mt-1 w-full p-2 text-sm border rounded-md">
+                                <div v-if="item.skuKombinasi || item.aktualJadiKombinasi" class="col-span-2 rounded bg-slate-100 p-2">
+                                    <label class="block text-xs font-medium">SKU Kombinasi — Catatan Historis</label>
+                                    <input type="text" v-model="item.skuKombinasi" :disabled="!!item.isInventoried" class="mt-1 w-full p-2 text-sm border rounded-md">
+                                    <p class="text-xs text-slate-500 mt-1">Catatan lama, tidak mengambil saldo potongan baru.</p>
                                 </div>
                                 <div><label class="block text-xs font-medium">Nama Kain</label><input list="namaKainHistory" v-model="item.namaKain" type="text" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <datalist id="namaKainHistory"><option v-for="name in namaKainHistory" :key="name" :value="name"></option></datalist>
@@ -26636,8 +26669,8 @@ BAJU-PUTIH-M</pre>
                                             <input v-model.number="item.aktualJadi" type="number" class="w-full p-2 text-sm border rounded-md" placeholder="Jumlah jadi utama">
                                         </div>
                                     </div>
-                                    <div>
-                                        <label class="block text-xs font-medium">Aktual Jadi Kombinasi (pcs)</label>
+                                    <div v-if="item.skuKombinasi || item.aktualJadiKombinasi">
+                                        <label class="block text-xs font-medium">Aktual Jadi Kombinasi — Historis (set)</label>
                                         <div class="flex items-center gap-2">
                                             <span class="bg-purple-100 text-purple-800 font-bold px-2 py-1 rounded-md text-xs">{{ item.idUnik }}</span>
                                             <input v-model.number="item.aktualJadiKombinasi" type="number" class="w-full p-2 text-sm border rounded-md" placeholder="Jumlah komponen pelengkap">
@@ -26649,6 +26682,21 @@ BAJU-PUTIH-M</pre>
                         <div>
                            <div class="p-4 bg-white rounded-lg space-y-2 text-sm h-full border sticky top-0">
     <h5 class="font-semibold mb-2 text-center">Ringkasan Biaya Baris Ini</h5>
+    <template v-if="uiState.editProduksiBatch.costFormVersion === 2">
+    <p class="text-xs text-slate-500">Produksi biasa · berdasarkan yard aktual terpakai.</p>
+        <div class="flex justify-between"><span>Target dari yard</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).target ?? '—' }} pcs</strong></div>
+        <div class="flex justify-between"><span>Aktual hasil jadi</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).good ?? 'Belum diisi' }}</strong></div>
+        <div class="flex justify-between"><span>Selisih hasil vs target</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).delta ?? '—' }}</strong></div>
+        <hr>
+        <div class="flex justify-between"><span>Modal kain (yard × harga)</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).material) }}</strong></div>
+        <div class="flex justify-between"><span>Biaya jasa aktual</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).labor === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).labor) }}</strong></div>
+        <div class="flex justify-between"><span>Aksesori / alat total</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).accessories) }}</strong></div>
+        <div class="flex justify-between border-t pt-2"><strong>Total biaya aktual</strong><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).total === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).total) }}</strong></div>
+        <div class="flex justify-between"><span>Estimasi HPP / target pcs</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).plannedHpp === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).plannedHpp) }}</strong></div>
+        <div class="flex justify-between text-indigo-700 border-t pt-2"><strong>HPP aktual / pcs</strong><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).hpp === null ? 'Belum tersedia' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).hpp) }}</strong></div>
+        <p class="text-xs text-slate-500">Isi yard yang benar-benar digunakan, bukan sisa kain. HPP ini tidak mengubah HPP master inventaris.</p>
+    </template>
+    <template v-else><p class="text-xs text-slate-500">Ringkasan historis · rumus lama dipertahankan.</p>
     <div class="flex justify-between mt-2">
         <span class="text-slate-600">Target Qty:</span>
         <span class="font-medium">{{ calculateRowSummary(item, 'edit')?.targetQty || 0 }} pcs</span>
@@ -26697,6 +26745,7 @@ BAJU-PUTIH-M</pre>
             <span>{{ formatCurrency(calculateRowSummary(item, 'edit')?.hpp || 0) }}</span>
         </div>
     </div>
+    </template>
 </div>
                         </div>
                     </div>
@@ -26730,50 +26779,11 @@ BAJU-PUTIH-M</pre>
         </div>
 
         <div class="flex-1 overflow-y-auto py-4 pr-2">
-            <div class="space-y-6 text-slate-700 leading-relaxed prose max-w-none">
-                
-                <div>
-                    <h4 class="text-xl font-semibold">Memahami Produk Jadi dan Kombinasi</h4>
-                    <p class="mt-2">Form ini memisahkan pilihan produk jadi yang terhubung ke inventaris dan pencatatan bahan kombinasi secara manual.</p>
-                    <ul class="list-disc list-inside space-y-2 mt-2 text-sm">
-                        <li>
-                            <strong>Produk Jadi (Inventaris):</strong> Pilih nama model, warna, dan ukuran produk akhir yang <strong>sudah terdaftar di Manajemen Inventaris</strong>. Kode SKU internal tetap digunakan untuk memastikan stok varian yang tepat bertambah ketika Anda menekan tombol "+ Masukkan ke Inventaris". Wajib diisi untuk bahan utama.
-                        </li>
-                        <li>
-                            <strong>SKU Kombinasi (Tulis Manual):</strong> Gunakan kolom teks ini untuk memberi nama pada bahan komponen atau kombinasi (contoh untuk bagian tangan: nama model bajunya madina lalu warnanya putih lalu SIzenya M / no angka alhasil tulis dikolom SKU Kombinasi (Tulis Manual) tulisnya MDN htm M di singkat agar cepat"). Data ini <strong>tidak terhubung ke inventaris</strong> dan hanya berfungsi untuk pencatatan biaya bahan tambahan pada produk akhir.
-                        </li>
-                    </ul>
-                </div>
-
-                <div>
-                    <h4 class="text-xl font-semibold">Aktual Jadi vs. Aktual Jadi Kombinasi</h4>
-                    <p class="mt-2">Gunakan kolom <strong>"Aktual Jadi"</strong> ketika satu produk (contoh: 1 ModelProduk) dibuat sepenuhnya dari satu jenis bahan kain utama. Kolom ini berfungsi sebagai sumber data utama untuk perhitungan final. Semua biaya krusial (jasa, alat) dan jumlah total produk jadi akan dihitung berdasarkan input di sini.</p>
-                    <ul class="list-disc list-inside mt-2 space-y-1 text-sm">
-                        <li><strong>Kapan digunakan:</strong> Produksi standar, seperti kaos yang seluruh bagiannya terbuat dari bahan dan warna yang sama.</li>
-                        <li><strong>Peran:</strong> Menentukan jumlah akhir produk jadi dan menjadi dasar kalkulasi semua biaya produksi.</li>
-                    </ul>
-                    <p class="mt-3">Gunakan kolom <strong>"Aktual Jadi Kombinasi"</strong> untuk mencatat penggunaan bahan kain sekunder atau tambahan dalam pembuatan satu produk yang sama.</p>
-                    <ul class="list-disc list-inside mt-2 space-y-1 text-sm">
-                        <li><strong>Bahan Utama/Dominan:</strong> Data untuk bahan yang paling banyak digunakan (misalnya, kain untuk bagian badan) harus dimasukkan ke dalam kolom "Aktual Jadi".</li>
-                        <li><strong>Bahan Sekunder:</strong> Data untuk bahan campuran (misalnya, kain untuk bagian lengan) dimasukkan ke dalam kolom "Aktual Jadi Kombinasi".</li>
-                        <li><strong>Kapan digunakan:</strong> Produksi produk dengan variasi bahan, seperti kemeja dengan badan katun dan lengan rayon.</li>
-                        <li><strong>Peran:</strong> Mencatat biaya material tambahan tanpa memengaruhi perhitungan utama untuk biaya jasa dan peralatan.</li>
-                    </ul>
-                </div>
-
-                <div>
-                    <h4 class="text-xl font-semibold">Peringatan Penting</h4>
-                    <ul class="list-none space-y-2 mt-2">
-                        <li class="p-3 bg-red-100 text-red-800 border-l-4 border-red-500">
-                            <strong>❌ Jangan menggunakan kedua kolom ("Aktual Jadi" dan "Aktual Jadi Kombinasi") sekaligus dalam satu baris bahan!</strong><br>
-                            Pilih salah satu. Jika Anda butuh mencatat keduanya untuk satu produk, klik "+ Tambah Kain & Bahan Lain" untuk membuat baris baru.
-                        </li>
-                        <li class="p-3 bg-yellow-100 text-yellow-800 border-l-4 border-yellow-500">
-                            <strong>ℹ️ Catatan Penting untuk Sisa Kain:</strong><br>
-                            Jika ada sisa kain yang belum terpotong, catat kode unik kain tersebut. Jika nanti sisa kain itu dipotong dan menjadi produk jadi, cari batch produksi ini di halaman utama dan klik "Edit" untuk memperbarui jumlah hasil jadinya. Namun, jika sisa kain diarahkan untuk model lain, jangan jadikan kode uniknya sebagai acuan analisis selisih tertinggi, karena data tersebut tidak relevan untuk analisis batch awal.
-                        </li>
-                    </ul>
-                </div>
+            <div class="space-y-4 text-slate-700 leading-relaxed text-sm">
+                <h4 class="font-bold">Cari model dengan minimal 2 karakter</h4><p>Contoh: sa, sal hit, sal mah XL, atau angka ukuran seperti 12. Pilih hasil agar ID model yang tepat digunakan. Mengganti model mengosongkan SKU sebelumnya.</p>
+                <h4 class="font-bold">Produksi biasa</h4><p>Isi yard aktual terpakai, harga per yard, hasil baju jadi, jasa dan aksesori total. Target berasal dari yard per model. HPP aktual hanya ditampilkan setelah ada hasil jadi dan biaya yang diperlukan. Pastikan SKU inventaris sesuai sebelum memasukkan stok.</p>
+                <h4 class="font-bold">Produksi kombinasi</h4><p>Model kombinasi diarahkan ke Produksi Kombinasi. Catat pemotongan dari gulungan, pilih ukuran, lalu alokasikan potongan utama dan panel. Sisa tetap tersimpan. Biaya dihitung dari potongan terpakai dengan FIFO, bukan seluruh gulungan. Konfirmasi QC sebelum stok baju bertambah.</p>
+                <h4 class="font-bold">Catatan lama</h4><p>SKU kombinasi manual dan aktual kombinasi hanya untuk data historis. Jangan masukkan produksi baru melalui dua alur. HPP inventaris tidak diubah otomatis dan laporan kombinasi masih terpisah.</p>
             </div>
         </div>
 
