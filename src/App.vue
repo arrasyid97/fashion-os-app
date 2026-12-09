@@ -19,6 +19,7 @@ import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
 import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
+import { resolvePattern, patternSizeLabel } from './combination-pattern.js';
 import { fabricShoppingRequest } from './fabric-shopping-api.js';
 import {useMobileLayout} from './mobile-layout.js';
 const {isMobile:isMobileViewport,menuOpen:mobileMenuOpen,navigation:mobileNavigation,trigger:mobileMenuTrigger,openMenu:openMobileMenu,closeMenu:closeMobileMenu}=useMobileLayout();
@@ -13510,7 +13511,7 @@ function buildBulkModelVariants(form, existing) {
             };
             const panelYard = Number(row.panelYard);
             if (!Number.isFinite(panelYard) || panelYard <= 0 || panelYard > 1000) throw new Error('Isi target yard kombinasi lebih dari nol untuk setiap ukuran.');
-            combinationRecipe = {pattern:requiredText(r.pattern),mainFabric:requiredText(r.mainFabric),panelName:requiredText(r.panelName),panelFabric:requiredText(r.panelFabric),panelColor:requiredText(r.panelColor),panelYard};
+            combinationRecipe = {pattern:requiredText(resolvePattern(name, ukuran, existing, r.pattern)),mainFabric:requiredText(r.mainFabric),panelName:requiredText(r.panelName),panelFabric:requiredText(r.panelFabric),panelColor:requiredText(r.panelColor),panelYard};
         }
         for (const warna of colors) candidates.push({ namaModel: name, warna, ukuran, ...costs, ...(combinationRecipe ? {combinationRecipe} : {}) });
     }
@@ -13521,14 +13522,24 @@ function buildBulkModelVariants(form, existing) {
 
 const bulkModelForm = ref({ namaModel: '', warnaList: '', sizes: [], combination: false, recipe: {} });
 const bulkCombinationInfo = ref(false);
+const bulkPatternAdvanced = ref(false);
+function bulkPatternLabel(row) {
+    if (!String(bulkModelForm.value.namaModel || '').trim() || !String(row.ukuran || '').trim()) return 'Otomatis setelah nama dan ukuran diisi';
+    try {
+        return patternSizeLabel(resolvePattern(bulkModelForm.value.namaModel, row.ukuran, state.settings.modelProduk || [], bulkModelForm.value.recipe.pattern), row.ukuran);
+    } catch (error) {
+        return error.message;
+    }
+}
 
 function addModelProduk(seed = {}) {
     if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
+    bulkPatternAdvanced.value = false;
     bulkModelForm.value = {
         namaModel: seed.namaModel === 'Model Baru' ? '' : (seed.namaModel || ''),
         warnaList: seed.warna || '',
         combination: !!seed.combinationRecipe,
-        recipe: seed.combinationRecipe ? {...seed.combinationRecipe} : {pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'},
+        recipe: seed.combinationRecipe ? {...seed.combinationRecipe, pattern:''} : {pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'},
         sizes: [{
             ukuran: seed.ukuran || '',
             yardPerModel: seed.yardPerModel ?? 0,
@@ -26265,7 +26276,7 @@ BAJU-PUTIH-M</pre>
     <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
     <p class="text-sm text-slate-500 mb-2">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
     <button type="button" @click="bulkCombinationInfo=!bulkCombinationInfo" class="text-left text-sm text-indigo-600 font-semibold mb-2">ⓘ Informasi model kombinasi</button>
-    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Isi kebutuhan yard utama dan panel terpisah. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
+    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi kebutuhan yard utama dan panel terpisah. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
     <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
         <div class="space-y-4 overflow-y-auto pr-1">
             <div>
@@ -26280,7 +26291,12 @@ BAJU-PUTIH-M</pre>
             <div class="border rounded-lg p-3 space-y-2">
                 <label class="text-sm font-medium"><input type="checkbox" v-model="bulkModelForm.combination" :disabled="isSaving" class="mr-2">Model dengan bahan kombinasi</label>
                 <div v-if="bulkModelForm.combination" class="grid sm:grid-cols-2 gap-2">
-                    <label v-for="f in [{key:'pattern',name:'Kode pola / versi'},{key:'mainFabric',name:'Nama bahan utama'},{key:'panelName',name:'Nama komponen'},{key:'panelFabric',name:'Nama bahan kombinasi'},{key:'panelColor',name:'Warna kombinasi'}]" :key="f.key" class="text-xs">{{ f.name }}<input v-model="bulkModelForm.recipe[f.key]" maxlength="80" required :disabled="isSaving" class="w-full border rounded p-2 mt-1"></label>
+                    <div class="sm:col-span-2 bg-slate-50 rounded p-2 text-xs text-slate-600">
+                        <strong>Kode pola dibuat otomatis.</strong> Kode lama digunakan kembali untuk ukuran yang sudah terdaftar. Setiap ukuran punya identitas potongan sendiri.
+                        <button type="button" class="block mt-1 text-indigo-600 font-semibold" :disabled="isSaving" @click="bulkPatternAdvanced=!bulkPatternAdvanced">{{ bulkPatternAdvanced ? 'Tutup pengaturan kode manual' : 'Pengaturan kode manual (opsional)' }}</button>
+                        <label v-if="bulkPatternAdvanced" class="block mt-2">Kode pola khusus untuk ukuran baru<input v-model="bulkModelForm.recipe.pattern" maxlength="80" :disabled="isSaving" placeholder="Kosongkan untuk otomatis" class="w-full border rounded p-2 mt-1"></label>
+                    </div>
+                    <label v-for="f in [{key:'mainFabric',name:'Nama bahan utama'},{key:'panelName',name:'Nama komponen'},{key:'panelFabric',name:'Nama bahan kombinasi'},{key:'panelColor',name:'Warna kombinasi'}]" :key="f.key" class="text-xs">{{ f.name }}<input v-model="bulkModelForm.recipe[f.key]" maxlength="80" required :disabled="isSaving" class="w-full border rounded p-2 mt-1"></label>
                 </div>
             </div>
             <div>
@@ -26294,6 +26310,7 @@ BAJU-PUTIH-M</pre>
                     <label class="text-xs text-slate-600">Kain (yard)<input v-model.number="row.yardPerModel" type="number" min="0" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Jahit (Rp)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <div v-if="bulkModelForm.combination" class="col-span-2 sm:col-span-4 rounded bg-indigo-50 px-2 py-2 text-xs text-indigo-800">Identitas potongan: <strong>{{ bulkPatternLabel(row) }}</strong><br>Stok kombinasi dipisahkan berdasarkan ukuran.</div>
                     <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Kombinasi (yard/set)<input v-model.number="row.panelYard" type="number" min="0.000001" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
                 </div>

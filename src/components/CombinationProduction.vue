@@ -2,13 +2,15 @@
 /* global defineProps, defineEmits -- Vue compiler macros */
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
+import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
 const emit=defineEmits(['changed']);
 const data=ref({models:[],fabric:[],lots:[],batches:[]});
 const shown=ref(false),info=ref(false),busy=ref(false),error=ref(''),notice=ref(''),pending=ref(null),tab=ref('cut');
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),fabricId=ref(''),cutYard=ref(''),cutQty=ref(''),batchQty=ref(''),worker=ref(''),serviceType=ref('pemaklun');
 const recipeForm=ref({pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream',panelYard:''});
-const qc=ref(null);
+const qc=ref(null),patternAdvanced=ref(false);
+const patternConflict=ref('');
 const allModels=computed(()=>props.mode==='settings'?props.models:data.value.models);
 const selected=computed(()=>allModels.value.find(m=>m.id===modelId.value));
 const ready=computed(()=>!!selected.value?.combinationRecipe);
@@ -58,8 +60,17 @@ async function loadProducts(mid){
     if(modelId.value===mid){products.value=result.products;if(!products.value.some(p=>p.id===productId.value))productId.value='';}
 }
 watch(modelId,async mid=>{
-    const r=selected.value?.combinationRecipe;
-    recipeForm.value=r?{...r}:{pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream',panelYard:''};
+    patternAdvanced.value=false;
+    patternConflict.value='';
+    const m=selected.value;
+    const peers=allModels.value.filter(x=>m&&normalize(x.namaModel)===normalize(m.namaModel)&&normalize(x.ukuran)===normalize(m.ukuran)&&x.combinationRecipe);
+    const r=m?.combinationRecipe||peers[0]?.combinationRecipe;
+    let pattern='';
+    if(m){
+        try{pattern=resolvePattern(m.namaModel,m.ukuran,allModels.value);}
+        catch(e){patternConflict.value=e.message;pattern=r?.pattern||basePattern(m.namaModel);}
+    }
+    recipeForm.value=r?{...r,pattern}:{pattern,mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream',panelYard:''};
     fabricId.value='';productId.value='';products.value=[];
     if(mid&&props.mode==='production'){try{await loadProducts(mid)}catch(e){error.value=e.message}}
 });
@@ -94,8 +105,18 @@ async function retry(){
         if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){clearPending();}
     }finally{busy.value=false}
 }
+function startNewPattern(){
+    if(!selected.value||!canWrite.value)return;
+    if(!window.confirm('Buat versi pola baru khusus ukuran ini? Potongan versi lama tetap tersimpan, tetapi tidak dapat digunakan dengan versi baru. Sebaiknya habiskan stok pola lama terlebih dahulu.'))return;
+    recipeForm.value.pattern=nextPattern(selected.value.namaModel,recipeForm.value.pattern,allModels.value);
+}
 function saveRecipe(){
-    write({action:'recipe',modelId:modelId.value,recipe:{...recipeForm.value}},'Simpan spesifikasi kombinasi untuk seluruh warna model dan ukuran ini? ID, biaya dan SKU lama tetap. Gunakan kode pola baru jika bentuk potongan berubah.');
+    const m=selected.value;
+    if(!m)return;
+    const previous=knownPatterns(m.namaModel,m.ukuran,allModels.value);
+    const changed=previous.some(p=>normalize(p)!==normalize(recipeForm.value.pattern));
+    const warning=changed?' Kode pola berubah: potongan versi lama tetap tersimpan dan tidak akan dialokasikan ke versi baru. Pastikan stok lama sudah ditangani.':'';
+    write({action:'recipe',modelId:modelId.value,recipe:{...recipeForm.value}},'Simpan spesifikasi kombinasi untuk seluruh warna model dan ukuran ini? ID, biaya dan SKU lama tetap.'+warning);
 }
 function saveCut(){
     write({action:'cut',modelId:modelId.value,role:role.value,fabricId:fabricId.value,yard:cutYard.value,qty:cutQty.value},'Catat hasil potong aktual? Yard akan dikurangi dari Gudang Kain dan hasilnya menjadi stok potongan, bukan baju jadi.');
@@ -120,7 +141,7 @@ function finish(){
     </div>
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
         <h4 class="font-bold">Panduan produksi kombinasi</h4>
-        <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Gunakan kode pola yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
+        <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Kode pola dibuat otomatis, dan identitas potongan menambahkan ukuran (contoh SALFA-V1-M). Gunakan versi yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
         <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini, bukan melalui potong kain biasa untuk yard yang sama. Sisa kain belum dipotong tetap dalam yard.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
         <p>4. Buat batch jahit setelah seluruh komponen tersedia. Potongan dialokasikan dan tidak bisa dipakai batch lain. Jika belum dijahit dan potongan utuh, batch dapat dibatalkan untuk mengembalikan saldo.</p>
@@ -150,13 +171,25 @@ function finish(){
         </div>
         <form v-if="mode==='settings'&&selected" @submit.prevent="saveRecipe" class="space-y-3">
             <p class="text-xs text-slate-500">Pengaturan diterapkan pada seluruh warna dari nama model dan ukuran yang dipilih, tanpa mengganti ID. Untuk ukuran lain, pilih variannya lagi.</p>
+            <div class="border rounded-lg p-3 bg-slate-50 space-y-2 text-sm">
+                <p class="text-xs text-slate-600">Kode pola otomatis, kode lama tetap dipertahankan.</p>
+                <p>Identitas potongan: <strong>{{ patternSizeLabel(recipeForm.pattern,selected.ukuran) }}</strong></p>
+                <p v-if="patternConflict" class="text-amber-700 text-xs">{{ patternConflict }} Periksa stok lama sebelum menyimpan.</p>
+                <div class="flex flex-wrap gap-3">
+                    <button type="button" :disabled="!canWrite" class="text-indigo-600 font-semibold" @click="startNewPattern">Buat Versi Pola Baru</button>
+                    <button type="button" :disabled="!canWrite" class="text-slate-600" @click="patternAdvanced=!patternAdvanced">{{ patternAdvanced?'Tutup kode manual':'Kode manual (opsional)' }}</button>
+                </div>
+                <label v-if="patternAdvanced" class="block text-xs">Kode pola<input v-model="recipeForm.pattern" maxlength="80" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label>
+                <p class="text-xs text-slate-500">Ubah versi hanya ketika bentuk pola berubah. Sisa versi lama tidak dicampur dengan versi baru.</p>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label v-for="f in [{key:'pattern',name:'Kode pola / versi',hint:'SALFA-V1'},{key:'mainFabric',name:'Nama bahan utama',hint:'Golden Crush'},{key:'panelName',name:'Nama komponen',hint:'Panel tengah'},{key:'panelFabric',name:'Nama bahan kombinasi',hint:'Golden Crush'},{key:'panelColor',name:'Warna kombinasi',hint:'Cream'}]" :key="f.key" class="text-sm font-medium">{{ f.name }}<input v-model="recipeForm[f.key]" :placeholder="f.hint" maxlength="80" required :disabled="!canWrite" class="mt-1 w-full border p-2 rounded"></label>
+                <label v-for="f in [{key:'mainFabric',name:'Nama bahan utama',hint:'Golden Crush'},{key:'panelName',name:'Nama komponen',hint:'Panel tengah'},{key:'panelFabric',name:'Nama bahan kombinasi',hint:'Golden Crush'},{key:'panelColor',name:'Warna kombinasi',hint:'Cream'}]" :key="f.key" class="text-sm font-medium">{{ f.name }}<input v-model="recipeForm[f.key]" :placeholder="f.hint" maxlength="80" required :disabled="!canWrite" class="mt-1 w-full border p-2 rounded"></label>
                 <label class="text-sm font-medium">Target yard kombinasi / set<input v-model.number="recipeForm.panelYard" type="number" min="0.000001" step="any" required :disabled="!canWrite" class="mt-1 w-full border p-2 rounded"></label>
             </div>
             <button type="submit" :disabled="!canWrite" class="bg-indigo-600 text-white rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Simpan Spesifikasi</button>
         </form>
         <div v-if="mode==='production'&&ready&&(tab==='cut'||tab==='reserve')" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+            <p class="col-span-2 sm:col-span-3 text-xs font-semibold text-indigo-700">Identitas potongan: {{ patternSizeLabel(selected.combinationRecipe.pattern,selected.ukuran) }} · Ukuran {{ selected.ukuran }}. Stok ukuran lain tidak digunakan.</p>
             <div class="rounded-lg bg-slate-50 p-3">Potongan utama tersedia <strong class="block text-xl">{{ mainBalance }} set</strong></div>
             <div class="rounded-lg bg-slate-50 p-3">{{ selected.combinationRecipe.panelName }} {{ selected.combinationRecipe.panelColor }} tersedia <strong class="block text-xl">{{ panelBalance }} set</strong></div>
             <div class="rounded-lg bg-emerald-50 p-3">Komponen lengkap <strong class="block text-xl">{{ complete }} pcs</strong></div>
@@ -188,7 +221,7 @@ function finish(){
             <p class="text-xs text-slate-500">Setiap lot membawa biaya dan sumber gulungan sendiri. Lot dengan saldo nol disembunyikan.</p>
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="border rounded-lg p-3 text-sm flex flex-wrap justify-between gap-2">
-                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ l.pattern }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p></div>
+                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p></div>
                 <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button v-if="l.remaining===l.qty&&l.costRemaining===l.cost" type="button" :disabled="!canWrite" class="text-xs text-red-600" @click="write({action:'reverseCut',lotId:l.id},'Koreksi salah input saja: pastikan kain fisik sebenarnya belum dipotong. Kembalikan yard ke sumber kain?')">Koreksi salah input</button></div>
             </div>
         </div>
