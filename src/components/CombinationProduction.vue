@@ -1,4 +1,5 @@
 <script setup>
+/* global defineProps, defineEmits -- Vue compiler macros */
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
