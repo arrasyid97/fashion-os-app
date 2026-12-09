@@ -74,6 +74,31 @@ function planMassCuts(rows,models,stocks) {
     return {planned,remaining};
 }
 
+function planCutCorrection(lot,stock,input){
+    if(lot.voided||lot.remaining!==lot.qty||lot.costRemaining!==lot.cost)fail(409,'Potongan sudah digunakan atau dialokasikan. Batalkan batch yang belum dijahit terlebih dahulu; batch selesai tidak boleh diubah melalui koreksi ini.');
+    if(number(input.expectedVersion,0,1000000000,true)!==Number(lot.correctionVersion||0)||number(input.expectedQty,1,1000000,true)!==lot.qty||yard(input.expectedYard)!==yard(lot.yard))fail(409,'Catatan potongan sudah berubah. Muat ulang dan buka kembali koreksi.');
+    if(!['edit','void'].includes(input.mode))fail(400,'Pilih jenis koreksi.');
+    const beforeYard=yard(lot.yard),beforeCost=number(lot.cost,0,1000000000000,true);
+    if(beforeYard<=0)fail(409,'Yard asal tidak valid.');
+    const reason=label(input.reason,300);
+    const voided=input.mode==='void';
+    if(voided&&input.confirmUncut!==true)fail(400,'Pembatalan hanya untuk pencatatan fiktif atau salah input yang kainnya belum dipotong.');
+    const nextQty=voided?0:number(input.qty,1,1000000,true);
+    const nextYard=voided?0:yard(input.yard);
+    if(!voided&&nextYard<=0)fail(400,'Yard aktual harus lebih dari nol.');
+    const deltaYard=Math.round((nextYard-beforeYard)*1000000)/1000000;
+    if(!deltaYard&&nextQty===lot.qty)fail(400,'Tidak ada perubahan untuk disimpan.');
+    let nextStock=null;
+    if(deltaYard!==0){
+        if(!stock||stock.statusPemakaian==='selesai')fail(409,'Sumber kain tidak tersedia atau sudah ditutup. Koreksi yard tidak dapat dilakukan; periksa Gudang Kain.');
+        nextStock=Math.round((yard(stock.sisaYard)-deltaYard)*1000000)/1000000;
+        if(nextStock<0||nextStock>yard(stock.jumlahBeliYard))fail(409,'Koreksi menyebabkan saldo yard di luar jumlah yang tersedia.');
+    }
+    // Retain the recorded unit cost for the original lot, not today's purchase price.
+    const nextCost=deltaYard===0?beforeCost:number(Math.round(beforeCost/beforeYard*nextYard),0,1000000000000,true);
+    return {reason,voided,nextQty,nextYard,nextCost,nextStock,deltaYard,deltaCost:nextCost-beforeCost};
+}
+
 async function combinationOperation({db,userId,input,now=new Date()}) {
     const root=db.collection('combination_production').doc(userId);
     const lots=root.collection('lots'), batches=root.collection('batches'), ops=root.collection('operations');
@@ -95,7 +120,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -240,6 +265,24 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,closedMs:now.getTime()});
                 result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
             }
+        }else if(action==='correctCut'){
+            const ref=lots.doc(id(input.lotId));
+            const lot=owned(await tx.get(ref),userId,'Lot potongan tidak ditemukan.');
+            let stockSnap=null,stock=null;
+            const desiredYard=input.mode==='void'?0:yard(input.yard);
+            if(desiredYard!==yard(lot.yard)){
+                stockSnap=await tx.get(db.collection('fabric_stock').doc(id(lot.sourceId)));
+                stock=owned(stockSnap,userId,'Sumber kain tidak ditemukan.');
+            }
+            const p=planCutCorrection(lot,stock,input);
+            const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:input.mode,before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:p.nextQty,yard:p.nextYard,cost:p.nextCost},createdMs:now.getTime()};
+            if(p.nextStock!==null){
+                tx.update(stockSnap.ref,{sisaYard:p.nextStock});
+                tx.set(db.collection('fabric_movements').doc(),{userId,fabricId:lot.sourceId,purchaseId:lot.sourcePurchaseId,kodeKain:lot.sourceCode,namaKain:lot.fabric,warna:lot.color,tanggalPotong:now,yardPotong:p.deltaYard,nilaiDialihkan:p.deltaCost,tujuanProduksi:'Koreksi hasil potong',catatan:p.reason,source:'combination_production',combinationLotId:lot.id,correctionId:opId,dibuatPada:now});
+            }
+            tx.set(root.collection('corrections').doc(opId),audit);
+            tx.update(ref,{qty:p.nextQty,remaining:p.nextQty,yard:p.nextYard,cost:p.nextCost,costRemaining:p.nextCost,active:!p.voided,voided:p.voided,correctionVersion:Number(lot.correctionVersion||0)+1,lastCorrection:{id:opId,reason:p.reason,before:audit.before,after:audit.after,createdMs:audit.createdMs},...(p.voided?{closedMs:now.getTime()}:{})});
+            result={changed:'fabric',lotId:lot.id,correctionId:opId};
         }else if(action==='reverseCut'){
             const ref=lots.doc(id(input.lotId));
             const lot=owned(await tx.get(ref),userId,'Lot potongan tidak ditemukan.');
@@ -259,4 +302,4 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         return result;
     });
 }
-module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts};
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection};

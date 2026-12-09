@@ -12,6 +12,7 @@ const shown=ref(false),info=ref(false),busy=ref(false),error=ref(''),notice=ref(
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),batchQty=ref(''),worker=ref(''),serviceType=ref('pemaklun');
 const cutRows=ref([]),pickedSources=ref([]),batchRows=ref([]);
 const cutSessionInfo=ref(false);
+const correctionPart=ref(''),correctionForm=ref(null);
 const rowModel=row=>data.value.models.find(m=>m.id===row.modelId);
 const rowFabric=row=>data.value.fabric.find(f=>f.id===row.fabricId);
 const rowTitle=row=>{const m=rowModel(row);return m?[m.namaModel,m.warna,m.ukuran].join(' — '):'Model tidak tersedia';};
@@ -39,6 +40,26 @@ const keyFor=(m,part)=>{const r=m.combinationRecipe;return JSON.stringify(part==
 const balance=part=>ready.value?data.value.lots.filter(l=>l.key===keyFor(selected.value,part)).reduce((sum,l)=>sum+Number(l.remaining),0):0;
 const mainBalance=computed(()=>balance('main')),panelBalance=computed(()=>balance('panel'));
 const complete=computed(()=>Math.min(mainBalance.value,panelBalance.value));
+const correctionLots=computed(()=>ready.value&&correctionPart.value?data.value.lots.filter(l=>correctionPart.value==='both'?[keyFor(selected.value,'main'),keyFor(selected.value,'panel')].includes(l.key):l.key===keyFor(selected.value,correctionPart.value)):[]);
+const correctionLot=computed(()=>data.value.lots.find(l=>l.id===correctionForm.value?.lotId));
+const correctionCost=computed(()=>{
+    const l=correctionLot.value,f=correctionForm.value;
+    if(!l||!f||!Number(l.yard))return null;
+    return f.mode==='void'?0:Math.round(Number(l.cost)/Number(l.yard)*Number(f.yard));
+});
+function correctionAllowed(l){return !!l&&!l.voided&&l.remaining===l.qty&&l.costRemaining===l.cost;}
+function openCorrection(part){correctionPart.value=part;correctionForm.value=null;}
+function editCutLot(l){
+    if(!canWrite.value||!correctionAllowed(l))return;
+    correctionForm.value={lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,mode:'edit',qty:l.qty,yard:l.yard,reason:'',confirmUncut:false};
+}
+function saveCorrection(){
+    const f=correctionForm.value;
+    if(!f||!correctionAllowed(correctionLot.value)||!String(f.reason).trim())return;
+    if(f.mode==='void'&&!f.confirmUncut)return;
+    if(f.mode==='edit'&&(!Number.isSafeInteger(Number(f.qty))||Number(f.qty)<1||!(Number(f.yard)>0)))return;
+    write({action:'correctCut',...f},f.mode==='void'?'Batalkan catatan ini? Pastikan kain sebenarnya belum dipotong. Saldo yard dan modal dikembalikan.':'Simpan koreksi berdasarkan hasil fisik sebenarnya? Jumlah potongan, saldo yard dan modal akan disesuaikan. Riwayat sebelum dan sesudah disimpan.');
+}
 const mainPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'main')),batchQty.value):null);
 const panelPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'panel')),batchQty.value):null);
 const materialPreview=computed(()=>mainPreview.value&&panelPreview.value&&!mainPreview.value.missing&&!panelPreview.value.missing?mainPreview.value.cost+panelPreview.value.cost:null);
@@ -114,6 +135,7 @@ async function loadProducts(mid){
     if(modelId.value===mid){products.value=result.products;if(!products.value.some(p=>p.id===productId.value))productId.value='';}
 }
 watch(modelId,async mid=>{
+    correctionPart.value='';correctionForm.value=null;
     patternAdvanced.value=false;
     patternConflict.value='';
     const m=selected.value;
@@ -129,7 +151,7 @@ watch(modelId,async mid=>{
     if(mid&&props.mode==='production'){try{await loadProducts(mid)}catch(e){error.value=e.message}}
 });
 watch(role,()=>{pickedSources.value=[]});
-watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';});
+watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -152,6 +174,7 @@ async function retry(){
         if(body.action==='cut'||body.action==='cutMany'){cutRows.value=[];pickedSources.value=[];if(body.action==='cutMany')notice.value='Berhasil menyimpan '+result.rows+' baris dari '+result.sources+' sumber kain dalam satu sesi.';}
         if(body.action==='reserve'||body.action==='reserveMany'){batchQty.value='';batchRows.value=[];tab.value='batches';if(body.action==='reserveMany')notice.value='Berhasil membuat '+result.rows+' batch varian dalam satu sesi jahit.';}
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
+        if(body.action==='correctCut'){correctionForm.value=null;notice.value='Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
         emit('changed',result);
         try{await load();if(modelId.value&&props.mode==='production')await loadProducts(modelId.value);}catch(e){error.value='Data sudah tersimpan, tetapi daftar belum berhasil dimuat: '+e.message;}
     }catch(e){
@@ -228,7 +251,7 @@ function finish(){
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
         <p>4. Tambahkan beberapa varian ke daftar batch jahit untuk pemaklun yang sama, setelah seluruh komponen tersedia. Saldo panel bersama dihitung untuk seluruh daftar. Potongan dialokasikan dan tidak bisa dipakai batch lain. Jika belum dijahit dan potongan utuh, batch dapat dibatalkan untuk mengembalikan saldo.</p>
         <p>5. Setelah jahit, input hasil lolos QC dan biaya aktual. Inventaris hanya bertambah dari hasil lolos QC. HPP aktual batch mencakup potongan terpakai, biaya jasa dan aksesori, bukan potongan sisa. HPP master tidak ditimpa otomatis.</p>
-        <p>6. Koreksi salah input potong hanya boleh ketika lot masih utuh dan kain secara fisik belum dipotong. Jangan koreksi potongan fisik menjadi yard. Data lama tidak dimigrasikan. Laporan kombinasi dan biaya batch tersedia di menu ini; laporan lama tidak digabung otomatis.</p>
+        <p>6. Klik Lihat / koreksi potongan pada saldo utama atau panel. Pilih lot sumber dan perbaiki jumlah set atau yard aktual dengan alasan. Lot harus masih utuh, belum terpakai/dialokasikan. Pembatalan seluruh catatan hanya jika kain sebenarnya belum dipotong. Komponen lengkap dihitung otomatis. Riwayat koreksi tersimpan. Data lama tidak dimigrasikan. Laporan kombinasi dan biaya batch tersedia di menu ini; laporan lama tidak digabung otomatis.</p>
         <button type="button" class="text-indigo-600 font-semibold" @click="info=false">Tutup Informasi</button>
     </div>
     <div v-if="shown" class="mt-4 space-y-4">
@@ -267,10 +290,35 @@ function finish(){
         </form>
         <div v-if="mode==='production'&&ready&&(tab==='cut'||tab==='reserve')" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
             <p class="col-span-2 sm:col-span-3 text-xs font-semibold text-indigo-700">Identitas potongan: {{ patternSizeLabel(selected.combinationRecipe.pattern,selected.ukuran) }} · Ukuran {{ selected.ukuran }}. Stok ukuran lain tidak digunakan.</p>
-            <div class="rounded-lg bg-slate-50 p-3">Potongan utama tersedia <strong class="block text-xl">{{ mainBalance }} set</strong></div>
-            <div class="rounded-lg bg-slate-50 p-3">{{ selected.combinationRecipe.panelName }} {{ selected.combinationRecipe.panelColor }} tersedia <strong class="block text-xl">{{ panelBalance }} set</strong></div>
-            <div class="rounded-lg bg-emerald-50 p-3">Komponen lengkap <strong class="block text-xl">{{ complete }} pcs</strong></div>
+            <div class="rounded-lg bg-slate-50 p-3">Potongan utama tersedia <strong class="block text-xl">{{ mainBalance }} set</strong><button type="button" :disabled="busy" @click="openCorrection('main')" class="text-xs font-semibold text-indigo-600 mt-2">Lihat / koreksi potongan</button></div>
+            <div class="rounded-lg bg-slate-50 p-3">{{ selected.combinationRecipe.panelName }} {{ selected.combinationRecipe.panelColor }} tersedia <strong class="block text-xl">{{ panelBalance }} set</strong><button type="button" :disabled="busy" @click="openCorrection('panel')" class="text-xs font-semibold text-indigo-600 mt-2">Lihat / koreksi potongan</button></div>
+            <div class="rounded-lg bg-emerald-50 p-3">Komponen lengkap <strong class="block text-xl">{{ complete }} pcs</strong><button type="button" :disabled="busy" @click="openCorrection('both')" class="text-xs font-semibold text-indigo-600 mt-2">Periksa komponen</button></div>
         </div>
+        <section v-if="mode==='production'&&ready&&correctionPart&&(tab==='cut'||tab==='reserve')" class="border border-indigo-200 rounded-lg p-3 space-y-3">
+            <div class="flex justify-between gap-2"><h4 class="font-bold">Koreksi Data Potongan — {{ correctionPart==='main'?'Bahan utama':correctionPart==='panel'?'Bahan kombinasi':'Semua komponen' }}</h4><button type="button" @click="correctionPart='';correctionForm=null" :disabled="busy||!!pending" class="text-indigo-600 text-sm">Tutup</button></div>
+            <p class="text-xs text-slate-600">Pilih lot asal yang salah input. Komponen lengkap dihitung otomatis, bukan diubah manual. Hanya lot yang seluruh potongannya masih tersedia boleh dikoreksi. Batch yang sudah selesai tidak diubah.</p>
+            <p v-if="!correctionLots.length" class="text-sm text-slate-500">Tidak ada lot dengan saldo tersedia untuk komponen ini. Periksa Batch &amp; Hasil QC apabila stok sudah digunakan.</p>
+            <div v-for="l in correctionLots" :key="l.id" class="border p-2 rounded flex flex-wrap justify-between items-center gap-2 text-sm">
+                <div><strong>{{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.sourceCode }} · {{ l.yard }} yard · {{ l.remaining }}/{{ l.qty }} set · {{ money(l.costRemaining) }}</p><p v-if="l.lastCorrection" class="text-xs text-indigo-700">Koreksi terakhir: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set · {{ l.lastCorrection.reason }}</p></div>
+                <button type="button" :disabled="!canWrite||!correctionAllowed(l)" @click="editCutLot(l)" class="text-sm text-indigo-600 font-semibold disabled:text-slate-400">{{ correctionAllowed(l)?'Koreksi':'Sudah dialokasikan / terpakai' }}</button>
+            </div>
+        </section>
+        <form v-if="mode==='production'&&correctionForm&&correctionLot" @submit.prevent="saveCorrection" class="border border-amber-300 rounded-lg bg-amber-50/50 p-4 space-y-3">
+            <h4 class="font-bold">Perbaiki catatan pemotongan</h4>
+            <p class="text-sm">{{ correctionLot.component }} — {{ correctionLot.color }} — {{ correctionLot.size }} · Sumber {{ correctionLot.sourceCode }}</p>
+            <p class="text-xs text-slate-600">Data tercatat: {{ correctionLot.yard }} yard · {{ correctionLot.qty }} set · modal {{ money(correctionLot.cost) }}</p>
+            <label class="block text-sm">Jenis koreksi<select v-model="correctionForm.mode" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="edit">Perbaiki jumlah hasil potong / yard aktual</option><option value="void">Batalkan catatan salah input (kain belum dipotong)</option></select></label>
+            <template v-if="correctionForm.mode==='edit'">
+                <div class="grid sm:grid-cols-2 gap-2">
+                    <label class="text-sm">Yard benar-benar dipotong<input v-model.number="correctionForm.yard" type="number" min="0.000001" step="any" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
+                    <label class="text-sm">Hasil potong yang benar (set)<input v-model.number="correctionForm.qty" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
+                </div>
+                <p class="text-sm">Modal lot setelah koreksi: <strong>{{ money(correctionCost) }}</strong>. Jika hanya jumlah set yang berubah, total modal tetap sama. Yard dikoreksi hanya sesuai pemakaian fisik sebenarnya.</p>
+            </template>
+            <label v-else class="flex gap-2 text-sm items-start"><input type="checkbox" v-model="correctionForm.confirmUncut" :disabled="!canWrite" required> Saya memastikan kain pada catatan ini sebenarnya belum dipotong; pengembalian yard bukan untuk potongan yang sudah ada secara fisik.</label>
+            <label class="block text-sm">Alasan koreksi<textarea v-model="correctionForm.reason" maxlength="300" rows="2" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1" placeholder="Contoh: hasil hitung ulang 28 set, bukan 30"></textarea></label>
+            <div class="flex flex-wrap gap-2"><button type="button" :disabled="busy||!!pending" @click="correctionForm=null" class="bg-slate-200 px-3 py-2 rounded">Batal</button><button type="submit" :disabled="!canWrite||!correctionAllowed(correctionLot)||!correctionForm.reason.trim()||(correctionForm.mode==='void'&&!correctionForm.confirmUncut)" class="bg-indigo-600 text-white px-3 py-2 rounded font-semibold disabled:opacity-50">Simpan Koreksi</button></div>
+        </form>
         <section v-if="mode==='production'&&tab==='cut'" class="space-y-4">
             <div class="border rounded-lg p-3 space-y-2" v-if="ready">
                 <h4 class="font-bold">Tambah sumber pemotongan</h4>
@@ -357,7 +405,7 @@ function finish(){
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="border rounded-lg p-3 text-sm flex flex-wrap justify-between gap-2">
                 <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p></div>
-                <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button v-if="l.remaining===l.qty&&l.costRemaining===l.cost" type="button" :disabled="!canWrite" class="text-xs text-red-600" @click="write({action:'reverseCut',lotId:l.id},'Koreksi salah input saja: pastikan kain fisik sebenarnya belum dipotong. Kembalikan yard ke sumber kain?')">Koreksi salah input</button></div>
+                <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>
         <div v-if="mode==='production'&&tab==='batches'" class="space-y-3">
