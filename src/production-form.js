@@ -107,3 +107,13 @@ export function applyLegacyAmparPlan(models,plans,unit){
         return result;
     });
 }
+
+export function amparUsage(lengthCm,layers,extraCm=0,cmPerYard=90){
+    const vals=[lengthCm,layers,extraCm,cmPerYard];
+    if(vals.some(v=>v==null||v===''||typeof v==='boolean'||!Number.isFinite(Number(v))))return null;
+    const [len,count,extra,basis]=vals.map(Number);
+    if(len<=0||len>91440||!Number.isSafeInteger(count)||count<1||count>1000000||extra<0||extra>91440000||![90,91.44].includes(basis))return null;
+    const cm=len*count+extra,yard=Math.round(cm/basis*1000000)/1000000;
+    if(yard<=0||yard>1000000)return null;
+    return {cm,yard,lengthCm:len,layers:count,extraCm:extra,cmPerYard:basis};
+}
