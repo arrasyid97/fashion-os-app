@@ -128,6 +128,20 @@ function planCutCorrection(lot,stock,input){
     return {reason,voided,nextQty,nextYard,nextCost,nextStock,deltaYard,deltaCost:nextCost-beforeCost};
 }
 
+function bagRepairDetails(input){
+    if(!['charged','unknown'].includes(input.bagCostStatus))fail(400,'Pilih status modal kain sisa karung.');
+    if(input.bagCostStatus==='charged'&&input.confirmBagCharged!==true)fail(400,'Pastikan modal kain sisa sudah dibebankan dan tidak masih tercatat sebagai saldo gudang.');
+    if(input.bagCostStatus==='unknown'&&input.confirmBagUnknown!==true)fail(400,'Konfirmasi bahwa asal dan modal sisa karung belum terverifikasi.');
+    const totalCm=input.totalCm===''||input.totalCm==null?null:number(input.totalCm,0.000001,91440000);
+    return {sourceCode:'Karung sisa produksi',bagCostStatus:input.bagCostStatus,costUnverified:input.bagCostStatus==='unknown',totalCm,cost:0,yard:0};
+}
+
+function rollBalanceKind(stock){
+    const initial=Number(stock.jumlahBeliYard),remaining=Number(stock.sisaYard);
+    if(!(initial>0)||!Number.isFinite(remaining)||remaining<0||remaining>initial+0.000001)return 'unknown';
+    return remaining<initial-0.000001?'used':'full';
+}
+
 async function combinationOperation({db,userId,input,now=new Date()}) {
     const root=db.collection('combination_production').doc(userId);
     const lots=root.collection('lots'), batches=root.collection('batches'), ops=root.collection('operations');
@@ -142,7 +156,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             batches.orderBy('createdMs','desc').limit(60).get()
         ]);
         const batchRows=[...new Map([...reserved.docs,...recent.docs].map(s=>[s.id,present(s)])).values()].sort((a,b)=>b.createdMs-a.createdMs);
-        return {models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>x.statusPemakaian!=='selesai'&&Number(x.sisaYard)>0).map(x=>({id:x.id,kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1})),lots:active.docs.map(present).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
+        return {models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>x.statusPemakaian!=='selesai'&&Number(x.sisaYard)>0).map(x=>({id:x.id,kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
     }
     if(action==='products'){
         const m=getModel((await settingsRef.get()).data()?.modelProduk||[],input.modelId);
@@ -281,7 +295,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const ref=batches.doc(id(input.batchId));
             const b=owned(await tx.get(ref),userId,'Batch tidak ditemukan.');
             if(b.status!=='reserved')fail(409,'Batch sudah selesai atau dibatalkan.');
-            if(!['main','panel'].includes(input.role)||!['warehouse','ownScrap'].includes(input.source))fail(400,'Pilih bagian dan sumber kain pengganti.');
+            if(!['main','panel'].includes(input.role)||!['warehouse','ownScrap','bag'].includes(input.source))fail(400,'Pilih bagian dan sumber kain pengganti.');
             const part=label(input.part,80),reason=label(input.reason,300),affected=number(input.affected,1,b.qty,true);
             const r=recipe(b.recipe||{}),expectedFabric=input.role==='main'?r.mainFabric:r.panelFabric,expectedColor=input.role==='main'?b.color:r.panelColor;
             const prior=Array.isArray(b.repairs)?b.repairs:[];
@@ -296,14 +310,19 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 const used=yard(cm/basis),remaining=yard(stock.sisaYard);
                 if(used<=0||used>remaining)fail(409,'Pemakaian kain pengganti melebihi saldo.');
                 const cost=calcCutCost(stock,used);
-                record={...record,sourceId:stock.id,sourceCode:stock.kodeKain||stock.id,totalCm:cm,cmPerYard:basis,yard:used,cost};
+                const warehouseKind=input.warehouseKind??'unspecified';
+                if(!['opened','new','unspecified'].includes(warehouseKind))fail(400,'Jenis sumber gudang tidak valid.');
+                record={...record,warehouseKind,balanceKind:rollBalanceKind(stock),sourceId:stock.id,sourceCode:stock.kodeKain||stock.id,totalCm:cm,cmPerYard:basis,yard:used,cost};
                 tx.update(snap.ref,{sisaYard:yard(remaining-used)});
                 tx.set(db.collection('fabric_movements').doc(),{userId,fabricId:stock.id,purchaseId:stock.purchaseId||stock.id,kodeKain:record.sourceCode,namaKain:stock.namaKain,warna:stock.warna,tanggalPotong:now,yardPotong:used,nilaiDialihkan:cost,tujuanProduksi:'Kain pengganti '+b.model+' '+b.size+' '+part,catatan:reason,source:'combination_production',combinationBatchId:b.id,repairId:opId,dibuatPada:now});
+            }else if(input.source==='bag'){
+                // Mixed scraps have no reliable roll identity. Never invent a stock adjustment or cost.
+                record={...record,...bagRepairDetails(input)};
             }else{
                 if(input.confirmOwnScrap!==true)fail(400,'Pastikan sisa potongan berasal dari batch ini dan modalnya sudah dibebankan.');
             }
             const materialCost=number(b.materialCost+record.cost,0,1000000000000,true);
-            tx.update(ref,{repairs:[...prior,record],repairCost:number((b.repairCost||0)+record.cost,0,1000000000000,true),materialCost});
+            tx.update(ref,{repairs:[...prior,record],repairCost:number((b.repairCost||0)+record.cost,0,1000000000000,true),materialCost,repairCostUnverified:prior.some(r=>r.costUnverified===true)||record.costUnverified===true||b.repairCostUnverified===true});
             result={changed:input.source==='warehouse'?'fabric':'batch',batchId:b.id,repairId:opId};
         }else if(action==='finish'||action==='cancel'){
             const ref=batches.doc(id(input.batchId));
@@ -371,4 +390,4 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         return result;
     });
 }
-module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput};
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput,bagRepairDetails,rollBalanceKind};
