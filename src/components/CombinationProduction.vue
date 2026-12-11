@@ -3,7 +3,7 @@
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
-import { previewFifo, cmToYard, verifiedAmpar, amparTarget, cutEfficiency, lotStandardCost, legacyAmpar, processCost, amparUsage } from '../production-form.js';
+import { previewFifo, cmToYard, verifiedAmpar, lotStandardCost, legacyAmpar, processCost, amparUsage } from '../production-form.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
 const emit=defineEmits(['changed']);
