@@ -137,9 +137,17 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         if(action==='recipe'){
             const snapshot=await tx.get(settingsRef);
             if(!snapshot.exists)fail(409,'Pengaturan model belum tersedia.');
-            const rows=snapshot.data().modelProduk||[],m=getModel(rows,input.modelId),r=recipe(input.recipe||{});
+            const rows=snapshot.data().modelProduk||[],m=getModel(rows,input.modelId),raw=input.recipe||{};
+            const hasCm=raw.panelCm!==undefined||input.mainCm!==undefined;
+            let mainCm=null,panelCm=null;
+            if(hasCm){
+                mainCm=number(input.mainCm,0.000001,91440);
+                panelCm=number(raw.panelCm,0.000001,91440);
+            }
+            const r=recipe(hasCm?{...raw,panelYard:panelCm/91.44}:raw);
+            if(hasCm)r.panelCm=panelCm;
             // Same model + size uses the same panel spec; IDs, cost fields and SKU stay untouched.
-            const next=rows.map(x=>norm(x.namaModel)===norm(m.namaModel)&&norm(x.ukuran)===norm(m.ukuran)?{...x,combinationRecipe:r}:x);
+            const next=rows.map(x=>norm(x.namaModel)===norm(m.namaModel)&&norm(x.ukuran)===norm(m.ukuran)?{...x,combinationRecipe:r,...(hasCm?{amparCm:mainCm,yardPerModel:mainCm/91.44}:{})}:x);
             tx.update(settingsRef,{modelProduk:next});
             result={changed:'settings',modelId:m.id};
         }else if(action==='cutMany'){

@@ -41,3 +41,25 @@ export function previewFifo(lots,qty){
     }
     return {cost,missing:left,rows};
 }
+
+export function cmToYard(cm){if(cm===''||cm==null||!Number.isFinite(Number(cm))||Number(cm)<0)return null;return Number(cm)/91.44;}
+
+export function verifiedAmpar(cm,yards){const y=cmToYard(cm);return y!==null&&y>0&&Number.isFinite(Number(yards))&&Math.abs(y-Number(yards))<0.000001?Number(cm):null;}
+
+export function amparTarget(yard,cm){const y=cmToYard(cm),n=Number(yard);return yard!==''&&yard!=null&&Number.isFinite(n)&&n>=0&&y>0?Math.floor(n/y+1e-10):null;}
+
+export function cutEfficiency(yard,qty,cm){const y=cmToYard(cm),n=Number(yard),q=Number(qty);if(!y||!Number.isFinite(n)||n<=0||!Number.isSafeInteger(q)||q<=0)return null;return {actualCm:n*91.44/q,standardYard:q*y,efficiency:q*y/n*100,target:amparTarget(n,cm)};}
+
+export function lotStandardCost(lots,plan,cm){
+    const y=cmToYard(cm);
+    if(!y||!plan||plan.missing||!plan.rows.length)return null;
+    let cost=0,qty=0,actualYard=0;
+    for(const a of plan.rows){
+        const l=lots.find(l=>l.id===a.id);
+        if(!l||!(Number(l.yard)>0)||!(Number(l.qty)>0)||!Number.isFinite(Number(l.cost))||Number(l.cost)<0)return null;
+        cost+=a.qty*y*Number(l.cost)/Number(l.yard);
+        actualYard+=a.qty*Number(l.yard)/Number(l.qty);
+        qty+=a.qty;
+    }
+    return {cost,qty,actualYard,actualCm:actualYard*91.44/qty,standardYard:qty*y};
+}
