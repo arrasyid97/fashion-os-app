@@ -3,7 +3,7 @@
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
-import { previewFifo, cmToYard, verifiedAmpar, amparTarget, cutEfficiency, lotStandardCost, legacyAmpar } from '../production-form.js';
+import { previewFifo, cmToYard, verifiedAmpar, amparTarget, cutEfficiency, lotStandardCost, legacyAmpar, processCost } from '../production-form.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
 const emit=defineEmits(['changed']);
@@ -73,7 +73,9 @@ const mainStandard=computed(()=>lotStandardCost(data.value.lots,mainPreview.valu
 const panelStandard=computed(()=>lotStandardCost(data.value.lots,panelPreview.value,panelCm.value));
 const standardMaterial=computed(()=>mainStandard.value&&panelStandard.value?mainStandard.value.cost+panelStandard.value.cost:null);
 const laborPreview=computed(()=>materialPreview.value===null?null:Math.round(Number(batchQty.value)*(Number(serviceType.value==='penjahit'?selected.value?.hargaJahit:selected.value?.hargaMaklun)||0)));
-const qcTotal=computed(()=>qc.value?Number(qc.value.materialCost)+Number(qc.value.labor||0)+Number(qc.value.accessories||0):null);
+function safeProcessPreview(model,qty){try{return processCost(model,Number(qty)||0);}catch{return null;}}
+const processPreview=computed(()=>selected.value?safeProcessPreview(selected.value,batchQty.value):null);
+const qcTotal=computed(()=>qc.value?Number(qc.value.materialCost)+Number(qc.value.labor||0)+(qc.value.processCostVersion===1?Number(qc.value.cuttingCost)+Number(qc.value.otherProcessCost):Number(qc.value.accessories||0)):null);
 const money=n=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(Number(n)||0);
 const queuePreview=computed(()=>{
     const working=data.value.lots.map(l=>({...l}));
@@ -82,7 +84,8 @@ const queuePreview=computed(()=>{
         const m=rowModel(b),qty=Number(b.qty);
         if(!m?.combinationRecipe||!Number.isSafeInteger(qty)||qty<=0){rows.push({rowId:b.rowId,valid:false,material:null,missingMain:null,missingPanel:null});continue;}
         const plans=['main','panel'].map(part=>previewFifo(working.filter(l=>l.key===keyFor(m,part)),qty));
-        const valid=plans.every(p=>p&&!p.missing);
+        const extra=safeProcessPreview(m,qty);
+        const valid=plans.every(p=>p&&!p.missing)&&!!extra?.configured;
         // Even incomplete rows reserve their preview shares, exposing the total shortage across the queue.
         for(const p of plans)for(const a of p?.rows||[]){
             const lot=working.find(l=>l.id===a.id);
@@ -90,13 +93,15 @@ const queuePreview=computed(()=>{
         }
         const material=valid?plans.reduce((n,p)=>n+p.cost,0):null;
         const rate=Number(serviceType.value==='penjahit'?m.hargaJahit:m.hargaMaklun)||0;
-        rows.push({rowId:b.rowId,valid,material,missingMain:plans[0]?.missing??null,missingPanel:plans[1]?.missing??null,labor:Math.round(qty*rate)});
+        rows.push({rowId:b.rowId,valid,material,missingMain:plans[0]?.missing??null,missingPanel:plans[1]?.missing??null,labor:Math.round(qty*rate),cutting:extra?.cutting??0,other:extra?.other??0,ratesConfigured:!!extra?.configured});
     }
     return rows;
 });
 const batchValid=computed(()=>batchRows.value.length>0&&queuePreview.value.every(r=>r.valid));
 const batchMaterial=computed(()=>batchValid.value?queuePreview.value.reduce((n,r)=>n+r.material,0):null);
 const batchLabor=computed(()=>batchValid.value?queuePreview.value.reduce((n,r)=>n+r.labor,0):null);
+const batchCutting=computed(()=>batchValid.value?queuePreview.value.reduce((n,r)=>n+r.cutting,0):null);
+const batchOther=computed(()=>batchValid.value?queuePreview.value.reduce((n,r)=>n+r.other,0):null);
 const activeBatches=computed(()=>data.value.batches.filter(b=>b.status==='reserved'));
 const history=computed(()=>data.value.batches.filter(b=>b.status!=='reserved'));
 const lotValue=computed(()=>data.value.lots.reduce((n,l)=>n+Number(l.costRemaining||0),0));
@@ -241,7 +246,7 @@ function reserve(){
     const rows=batchRows.value.map(({modelId,productId,qty})=>({modelId,productId,qty:Number(qty)}));
     write({action:'reserveMany',rows,worker:worker.value,serviceType:serviceType.value},'Alokasikan '+rows.length+' varian / '+batchTotalQty.value+' pcs kepada '+worker.value+'? Semua saldo diperiksa bersama dan seluruh sesi disimpan atomik.');
 }
-function openQc(b){qc.value={batchId:b.id,qty:b.qty,materialCost:b.materialCost,good:b.qty,labor:Math.round(b.qty*b.suggestedLaborRate),accessories:0};}
+function openQc(b){qc.value={batchId:b.id,qty:b.qty,materialCost:b.materialCost,good:b.qty,labor:Math.round(b.qty*b.suggestedLaborRate),accessories:0,processCostVersion:b.processCostVersion||0,cuttingCost:b.cuttingCost||0,otherProcessCost:b.otherProcessCost||0};}
 function finish(){
     write({action:'finish',batchId:qc.value.batchId,good:qc.value.good,labor:qc.value.labor,accessories:qc.value.accessories},'Pastikan penjahitan dan QC selesai. Produk lolos QC akan masuk inventaris satu kali; sisanya dicatat tidak lolos. Modal seluruh batch dihitung ke produk lolos QC.');
 }
@@ -262,7 +267,7 @@ function finish(){
         <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini. Pilih banyak sumber sekaligus dan tambahkan beberapa ukuran/warna ke daftar pemotongan, lalu simpan seluruh sesi. Jangan mencatat yard yang sama melalui potong kain biasa. Sisa kain belum dipotong tetap dalam yard.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
         <p>4. Tambahkan beberapa varian ke daftar batch jahit untuk pemaklun yang sama, setelah seluruh komponen tersedia. Saldo panel bersama dihitung untuk seluruh daftar. Potongan dialokasikan dan tidak bisa dipakai batch lain. Jika belum dijahit dan potongan utuh, batch dapat dibatalkan untuk mengembalikan saldo.</p>
-        <p>5. Setelah jahit, input hasil lolos QC dan biaya aktual. Inventaris hanya bertambah dari hasil lolos QC. HPP aktual batch mencakup potongan terpakai, biaya jasa dan aksesori, bukan potongan sisa. HPP master tidak ditimpa otomatis.</p>
+        <p>5. Setelah jahit, input hasil lolos QC dan biaya aktual. Inventaris hanya bertambah dari hasil lolos QC. HPP aktual batch mencakup potongan terpakai, biaya jasa dan aksesori, bukan potongan sisa. Cutting dan proses lainnya diambil dari tarif model dan dikunci untuk seluruh jumlah yang diproses. Jangan masukkan cutting lagi ke tarif jasa jika sudah terpisah. Untuk batch lama, input aksesori tetap tersedia. HPP master tidak ditimpa otomatis.</p>
         <p>6. Klik Lihat / koreksi potongan pada saldo utama atau panel. Pilih lot sumber dan perbaiki jumlah set atau yard aktual dengan alasan. Lot harus masih utuh, belum terpakai/dialokasikan. Pembatalan seluruh catatan hanya jika kain sebenarnya belum dipotong. Komponen lengkap dihitung otomatis. Riwayat koreksi tersimpan. Data lama tidak dimigrasikan. Laporan kombinasi dan biaya batch tersedia di menu ini; laporan lama tidak digabung otomatis.</p>
         <button type="button" class="text-indigo-600 font-semibold" @click="info=false">Tutup Informasi</button>
     </div>
@@ -397,18 +402,23 @@ function finish(){
                 <p v-if="materialPreview===null" class="text-amber-700">Isi jumlah dan lengkapi semua potongan sebelum total biaya dapat dihitung.</p>
                 <template v-else>
                     <div class="flex justify-between"><span>Total modal bahan</span><strong>{{ money(materialPreview) }}</strong></div>
-                    <div class="flex justify-between"><span>Estimasi jasa</span><strong>{{ money(laborPreview) }}</strong></div>
-                    <div class="flex justify-between"><span>Estimasi total aktual sebelum aksesori</span><strong>{{ money(materialPreview+laborPreview) }}</strong></div>
-                    <div class="flex justify-between border-t pt-2"><strong>Estimasi HPP aktual sebelum aksesori</strong><strong>{{ money((materialPreview+laborPreview)/Number(batchQty)) }}/pcs</strong></div>
-                    <div v-if="standardMaterial!==null" class="border-t pt-2 space-y-1">
+                    <div class="flex justify-between"><span>Estimasi jasa {{ serviceType==='penjahit'?'jahit':'maklun' }}</span><strong>{{ money(laborPreview) }}</strong></div>
+                    <div class="flex justify-between"><span>Cutting ({{ money(processPreview?.cuttingRate||0) }}/pcs)</span><strong>{{ money(processPreview?.cutting||0) }}</strong></div>
+                    <div class="flex justify-between"><span>Proses lainnya ({{ money(processPreview?.otherRate||0) }}/pcs)</span><strong>{{ money(processPreview?.other||0) }}</strong></div>
+                    <p v-if="!processPreview?.configured" class="text-amber-700 text-xs">Atur biaya cutting dan proses lainnya pada Pengaturan → Model Produk (isi 0 jika tidak ada biaya).</p>
+                    <template v-if="processPreview?.configured">
+                    <div class="flex justify-between"><span>Estimasi total produksi</span><strong>{{ money(materialPreview+laborPreview+processPreview.total) }}</strong></div>
+                    <div class="flex justify-between border-t pt-2"><strong>Estimasi HPP lengkap / pcs</strong><strong>{{ money((materialPreview+laborPreview+processPreview.total)/Number(batchQty)) }}/pcs</strong></div>
+                    </template>
+                    <div v-if="standardMaterial!==null&&processPreview?.configured" class="border-t pt-2 space-y-1">
                         <p class="font-semibold">Pembanding berdasarkan ampar standar</p>
                         <div class="flex justify-between"><span>Biaya standar bahan utama/pcs</span><strong>{{ money(mainStandard.cost/Number(batchQty)) }}</strong></div>
                         <div class="flex justify-between"><span>Biaya standar panel/pcs</span><strong>{{ money(panelStandard.cost/Number(batchQty)) }}</strong></div>
-                        <div class="flex justify-between"><span>HPP standar sebelum aksesori</span><strong>{{ money((standardMaterial+laborPreview)/Number(batchQty)) }}/pcs</strong></div>
+                        <div class="flex justify-between"><span>HPP standar termasuk biaya proses</span><strong>{{ money((standardMaterial+laborPreview+processPreview.total)/Number(batchQty)) }}/pcs</strong></div>
                         <div class="flex justify-between"><span>Selisih aktual − standar/pcs</span><strong>{{ money((materialPreview-standardMaterial)/Number(batchQty)) }}</strong></div>
                         <p class="text-xs text-slate-500">Harga efektif per yard mengikuti lot yang diperkirakan dipakai, termasuk biaya kain yang sudah tercatat. Ampar standar tidak mengganti biaya aktual.</p>
                     </div>
-                    <p v-else class="text-xs text-amber-700">HPP standar belum tersedia. Konfirmasi kedua ampar dalam cm di Pengaturan; periksa sumber lot jika standar sudah lengkap.</p>
+                    <p v-else class="text-xs text-amber-700">HPP standar belum tersedia. Konfirmasi ampar cm dan tarif biaya proses di Pengaturan; periksa sumber lot jika standar sudah lengkap.</p>
                 </template>
                 <p class="text-xs text-slate-500">Sisa potongan tidak dibebankan ke batch. Harga aktual dikunci saat server mengalokasikan lot; HPP final baru dihitung setelah QC.</p>
             </section>
@@ -426,10 +436,10 @@ function finish(){
             <div v-for="(r,i) in batchRows" :key="r.rowId" class="border p-3 rounded space-y-2">
                 <div class="flex justify-between gap-2"><strong class="text-sm">{{ i+1 }}. {{ rowTitle(r) }}</strong><button type="button" :disabled="!canWrite" @click="batchRows.splice(i,1)" class="text-xs text-red-600">Hapus</button></div>
                 <label class="block text-xs">Jumlah jahit (pcs)<input v-model.number="r.qty" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                <p v-if="!queuePreview[i]?.valid" class="text-xs text-red-600">Kurang utama: {{ queuePreview[i]?.missingMain ?? '—' }} set · kurang panel: {{ queuePreview[i]?.missingPanel ?? '—' }} set</p>
-                <p v-else class="text-xs text-slate-600">Modal bahan {{ money(queuePreview[i].material) }} · estimasi jasa {{ money(queuePreview[i].labor) }}</p>
+                <p v-if="!queuePreview[i]?.valid" class="text-xs text-red-600">Kurang utama: {{ queuePreview[i]?.missingMain ?? '—' }} set · kurang panel: {{ queuePreview[i]?.missingPanel ?? '—' }} set<span v-if="!queuePreview[i]?.ratesConfigured"> · Tarif proses belum diatur.</span></p>
+                <p v-else class="text-xs text-slate-600">Modal bahan {{ money(queuePreview[i].material) }} · jasa {{ money(queuePreview[i].labor) }} · cutting {{ money(queuePreview[i].cutting) }} · proses lainnya {{ money(queuePreview[i].other) }}</p>
             </div>
-            <div class="rounded p-3 bg-slate-50 text-sm">Total {{ batchTotalQty }} pcs · modal bahan {{ batchMaterial===null?'Belum lengkap':money(batchMaterial) }} · estimasi jasa {{ batchLabor===null?'—':money(batchLabor) }}</div>
+            <div class="rounded p-3 bg-slate-50 text-sm">Total {{ batchTotalQty }} pcs · modal bahan {{ batchMaterial===null?'Belum lengkap':money(batchMaterial) }} · estimasi jasa {{ batchLabor===null?'—':money(batchLabor) }} · cutting {{ batchCutting===null?'—':money(batchCutting) }} · proses lain {{ batchOther===null?'—':money(batchOther) }}<p v-if="batchValid" class="font-semibold mt-1">Estimasi total sesi {{ money(batchMaterial+batchLabor+batchCutting+batchOther) }}</p></div>
             <button type="submit" :disabled="!canWrite||!batchValid||!worker.trim()" class="bg-emerald-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Simpan Semua {{ batchRows.length }} Batch Jahit</button>
         </form>
         <div v-if="mode==='production'&&tab==='stock'" class="space-y-2">
@@ -454,7 +464,8 @@ function finish(){
                 <label class="block text-sm">Lolos QC (pcs)<input v-model.number="qc.good" type="number" min="0" :max="qc.qty" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
                 <p class="text-sm">Tidak lolos QC: {{ qc.qty-(Number(qc.good)||0) }} pcs. Konfirmasi hanya jika seluruh batch sudah selesai diperiksa.</p>
                 <label class="block text-sm">Total biaya jasa aktual (Rp)<input v-model.number="qc.labor" type="number" min="0" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
-                <label class="block text-sm">Total aksesori / biaya tambahan aktual (Rp)<input v-model.number="qc.accessories" type="number" min="0" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
+                <div v-if="qc.processCostVersion===1" class="bg-slate-50 rounded p-3 text-sm"><p>Biaya cutting otomatis: <strong>{{ money(qc.cuttingCost) }}</strong></p><p>Biaya proses lainnya otomatis: <strong>{{ money(qc.otherProcessCost) }}</strong></p><p class="text-xs text-slate-500">Tarif dikunci saat batch dibuat, dikalikan seluruh jumlah yang diproses, termasuk yang tidak lolos QC. Tidak perlu isi ulang.</p></div>
+                <label v-else class="block text-sm">Total aksesori / biaya tambahan aktual (batch lama)<input v-model.number="qc.accessories" type="number" min="0" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
                 <div class="rounded bg-slate-50 border p-3 text-sm space-y-1">
                     <div class="flex justify-between"><span>Modal bahan dialokasikan</span><strong>{{ money(qc.materialCost) }}</strong></div>
                     <div class="flex justify-between"><span>Total biaya aktual</span><strong>{{ money(qcTotal) }}</strong></div>
@@ -466,7 +477,7 @@ function finish(){
             <p v-if="!history.length" class="text-sm text-slate-500">Belum ada riwayat.</p>
             <article v-for="b in history" :key="b.id" class="border rounded-lg p-3 text-sm">
                 <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ new Date(b.createdMs).toLocaleDateString('id-ID') }} · {{ b.status==='finished'?'Selesai':'Dibatalkan' }}</p>
-                <template v-if="b.status==='finished'"><p>Lolos {{ b.good }} pcs · tidak lolos {{ b.reject }} pcs · Total modal {{ money(b.totalCost) }}</p><p class="font-bold">HPP aktual: {{ b.hpp===null?'Tidak ada produk lolos QC':money(b.hpp)+'/pcs' }}</p></template>
+                <template v-if="b.status==='finished'"><p>Lolos {{ b.good }} pcs · tidak lolos {{ b.reject }} pcs · Total modal {{ money(b.totalCost) }}</p><p v-if="b.processCostVersion===1">Jasa {{ money(b.labor) }} · cutting {{ money(b.cuttingCost) }} · proses lainnya {{ money(b.otherProcessCost) }}</p><p class="font-bold">HPP aktual: {{ b.hpp===null?'Tidak ada produk lolos QC':money(b.hpp)+'/pcs' }}</p></template>
                 <details><summary class="text-indigo-600 cursor-pointer">Rincian potongan</summary><p v-for="a in b.allocations" :key="a.lotId">{{ a.role==='main'?'Utama':'Kombinasi' }} · {{ a.sourceCode }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
             </article>
         </div>

@@ -31,6 +31,13 @@ function allocateLots(lots,qty){
 
 function calcCutCost(stock,usedYard){const rate=number(stock.hargaBeliPerYard,0.000001,1000000000);const purchased=number(stock.jumlahBeliYard,0.000001,1000000);const admin=number(stock.biayaAdminBatch??0,0,1000000000000);const amount=Math.round(usedYard*(rate+admin/purchased));return number(amount,0,1000000000000,true)}
 
+function configuredProcessCosts(model,qty){
+    if(model.hargaCutting==null||model.biayaProsesLainnya==null)fail(409,'Atur biaya cutting dan proses lainnya untuk '+model.namaModel+' '+model.ukuran+' (isi 0 jika tidak ada biaya).');
+    const cuttingRate=number(model.hargaCutting,0,1000000000,true),otherProcessRate=number(model.biayaProsesLainnya,0,1000000000,true);
+    const cuttingCost=number(cuttingRate*qty,0,1000000000000,true),otherProcessCost=number(otherProcessRate*qty,0,1000000000000,true);
+    number(cuttingCost+otherProcessCost,0,1000000000000,true);
+    return {processCostVersion:1,cuttingRate,otherProcessRate,cuttingCost,otherProcessCost};
+}
 function qcCost(material,labor,accessories,good){const total=number(material+labor+accessories,0,1000000000000,true);return {totalCost:total,hpp:good?Math.round(total/good*100)/100:null}}
 
 const present = snap => ({...snap.data(), id:snap.id});
@@ -223,7 +230,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 }
                 if(allocations.length>400)fail(409,'Terlalu banyak lot pada satu batch. Pecah jumlah produksi.');
                 const materialCost=number(allocations.reduce((s,a)=>s+a.cost,0),0,1000000000000,true);
-                batchRows.push({userId,modelId:p.m.id,model:p.m.namaModel,color:p.m.warna,size:p.m.ukuran,recipe:p.r,productId:product.id,sku:product.sku,qty:p.qty,allocations,materialCost,worker,serviceType,suggestedLaborRate:Number(serviceType==='penjahit'?p.m.hargaJahit:p.m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime(),batchSessionId:opId,batchSessionRow:i+1});
+                batchRows.push({userId,modelId:p.m.id,model:p.m.namaModel,color:p.m.warna,size:p.m.ukuran,recipe:p.r,productId:product.id,sku:product.sku,qty:p.qty,allocations,materialCost,...configuredProcessCosts(p.m,p.qty),worker,serviceType,suggestedLaborRate:Number(serviceType==='penjahit'?p.m.hargaJahit:p.m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime(),batchSessionId:opId,batchSessionRow:i+1});
             }
             if(updates.size+batchRows.length>440)fail(409,'Jumlah lot terlalu banyak untuk satu transaksi. Pecah sesi batch.');
             const batchIds=[];
@@ -246,7 +253,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const materialCost=number(allocations.reduce((s,x)=>s+x.cost,0),0,1000000000000,true);
             for(const a of allocations)tx.update(lots.doc(a.lotId),{remaining:a.remaining,costRemaining:a.costRemaining,active:a.remaining>0});
             const batchRef=batches.doc(opId);
-            tx.set(batchRef,{userId,modelId:m.id,model:m.namaModel,color:m.warna,size:m.ukuran,recipe:r,productId:product.id,sku:product.sku,qty,allocations:allocations.map(({lotId,qty,cost,sourceCode,role})=>({lotId,qty,cost,sourceCode,role})),materialCost,worker:label(input.worker,120),serviceType:input.serviceType==='penjahit'?'penjahit':'pemaklun',suggestedLaborRate:Number(input.serviceType==='penjahit'?m.hargaJahit:m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime()});
+            tx.set(batchRef,{userId,modelId:m.id,model:m.namaModel,color:m.warna,size:m.ukuran,recipe:r,productId:product.id,sku:product.sku,qty,allocations:allocations.map(({lotId,qty,cost,sourceCode,role})=>({lotId,qty,cost,sourceCode,role})),materialCost,...configuredProcessCosts(m,qty),worker:label(input.worker,120),serviceType:input.serviceType==='penjahit'?'penjahit':'pemaklun',suggestedLaborRate:Number(input.serviceType==='penjahit'?m.hargaJahit:m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime()});
             result={changed:'batch',batchId:batchRef.id};
         }else if(action==='finish'||action==='cancel'){
             const ref=batches.doc(id(input.batchId));
@@ -263,7 +270,10 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.update(ref,{status:'cancelled',closedMs:now.getTime()});
                 result={changed:'batch',batchId:b.id};
             }else{
-                const good=number(input.good,0,b.qty,true),labor=number(input.labor,0,1000000000000,true),accessories=number(input.accessories,0,1000000000000,true);
+                const good=number(input.good,0,b.qty,true),labor=number(input.labor,0,1000000000000,true);
+                // Configured rates are frozen on reservation, charged on the full processed batch.
+                // Old batches retain the original explicit accessory field.
+                const accessories=b.processCostVersion===1?number(b.cuttingCost+b.otherProcessCost,0,1000000000000,true):number(input.accessories,0,1000000000000,true);
                 const pRef=db.collection('products').doc(id(b.productId));
                 const product=owned(await tx.get(pRef),userId,'Produk inventaris sudah tidak tersedia.');
                 if(product.model_id!==b.modelId||product.sku!==b.sku||norm(product.color)!==norm(b.color)||norm(product.variant)!==norm(b.size))fail(409,'Identitas produk berubah sejak batch dibuat. Periksa inventaris.');
@@ -310,4 +320,4 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         return result;
     });
 }
-module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection};
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts};

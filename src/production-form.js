@@ -20,12 +20,20 @@ export function standardCost(item,serviceType){
     const n=v=>valid(v)?Number(v):0;
     const yard=n(item.totalYard),rate=n(item.hargaKainPerYard),standard=n(item.yardPerModel);
     const good=valid(item.aktualJadi)&&Number.isSafeInteger(Number(item.aktualJadi))?Number(item.aktualJadi):null;
-    const material=yard*rate,serviceRate=n(serviceType==='penjahit'?item.hargaJahitPerPcs:item.hargaMaklunPerPcs),accessories=n(item.biayaAlat);
+    const material=yard*rate,serviceRate=n(serviceType==='penjahit'?item.hargaJahitPerPcs:item.hargaMaklunPerPcs);
     const target=standard>0&&valid(item.totalYard)?Math.floor(yard/standard):null;
+    const modern=item.processCostVersion===1;
+    const cutting=modern?(good??0)*n(item.cuttingRate):0,other=modern?(good??0)*n(item.otherProcessRate):0;
+    const accessories=modern?cutting+other:n(item.biayaAlat);
+    const plannedExtras=modern?(target??0)*(n(item.cuttingRate)+n(item.otherProcessRate)):accessories;
     const labor=good===null?null:good*serviceRate,total=labor===null?null:material+labor+accessories;
     const inputsComplete=valid(item.totalYard)&&valid(item.hargaKainPerYard)&&valid(serviceType==='penjahit'?item.hargaJahitPerPcs:item.hargaMaklunPerPcs);
-    return {target,good,material,labor,accessories,total:inputsComplete?total:null,hpp:inputsComplete&&good>0&&total!==null?total/good:null,delta:good!==null&&target!==null?good-target:null,plannedHpp:inputsComplete&&target>0?(material+target*serviceRate+accessories)/target:null};
+    return {target,good,material,labor,cutting,other,accessories,total:inputsComplete?total:null,hpp:inputsComplete&&good>0&&total!==null?total/good:null,delta:good!==null&&target!==null?good-target:null,plannedHpp:inputsComplete&&target>0?(material+target*serviceRate+plannedExtras)/target:null};
 }
+
+export function productionRate(v){const n=Number(v??0);if(v===''||typeof v==='boolean'||!Number.isSafeInteger(n)||n<0||n>1000000000)throw new Error('Tarif biaya produksi harus berupa rupiah bulat 0–1 miliar per pcs.');return n;}
+
+export function processCost(model,qty){const q=Number(qty);if(!Number.isSafeInteger(q)||q<0||q>1000000)throw new Error('Jumlah produksi tidak valid.');const cuttingRate=productionRate(model?.hargaCutting),otherRate=productionRate(model?.biayaProsesLainnya);const cutting=cuttingRate*q,other=otherRate*q;if(cutting+other>1000000000000)throw new Error('Total biaya proses melebihi batas.');return {cuttingRate,otherRate,cutting,other,total:cutting+other,configured:model?.hargaCutting!=null&&model?.biayaProsesLainnya!=null};}
 
 export function previewFifo(lots,qty){
     const requested=Number(qty);

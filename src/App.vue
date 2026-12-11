@@ -20,7 +20,7 @@ import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
 import ProductionModelPicker from './components/ProductionModelPicker.vue';
-import { standardCost, cmToYard, verifiedAmpar, legacyAmpar, legacyModelPlan, applyLegacyAmparPlan } from './production-form.js';
+import { standardCost, cmToYard, verifiedAmpar, legacyAmpar, legacyModelPlan, applyLegacyAmparPlan, productionRate, processCost } from './production-form.js';
 import { resolvePattern, patternSizeLabel } from './combination-pattern.js';
 import { fabricShoppingRequest } from './fabric-shopping-api.js';
 import {useMobileLayout} from './mobile-layout.js';
@@ -3150,7 +3150,9 @@ appendExportSheet(workbook, '01 Marketplace', marketplaceRows, [8, 45, 30, 34, 1
     'Ampar Utama (cm)': verifiedAmpar(model.amparCm,model.yardPerModel) ?? '',
     'Ampar Kombinasi (cm)': verifiedAmpar(model.combinationRecipe?.panelCm,model.combinationRecipe?.panelYard) ?? '',
     'Harga Maklun': exportNumber(model.hargaMaklun),
-    'Harga Jahit': exportNumber(model.hargaJahit)
+    'Harga Jahit': exportNumber(model.hargaJahit),
+    'Cutting Rp/pcs': model.hargaCutting??'',
+    'Proses Lain Rp/pcs': model.biayaProsesLainnya??''
 }));
 
         appendExportSheet(workbook, '02 Model Produk', modelRows, [24, 30, 22, 18, 18, 18, 18]);
@@ -11719,6 +11721,10 @@ function selectProductionModel(item, model, batchType) {
     item.yardPerModel = verifiedAmpar(model.amparCm, model.yardPerModel)!==null ? model.yardPerModel : null;
     item.hargaMaklunPerPcs = model.hargaMaklun ?? 0;
     item.hargaJahitPerPcs = model.hargaJahit ?? 0;
+    if(batchType==='new'||uiState.editProduksiBatch.costFormVersion===2){
+        const p=processCost(model,0);
+        item.processCostVersion=1;item.cuttingRate=p.cuttingRate;item.otherProcessRate=p.otherRate;item.processRatesConfigured=p.configured;item.biayaAlat=0;
+    }
     if (batchType === 'new' && model.combinationRecipe) item.namaKain = model.combinationRecipe.mainFabric || '';
 }
 function enterSelectedProduction() {
@@ -11784,6 +11790,13 @@ async function submitNewProduksiBatch() {
     if (rows.some(item => ['totalYard','hargaKainPerYard','yardPerModel','aktualJadi','hargaMaklunPerPcs','hargaJahitPerPcs','biayaAlat'].some(k => item[k] != null && item[k] !== '' && (!Number.isFinite(Number(item[k])) || Number(item[k]) < 0)) || (item.aktualJadi != null && !Number.isSafeInteger(Number(item.aktualJadi))))) return alert('Periksa angka biaya, yard dan jumlah hasil jadi.');
     if (rows.some(item => item.sku && !state.produk.some(p => p.sku === item.sku && p.model_id === item.modelProdukId))) return alert('Produk inventaris tidak cocok dengan model. Pilih ulang produk.');
     if (rows.some(item => !(Number(item.yardPerModel)>0))) return alert('Isi ampar standar dalam cm pada setiap baris sebelum menyimpan.');
+    try {
+        for(const item of rows){
+            const p=processCost(productionModelFor(item),Number(item.aktualJadi)||0);
+            if(!p.configured) return alert('Atur biaya cutting dan proses lainnya untuk '+productionModelFor(item).namaModel+' '+productionModelFor(item).ukuran+' di Pengaturan. Isi 0 jika tidak ada biaya.');
+            item.processCostVersion=1;item.cuttingRate=p.cuttingRate;item.otherProcessRate=p.otherRate;item.processRatesConfigured=true;item.biayaAlat=p.total;
+        }
+    } catch(error){return alert(error.message);}
     newBatchData.costFormVersion = 2;
     
     if (!newBatchData.namaStatus) { // <-- Menggunakan namaStatus untuk validasi
@@ -11823,6 +11836,10 @@ async function submitNewProduksiBatch() {
             const settings = await transaction.get(doc(db, 'settings', dataToSave.userId));
             const liveModels = settings.data()?.modelProduk || [];
             if (rows.some(item => !liveModels.some(m => m.id === item.modelProdukId && !m.combinationRecipe))) throw new Error('Spesifikasi model berubah. Muat ulang dan gunakan alur kombinasi bila perlu.');
+            for(const item of rows){
+                const p=processCost(liveModels.find(m=>m.id===item.modelProdukId),Number(item.aktualJadi)||0);
+                if(!p.configured||p.cuttingRate!==item.cuttingRate||p.otherRate!==item.otherProcessRate)throw new Error('Tarif model berubah atau belum diatur. Muat ulang dan periksa ringkasan biaya.');
+            }
             transaction.set(batchRef, dataToSave);
         });
 
@@ -11885,6 +11902,20 @@ async function submitEditProduksiBatch() {
     let totalQty = 0;
     let totalBiayaMaterial = 0;
     let totalHargaJasaMaklun = 0;
+    try {
+        for(const item of editedBatchData.kainBahan||[]){
+            const old=(original.kainBahan||[]).find(r=>r.idUnik===item.idUnik);
+            if(old?.processCostVersion===1 && old.modelProdukId===item.modelProdukId){
+                item.processCostVersion=1;item.cuttingRate=old.cuttingRate;item.otherProcessRate=old.otherProcessRate;item.processRatesConfigured=old.processRatesConfigured;
+            }
+            if(item.processCostVersion===1){
+                if(old?.isInventoried&&(item.aktualJadi!==old.aktualJadi||item.modelProdukId!==old.modelProdukId))return alert('Jumlah/model baris yang sudah masuk inventaris tidak boleh diubah.');
+                const p=processCost({hargaCutting:item.cuttingRate,biayaProsesLainnya:item.otherProcessRate},Number(item.aktualJadi)||0);
+                if(!item.processRatesConfigured)return alert('Tarif cutting dan proses lainnya belum diatur.');
+                item.biayaAlat=p.total;
+            }
+        }
+    } catch(error){return alert(error.message);}
 
     (editedBatchData.kainBahan || []).forEach(item => {
         totalBiayaMaterial += (item.totalYard || 0) * (item.hargaKainPerYard || 0);
@@ -13560,10 +13591,10 @@ function buildBulkModelVariants(form, existing) {
         if (sizes.has(sizeKey)) throw new Error('Ukuran yang sama tidak boleh dimasukkan dua kali.');
         sizes.add(sizeKey);
         const costs = {};
-        for (const field of ['hargaMaklun', 'hargaJahit']) {
+        for (const field of ['hargaMaklun', 'hargaJahit', 'hargaCutting', 'biayaProsesLainnya']) {
             const value = Number(row[field]);
             if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) throw new Error('Yard dan biaya harus berupa angka nol atau lebih.');
-            costs[field] = value;
+            costs[field] = ['hargaCutting','biayaProsesLainnya'].includes(field) ? productionRate(row[field]) : value;
         }
         const amparCm = Number(row.amparCm);
         if (row.amparCm === '' || row.amparCm == null || !Number.isFinite(amparCm) || amparCm <= 0 || amparCm > 91440) throw new Error('Isi ampar kain utama dalam cm (> 0) untuk setiap ukuran.');
@@ -13602,6 +13633,7 @@ function bulkPatternLabel(row) {
 }
 
 const editAmparCm = ref('');
+const editProcessScope = ref('one');
 const legacyAmparOpen = ref(false);
 const legacyAmparUnit = ref('cm');
 const legacyAmparSelected = ref([]);
@@ -13641,8 +13673,9 @@ async function saveLegacyAmpar() {
     finally { isSaving.value=false; }
 }
 function openModelEdit(model) {
+    editProcessScope.value = 'one';
     editAmparCm.value = verifiedAmpar(model.amparCm, model.yardPerModel) ?? legacyAmpar(model.amparCm,model.yardPerModel) ?? '';
-    showModal('editModelProduk', JSON.parse(JSON.stringify(model)));
+    showModal('editModelProduk', {...JSON.parse(JSON.stringify(model)), hargaCutting:model.hargaCutting??0, biayaProsesLainnya:model.biayaProsesLainnya??0});
 }
 
 function addModelProduk(seed = {}) {
@@ -13658,6 +13691,8 @@ function addModelProduk(seed = {}) {
             amparCm: verifiedAmpar(seed.amparCm, seed.yardPerModel) ?? legacyAmpar(seed.amparCm,seed.yardPerModel) ?? '',
             hargaMaklun: seed.hargaMaklun ?? 0,
             hargaJahit: seed.hargaJahit ?? 0,
+            hargaCutting: seed.hargaCutting ?? 0,
+            biayaProsesLainnya: seed.biayaProsesLainnya ?? 0,
             panelCm: verifiedAmpar(seed.combinationRecipe?.panelCm, seed.combinationRecipe?.panelYard) ?? legacyAmpar(seed.combinationRecipe?.panelCm,seed.combinationRecipe?.panelYard) ?? ''
         }]
     };
@@ -13673,6 +13708,8 @@ function addBulkModelSize() {
         amparCm: previous.amparCm ?? '',
         hargaMaklun: previous.hargaMaklun ?? 0,
         hargaJahit: previous.hargaJahit ?? 0,
+        hargaCutting: previous.hargaCutting ?? 0,
+        biayaProsesLainnya: previous.biayaProsesLainnya ?? 0,
         panelCm: previous.panelCm ?? ''
     });
 }
@@ -13743,6 +13780,10 @@ async function removeModelProduk(modelId) {
 async function saveModelProdukEdit() {
     if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
     const edited = JSON.parse(JSON.stringify(uiState.modalData));
+    let extraRates;
+    try { extraRates = {hargaCutting:productionRate(edited.hargaCutting),biayaProsesLainnya:productionRate(edited.biayaProsesLainnya)}; } catch(error) { return alert(error.message); }
+    const processScope = editProcessScope.value;
+    if(processScope !== 'one' && !confirm('Terapkan hanya tarif cutting dan proses lainnya ke '+(processScope==='size'?'seluruh warna dengan ukuran yang sama':'seluruh warna dan ukuran model ini')+'? Ampar, tarif jahit, SKU, dan batch lama tidak diubah pada varian lain.')) return;
     const rawCm = editAmparCm.value;
     const cm = cmToYard(rawCm);
     if (rawCm !== '' && rawCm != null && (cm === null || cm <= 0 || cm > 1000)) return alert('Isi ampar utama dalam cm (> 0).');
@@ -13755,7 +13796,13 @@ async function saveModelProdukEdit() {
             const snapshot = await transaction.get(settingsRef);
             const rows = snapshot.data()?.modelProduk;
             if (!Array.isArray(rows) || !rows.some(m => m.id === edited.id)) throw new Error('Model tidak ditemukan. Muat ulang.');
-            const updated = rows.map(m => m.id === edited.id ? {...m, namaModel:edited.namaModel, warna:edited.warna || '', ukuran:edited.ukuran || '', hargaMaklun:Number(edited.hargaMaklun)||0, hargaJahit:Number(edited.hargaJahit)||0, ...(rawCm!==''&&rawCm!=null?{amparCm:Number(rawCm),yardPerModel:cm}:{})} : m);
+            const source = rows.find(m => m.id === edited.id);
+            const same = (a,b) => String(a??'').trim().toLocaleLowerCase('id-ID') === String(b??'').trim().toLocaleLowerCase('id-ID');
+            const updated = rows.map(m => {
+                if(m.id===edited.id) return {...m, namaModel:edited.namaModel, warna:edited.warna || '', ukuran:edited.ukuran || '', hargaMaklun:Number(edited.hargaMaklun)||0, hargaJahit:Number(edited.hargaJahit)||0, ...extraRates, ...(rawCm!==''&&rawCm!=null?{amparCm:Number(rawCm),yardPerModel:cm}:{})};
+                if(processScope!=='one'&&same(m.namaModel,source.namaModel)&&(processScope==='all'||same(m.ukuran,source.ukuran))) return {...m,...extraRates};
+                return m;
+            });
             transaction.update(settingsRef,{modelProduk:updated});
             return updated;
         });
@@ -22351,13 +22398,13 @@ SKU-BAJU-PUTIH-S"
                     <th class="p-2 font-medium">UKURAN</th>
                     <th class="p-2 font-medium">AMPAR (CM)</th>
                     <th class="p-2 font-medium">HARGA MAKLUN</th>
-                    <th class="p-2 font-medium">HARGA JAHIT</th>
+                    <th class="p-2 font-medium">HARGA JAHIT</th><th class="p-2 font-medium">CUTTING / PCS</th><th class="p-2 font-medium">PROSES LAIN / PCS</th>
                     <th class="p-2 font-medium text-right">AKSI</th>
                 </tr>
             </thead>
             <tbody class="divide-y divide-slate-200">
                 <tr v-if="filteredModelProduk.length === 0">
-                    <td colspan="5" class="p-4 text-center text-slate-500">Tidak ada model yang cocok.</td>
+                    <td colspan="9" class="p-4 text-center text-slate-500">Tidak ada model yang cocok.</td>
                 </tr>
                 <tr v-for="model in filteredModelProduk" :key="model.id">
                     <td class="p-3 font-semibold text-slate-700">{{ model.namaModel }}</td>
@@ -22365,7 +22412,7 @@ SKU-BAJU-PUTIH-S"
                     <td class="p-3">{{ model.ukuran }}</td>
                     <td class="p-3"><template v-if="verifiedAmpar(model.amparCm,model.yardPerModel)!==null">{{ model.amparCm }} cm</template><span v-else class="text-amber-700">{{ legacyAmpar(model.amparCm,model.yardPerModel)??'—' }} <small> (belum disesuaikan)</small></span><small v-if="model.combinationRecipe" class="block text-slate-500">Panel: {{ verifiedAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)!==null ? model.combinationRecipe.panelCm+' cm' : (legacyAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)??'—')+' (belum disesuaikan)' }}</small></td>
                     <td class="p-3">{{ formatCurrency(model.hargaMaklun || 0) }}</td>
-                    <td class="p-3">{{ formatCurrency(model.hargaJahit || 0) }}</td>
+                    <td class="p-3">{{ formatCurrency(model.hargaJahit || 0) }}</td><td class="p-3">{{ model.hargaCutting==null?"Belum diatur":formatCurrency(model.hargaCutting) }}</td><td class="p-3">{{ model.biayaProsesLainnya==null?"Belum diatur":formatCurrency(model.biayaProsesLainnya) }}</td>
                     <td class="p-3 text-right space-x-4">
                         <button @click="openModelEdit(model)" class="font-semibold text-blue-500 hover:underline" :disabled="!isSubscriptionActive">Edit</button>
                         <button @click="removeModelProduk(model.id)" class="text-red-500 hover:text-red-700" :disabled="!isSubscriptionActive">
@@ -26431,7 +26478,9 @@ BAJU-PUTIH-M</pre>
                     <label class="text-xs text-slate-600">Ukuran<input v-model="row.ukuran" type="text" maxlength="40" required :disabled="isSaving" placeholder="M" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Ampar utama (cm/pcs)<input v-model.number="row.amparCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
-                    <label class="text-xs text-slate-600">Jahit (Rp)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Jahit (Rp/pcs)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Cutting (Rp/pcs)<input v-model.number="row.hargaCutting" type="number" min="0" max="1000000000" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Proses lainnya (Rp/pcs)<input v-model.number="row.biayaProsesLainnya" type="number" min="0" max="1000000000" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <div v-if="bulkModelForm.combination" class="col-span-2 sm:col-span-4 rounded bg-indigo-50 px-2 py-2 text-xs text-indigo-800">Identitas potongan: <strong>{{ bulkPatternLabel(row) }}</strong><br>Stok kombinasi dipisahkan berdasarkan ukuran.</div>
                     <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Ampar kombinasi (cm/set)<input v-model.number="row.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
@@ -26488,9 +26537,15 @@ BAJU-PUTIH-M</pre>
                 <input type="number" v-model.number="uiState.modalData.hargaMaklun" class="mt-1 w-full p-2 border rounded-md">
             </div>
             <div>
-                <label class="block text-sm font-medium text-slate-700">Harga Jasa Jahit (Rp)</label>
+                <label class="block text-sm font-medium text-slate-700">Harga Jasa Jahit (Rp/pcs)</label>
                 <input type="number" v-model.number="uiState.modalData.hargaJahit" class="mt-1 w-full p-2 border rounded-md">
             </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="block text-sm font-medium text-slate-700">Biaya Cutting (Rp/pcs)<input type="number" min="0" max="1000000000" step="1" required v-model.number="uiState.modalData.hargaCutting" class="mt-1 w-full p-2 border rounded-md"></label>
+                <label class="block text-sm font-medium text-slate-700">Biaya Proses Lainnya (Rp/pcs)<input type="number" min="0" max="1000000000" step="1" required v-model.number="uiState.modalData.biayaProsesLainnya" class="mt-1 w-full p-2 border rounded-md"></label>
+            </div>
+            <details class="text-xs text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-600">Informasi biaya produksi</summary><p class="mt-2">Gabungkan Swarovski, resleting, emblem, plastik, alat dan operasional produksi langsung ke biaya proses lainnya per baju. Cutting dan jasa jahit/maklun tidak dimasukkan lagi di kolom tersebut. Jika tarif maklun sudah termasuk cutting, isi cutting 0. Tarif otomatis masuk batch baru dan tidak mengubah batch yang sudah tersimpan.</p></details>
+            <label class="block text-sm font-medium">Terapkan cutting &amp; proses lainnya ke<select v-model="editProcessScope" class="mt-1 w-full p-2 border rounded-md"><option value="one">Varian ini saja</option><option value="size">Semua warna ukuran ini</option><option value="all">Semua warna dan ukuran model ini</option></select></label>
             <div class="flex justify-end gap-3 pt-6 border-t mt-6">
                 <button type="button" @click="hideModal" class="bg-slate-200 py-2 px-4 rounded-lg">Batal</button>
                 <button type="submit" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg" :disabled="!isSubscriptionActive">Simpan Perubahan</button>
@@ -26599,7 +26654,7 @@ BAJU-PUTIH-M</pre>
                                     <label class="block text-xs font-medium">Harga Maklun/Pcs</label>
                                     <input v-model.number="item.hargaMaklunPerPcs" type="number" class="mt-1 w-full p-2 text-sm border rounded-md">
                                 </div>
-                                <div class="col-span-2"><label class="block text-xs font-medium">Biaya Alat-Alat (Rp)</label><input v-model.number="item.biayaAlat" type="number" placeholder="Plastik, kancing, dll." class="mt-1 w-full p-2 text-sm border rounded-md"></div>
+                                <div class="col-span-2 bg-slate-50 rounded p-2 text-sm"><p>Cutting: <strong>{{ formatCurrency(item.cuttingRate||0) }}/pcs</strong></p><p>Proses lainnya: <strong>{{ formatCurrency(item.otherProcessRate||0) }}/pcs</strong></p><p class="text-xs text-slate-500">Otomatis dari pengaturan model; tarif disimpan pada batch.</p><p v-if="item.modelProdukId&&!item.processRatesConfigured" class="text-xs text-amber-700">Atur kedua tarif di Pengaturan Model Produk terlebih dahulu (0 jika tidak ada biaya).</p></div>
                                 <div class="col-span-2 space-y-2">
                                     <div>
                                         <label class="block text-xs font-medium">Aktual Jadi</label>
@@ -26627,7 +26682,7 @@ BAJU-PUTIH-M</pre>
         <hr>
         <div class="flex justify-between"><span>Modal kain (yard × harga)</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).material) }}</strong></div>
         <div class="flex justify-between"><span>Biaya jasa aktual</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).labor === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).labor) }}</strong></div>
-        <div class="flex justify-between"><span>Aksesori / alat total</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).accessories) }}</strong></div>
+        <template v-if="item.processCostVersion===1"><div class="flex justify-between"><span>Biaya cutting</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).cutting) }}</strong></div><div class="flex justify-between"><span>Biaya proses lainnya</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).other) }}</strong></div></template><div v-else class="flex justify-between"><span>Aksesori / alat total (historis)</span><strong>{{ formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).accessories) }}</strong></div>
         <div class="flex justify-between border-t pt-2"><strong>Total biaya aktual</strong><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).total === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).total) }}</strong></div>
         <div class="flex justify-between"><span>Estimasi HPP / target pcs</span><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).plannedHpp === null ? '—' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).plannedHpp) }}</strong></div>
         <div class="flex justify-between text-indigo-700 border-t pt-2"><strong>HPP aktual / pcs</strong><strong>{{ standardCost(item, uiState.newProduksiBatch.produksiType).hpp === null ? 'Belum tersedia' : formatCurrency(standardCost(item, uiState.newProduksiBatch.produksiType).hpp) }}</strong></div>
@@ -26723,7 +26778,7 @@ BAJU-PUTIH-M</pre>
                                     <label class="block text-xs font-medium">Harga Maklun/Pcs</label>
                                     <input v-model.number="item.hargaMaklunPerPcs" type="number" class="mt-1 w-full p-2 text-sm border rounded-md">
                                 </div>
-                                <div class="col-span-2"><label class="block text-xs font-medium">Biaya Alat-Alat (Rp)</label><input v-model.number="item.biayaAlat" type="number" placeholder="Plastik, kancing, dll." class="mt-1 w-full p-2 text-sm border rounded-md"></div>
+                                <template v-if="item.processCostVersion===1"><div class="col-span-2 bg-slate-50 rounded p-2 text-sm"><p>Cutting: <strong>{{ formatCurrency(item.cuttingRate||0) }}/pcs</strong></p><p>Proses lainnya: <strong>{{ formatCurrency(item.otherProcessRate||0) }}/pcs</strong></p><p class="text-xs text-slate-500">Otomatis dari pengaturan model; tarif disimpan pada batch.</p><p v-if="item.modelProdukId&&!item.processRatesConfigured" class="text-xs text-amber-700">Atur kedua tarif di Pengaturan Model Produk terlebih dahulu (0 jika tidak ada biaya).</p></div></template><template v-else><div class="col-span-2"><label class="block text-xs font-medium">Biaya Alat-Alat (Rp)</label><input v-model.number="item.biayaAlat" type="number" placeholder="Plastik, kancing, dll." class="mt-1 w-full p-2 text-sm border rounded-md"></div></template>
                                 <div class="col-span-2 space-y-2">
                                     <div>
                                         <label class="block text-xs font-medium">Aktual Jadi</label>
@@ -26753,7 +26808,7 @@ BAJU-PUTIH-M</pre>
         <hr>
         <div class="flex justify-between"><span>Modal kain (yard × harga)</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).material) }}</strong></div>
         <div class="flex justify-between"><span>Biaya jasa aktual</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).labor === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).labor) }}</strong></div>
-        <div class="flex justify-between"><span>Aksesori / alat total</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).accessories) }}</strong></div>
+        <template v-if="item.processCostVersion===1"><div class="flex justify-between"><span>Biaya cutting</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).cutting) }}</strong></div><div class="flex justify-between"><span>Biaya proses lainnya</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).other) }}</strong></div></template><div v-else class="flex justify-between"><span>Aksesori / alat total (historis)</span><strong>{{ formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).accessories) }}</strong></div>
         <div class="flex justify-between border-t pt-2"><strong>Total biaya aktual</strong><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).total === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).total) }}</strong></div>
         <div class="flex justify-between"><span>Estimasi HPP / target pcs</span><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).plannedHpp === null ? '—' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).plannedHpp) }}</strong></div>
         <div class="flex justify-between text-indigo-700 border-t pt-2"><strong>HPP aktual / pcs</strong><strong>{{ standardCost(item, uiState.editProduksiBatch.produksiType).hpp === null ? 'Belum tersedia' : formatCurrency(standardCost(item, uiState.editProduksiBatch.produksiType).hpp) }}</strong></div>
@@ -26844,7 +26899,7 @@ BAJU-PUTIH-M</pre>
         <div class="flex-1 overflow-y-auto py-4 pr-2">
             <div class="space-y-4 text-slate-700 leading-relaxed text-sm">
                 <h4 class="font-bold">Cari model dengan minimal 2 karakter</h4><p>Contoh: sa, sal hit, sal mah XL, atau angka ukuran seperti 12. Pilih hasil agar ID model yang tepat digunakan. Mengganti model mengosongkan SKU sebelumnya.</p>
-                <h4 class="font-bold">Produksi biasa</h4><p>Isi ampar standar dalam cm, yard aktual terpakai, harga per yard, hasil baju jadi, jasa dan aksesori total. Target berasal dari yard per model. HPP aktual hanya ditampilkan setelah ada hasil jadi dan biaya yang diperlukan. Pastikan SKU inventaris sesuai sebelum memasukkan stok.</p>
+                <h4 class="font-bold">Produksi biasa</h4><p>Isi ampar standar dalam cm, yard aktual terpakai, harga per yard, hasil baju jadi dan jasa. Cutting serta biaya proses lainnya otomatis dari tarif model. Jangan menghitungnya lagi di jasa. Target berasal dari yard per model. HPP aktual hanya ditampilkan setelah ada hasil jadi dan biaya yang diperlukan. Pastikan SKU inventaris sesuai sebelum memasukkan stok.</p>
                 <h4 class="font-bold">Produksi kombinasi</h4><p>Model kombinasi diarahkan ke Produksi Kombinasi. Catat pemotongan dari gulungan, pilih ukuran, lalu alokasikan potongan utama dan panel. Sisa tetap tersimpan. Biaya dihitung dari potongan terpakai dengan FIFO, bukan seluruh gulungan. Konfirmasi QC sebelum stok baju bertambah.</p>
                 <h4 class="font-bold">Catatan lama</h4><p>SKU kombinasi manual dan aktual kombinasi hanya untuk data historis. Jangan masukkan produksi baru melalui dua alur. HPP inventaris tidak diubah otomatis dan laporan kombinasi masih terpisah.</p>
             </div>
