@@ -20,7 +20,7 @@ import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
 import ProductionModelPicker from './components/ProductionModelPicker.vue';
-import { standardCost, cmToYard, verifiedAmpar } from './production-form.js';
+import { standardCost, cmToYard, verifiedAmpar, legacyAmpar, legacyModelPlan, applyLegacyAmparPlan } from './production-form.js';
 import { resolvePattern, patternSizeLabel } from './combination-pattern.js';
 import { fabricShoppingRequest } from './fabric-shopping-api.js';
 import {useMobileLayout} from './mobile-layout.js';
@@ -3147,6 +3147,8 @@ appendExportSheet(workbook, '01 Marketplace', marketplaceRows, [8, 45, 30, 34, 1
     'Warna Default': model.warna || '',
     'Ukuran Default': model.ukuran || '',
     'Yard Per Model': exportNumber(model.yardPerModel),
+    'Ampar Utama (cm)': verifiedAmpar(model.amparCm,model.yardPerModel) ?? '',
+    'Ampar Kombinasi (cm)': verifiedAmpar(model.combinationRecipe?.panelCm,model.combinationRecipe?.panelYard) ?? '',
     'Harga Maklun': exportNumber(model.hargaMaklun),
     'Harga Jahit': exportNumber(model.hargaJahit)
 }));
@@ -13600,8 +13602,46 @@ function bulkPatternLabel(row) {
 }
 
 const editAmparCm = ref('');
+const legacyAmparOpen = ref(false);
+const legacyAmparUnit = ref('cm');
+const legacyAmparSelected = ref([]);
+const legacyAmparRows = ref([]);
+const legacyAmparCandidates = computed(() => (state.settings.modelProduk || []).map(m => ({...legacyModelPlan(m),name:m.namaModel,warna:m.warna,ukuran:m.ukuran})).filter(p => p.id && (p.main !== null || p.panel !== null)));
+function openLegacyAmpar() {
+    legacyAmparRows.value = legacyAmparCandidates.value.map(p => ({...p}));
+    legacyAmparSelected.value = legacyAmparRows.value.map(p => p.id);
+    legacyAmparUnit.value = 'cm';
+    legacyAmparOpen.value = true;
+}
+async function saveLegacyAmpar() {
+    if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
+    const plans = legacyAmparRows.value.filter(p => legacyAmparSelected.value.includes(p.id)).map(({id,main,panel})=>({id,main,panel}));
+    const unit = legacyAmparUnit.value;
+    if (!plans.length) return;
+    if (!confirm('Terapkan '+plans.length+' varian dengan satuan asal '+unit+'? '+(unit==='cm'?'Angka lama dipertahankan sebagai cm (192 menjadi 192 cm).':'Angka lama dikonversi ke cm.')+' Data yang sudah benar, stok kain, potongan, SKU dan HPP lama tidak diubah.')) return;
+    const uid = currentUser.value.uid;
+    isSaving.value = true;
+    try {
+        const settingsRef = doc(db,'settings',uid);
+        const next = await runTransaction(db,async transaction=>{
+            const snapshot = await transaction.get(settingsRef);
+            const models = snapshot.data()?.modelProduk;
+            if (!Array.isArray(models)) throw new Error('Daftar model tidak tersedia.');
+            const updated = applyLegacyAmparPlan(models,plans,unit);
+            transaction.update(settingsRef,{modelProduk:updated});
+            return updated;
+        });
+        if (currentUser.value?.uid === uid) {
+            state.settings.modelProduk = next;
+            invalidateModuleCache('settings');
+            legacyAmparOpen.value=false;
+            alert(plans.length+' varian berhasil disesuaikan ke cm.');
+        }
+    } catch (error) { alert('Gagal menyesuaikan ampar: '+error.message); }
+    finally { isSaving.value=false; }
+}
 function openModelEdit(model) {
-    editAmparCm.value = verifiedAmpar(model.amparCm, model.yardPerModel) ?? '';
+    editAmparCm.value = verifiedAmpar(model.amparCm, model.yardPerModel) ?? legacyAmpar(model.amparCm,model.yardPerModel) ?? '';
     showModal('editModelProduk', JSON.parse(JSON.stringify(model)));
 }
 
@@ -13615,10 +13655,10 @@ function addModelProduk(seed = {}) {
         recipe: seed.combinationRecipe ? {...seed.combinationRecipe, pattern:''} : {pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'},
         sizes: [{
             ukuran: seed.ukuran || '',
-            amparCm: verifiedAmpar(seed.amparCm, seed.yardPerModel) ?? '',
+            amparCm: verifiedAmpar(seed.amparCm, seed.yardPerModel) ?? legacyAmpar(seed.amparCm,seed.yardPerModel) ?? '',
             hargaMaklun: seed.hargaMaklun ?? 0,
             hargaJahit: seed.hargaJahit ?? 0,
-            panelCm: verifiedAmpar(seed.combinationRecipe?.panelCm, seed.combinationRecipe?.panelYard) ?? ''
+            panelCm: verifiedAmpar(seed.combinationRecipe?.panelCm, seed.combinationRecipe?.panelYard) ?? legacyAmpar(seed.combinationRecipe?.panelCm,seed.combinationRecipe?.panelYard) ?? ''
         }]
     };
     showModal('bulkModelProduk');
@@ -22286,6 +22326,18 @@ SKU-BAJU-PUTIH-S"
     </div>
     
     <CombinationProduction mode="settings" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :models="state.settings.modelProduk || []" @changed="handleCombinationUpdated" />
+    <section v-if="legacyAmparCandidates.length || legacyAmparOpen" class="mb-4 border rounded-lg p-3 space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2"><div><strong class="text-sm">Sesuaikan Ampar Massal</strong><p class="text-xs text-slate-500">{{ legacyAmparCandidates.length }} varian masih menggunakan format lama.</p></div><button type="button" :disabled="isSaving || !isSubscriptionActive" @click="openLegacyAmpar" class="bg-indigo-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Sesuaikan Semua ke CM</button></div>
+        <div v-if="legacyAmparOpen" class="space-y-2 border-t pt-3">
+            <label class="block text-sm font-medium">Satuan angka yang dahulu kamu masukkan<select v-model="legacyAmparUnit" :disabled="isSaving" class="w-full border rounded p-2 mt-1"><option value="cm">CM — angka 192 berarti 192 cm (sesuai cara kerja saya)</option><option value="yard">Yard — konversikan angka lama menjadi cm</option></select></label>
+            <p class="text-xs text-slate-600">Centang semua varian yang menggunakan satuan asal yang sama. Jika ada satuan berbeda, proses terpisah. Angka yang sudah dikonfirmasi tidak diubah lagi.</p>
+            <div class="flex gap-3 text-xs"><button type="button" :disabled="isSaving" @click="legacyAmparSelected=legacyAmparRows.map(p=>p.id)" class="font-semibold text-indigo-600">Pilih semua</button><button type="button" :disabled="isSaving" @click="legacyAmparSelected=[]" class="text-slate-600">Kosongkan</button></div>
+            <div class="max-h-64 overflow-y-auto border rounded">
+                <label v-for="p in legacyAmparRows" :key="p.id" class="flex gap-2 items-center border-b p-2 text-xs"><input type="checkbox" v-model="legacyAmparSelected" :value="p.id" :disabled="isSaving"><span><strong>{{ p.name }} — {{ p.warna }} — {{ p.ukuran }}</strong><span v-if="p.main!==null" class="block">Utama: {{ Number((p.main*(legacyAmparUnit==='cm'?1:91.44)).toFixed(4)) }} cm</span><span v-if="p.panel!==null" class="block">Kombinasi: {{ Number((p.panel*(legacyAmparUnit==='cm'?1:91.44)).toFixed(4)) }} cm</span></span></label>
+            </div>
+            <div class="flex flex-wrap gap-2"><button type="button" :disabled="isSaving" @click="legacyAmparOpen=false" class="rounded px-3 py-2 bg-slate-200 text-sm">Batal</button><button type="button" :disabled="isSaving || !legacyAmparSelected.length || !isSubscriptionActive" @click="saveLegacyAmpar" class="bg-emerald-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Terapkan {{ legacyAmparSelected.length }} Varian</button></div>
+        </div>
+    </section>
     <div class="mb-4">
         <input type="text" v-model="uiState.pengaturanModelProdukSearch" placeholder="Cari nama model..." class="w-full p-2 border border-slate-300 rounded-md">
     </div>
@@ -22297,7 +22349,7 @@ SKU-BAJU-PUTIH-S"
                     <th class="p-2 font-medium">NAMA MODEL</th>
                     <th class="p-2 font-medium">WARNA</th>
                     <th class="p-2 font-medium">UKURAN</th>
-                    <th class="p-2 font-medium">YARD</th>
+                    <th class="p-2 font-medium">AMPAR (CM)</th>
                     <th class="p-2 font-medium">HARGA MAKLUN</th>
                     <th class="p-2 font-medium">HARGA JAHIT</th>
                     <th class="p-2 font-medium text-right">AKSI</th>
@@ -22311,7 +22363,7 @@ SKU-BAJU-PUTIH-S"
                     <td class="p-3 font-semibold text-slate-700">{{ model.namaModel }}</td>
                     <td class="p-3">{{ model.warna }}</td>
                     <td class="p-3">{{ model.ukuran }}</td>
-                    <td class="p-3"><template v-if="verifiedAmpar(model.amparCm,model.yardPerModel)!==null">{{ model.amparCm }} cm <small class="block text-slate-500">{{ Number(model.yardPerModel).toFixed(4) }} yard</small></template><span v-else class="text-amber-700">{{ model.yardPerModel || 0 }} yard (periksa satuan)</span><small v-if="model.combinationRecipe" class="block text-slate-500">Panel: {{ verifiedAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)??'Belum dikonfirmasi' }} {{ verifiedAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)!==null?'cm':'' }}</small></td>
+                    <td class="p-3"><template v-if="verifiedAmpar(model.amparCm,model.yardPerModel)!==null">{{ model.amparCm }} cm</template><span v-else class="text-amber-700">{{ legacyAmpar(model.amparCm,model.yardPerModel)??'—' }} <small> (belum disesuaikan)</small></span><small v-if="model.combinationRecipe" class="block text-slate-500">Panel: {{ verifiedAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)!==null ? model.combinationRecipe.panelCm+' cm' : (legacyAmpar(model.combinationRecipe.panelCm,model.combinationRecipe.panelYard)??'—')+' (belum disesuaikan)' }}</small></td>
                     <td class="p-3">{{ formatCurrency(model.hargaMaklun || 0) }}</td>
                     <td class="p-3">{{ formatCurrency(model.hargaJahit || 0) }}</td>
                     <td class="p-3 text-right space-x-4">
@@ -24510,7 +24562,7 @@ SKU-BAJU-PUTIH-S"
             <div class="p-4 bg-yellow-50 border border-yellow-300 rounded-lg">
                 <h4 class="font-semibold text-lg text-yellow-800">Ampar Kain (cm/pcs)</h4>
                 <p class="mt-1">
-                    Masukkan panjang ampar aktual per baju dalam cm. Sistem mengonversi ke yard dengan 1 yard = 91,44 cm. Data lama tidak dikonversi otomatis; periksa satuannya terlebih dahulu.
+                    Masukkan panjang ampar aktual per baju dalam cm. Sistem mengonversi ke yard dengan 1 yard = 91,44 cm. Gunakan Sesuaikan Ampar Massal untuk menerapkan satuan cm pada semua angka lama yang sebelumnya kamu masukkan dalam cm. Gudang Kain tetap mencatat yard.
                 </p>
                 <p class="mt-2 text-sm">
                     Kalkulasi **Target Qty** di dalam form "Buat Batch Produksi" dihitung secara otomatis berdasarkan rumus:
@@ -26377,11 +26429,11 @@ BAJU-PUTIH-M</pre>
                 <p class="text-xs text-slate-500 mb-2">Biaya berlaku untuk semua warna pada ukuran ini. Baris baru menyalin biaya baris sebelumnya.</p>
                 <div v-for="(row, index) in bulkModelForm.sizes" :key="index" class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 mb-2 border rounded-lg">
                     <label class="text-xs text-slate-600">Ukuran<input v-model="row.ukuran" type="text" maxlength="40" required :disabled="isSaving" placeholder="M" class="mt-1 w-full p-2 border rounded"></label>
-                    <label class="text-xs text-slate-600">Ampar utama (cm/pcs)<input v-model.number="row.amparCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"><span class="block mt-1">{{ cmToYard(row.amparCm)?.toFixed(4) ?? '—' }} yard/pcs</span></label>
+                    <label class="text-xs text-slate-600">Ampar utama (cm/pcs)<input v-model.number="row.amparCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Jahit (Rp)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <div v-if="bulkModelForm.combination" class="col-span-2 sm:col-span-4 rounded bg-indigo-50 px-2 py-2 text-xs text-indigo-800">Identitas potongan: <strong>{{ bulkPatternLabel(row) }}</strong><br>Stok kombinasi dipisahkan berdasarkan ukuran.</div>
-                    <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Ampar kombinasi (cm/set)<input v-model.number="row.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"><span class="block mt-1">{{ cmToYard(row.panelCm)?.toFixed(4) ?? '—' }} yard/set</span></label>
+                    <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Ampar kombinasi (cm/set)<input v-model.number="row.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
                 </div>
             </div>
@@ -26428,8 +26480,7 @@ BAJU-PUTIH-M</pre>
             <div>
                 <label class="block text-sm font-medium text-slate-700">Ampar kain utama (cm/pcs)</label>
                 <input type="number" min="0.000001" max="91440" step="any" v-model.number="editAmparCm" placeholder="Contoh: 171" :disabled="isSaving" class="mt-1 w-full p-2 border rounded-md">
-                <p class="text-xs text-slate-500 mt-1">Konversi: {{ cmToYard(editAmparCm)?.toFixed(4) ?? '—' }} yard/pcs.</p>
-                <p v-if="verifiedAmpar(uiState.modalData.amparCm,uiState.modalData.yardPerModel)===null" class="text-xs text-amber-700 mt-1">Data lama tercatat {{ uiState.modalData.yardPerModel ?? '—' }} yard. Isi ampar fisik dalam cm untuk konfirmasi; kosongkan jika belum yakin. Jangan salin angka yard tanpa memeriksa satuan.</p>
+                <p v-if="verifiedAmpar(uiState.modalData.amparCm,uiState.modalData.yardPerModel)===null" class="text-xs text-amber-700 mt-1">Pastikan angka ampar sudah dalam cm. Gunakan Sesuaikan Ampar Massal di daftar model agar tidak perlu mengedit satu per satu.</p>
                 <p v-if="uiState.modalData.combinationRecipe" class="text-xs text-indigo-700 mt-1">Untuk mengubah ampar utama dan panel seluruh warna pada ukuran ini sekaligus, gunakan Spesifikasi Model Kombinasi.</p>
             </div>
             <div>

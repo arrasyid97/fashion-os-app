@@ -3,7 +3,7 @@
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
-import { previewFifo, cmToYard, verifiedAmpar, amparTarget, cutEfficiency, lotStandardCost } from '../production-form.js';
+import { previewFifo, cmToYard, verifiedAmpar, amparTarget, cutEfficiency, lotStandardCost, legacyAmpar } from '../production-form.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
 const emit=defineEmits(['changed']);
@@ -155,7 +155,7 @@ watch(modelId,async mid=>{
         try{pattern=resolvePattern(m.namaModel,m.ukuran,allModels.value);}
         catch(e){patternConflict.value=e.message;pattern=r?.pattern||basePattern(m.namaModel);}
     }
-    recipeForm.value={...(r||{mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'}),pattern,mainCm:verifiedAmpar(m?.amparCm,m?.yardPerModel)??'',panelCm:verifiedAmpar(r?.panelCm,r?.panelYard)??''};
+    recipeForm.value={...(r||{mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream'}),pattern,mainCm:verifiedAmpar(m?.amparCm,m?.yardPerModel)??legacyAmpar(m?.amparCm,m?.yardPerModel)??'',panelCm:verifiedAmpar(r?.panelCm,r?.panelYard)??legacyAmpar(r?.panelCm,r?.panelYard)??''};
     pickedSources.value=[];productId.value='';products.value=[];
     if(mid&&props.mode==='production'){try{await loadProducts(mid)}catch(e){error.value=e.message}}
 });
@@ -296,9 +296,9 @@ function finish(){
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label v-for="f in [{key:'mainFabric',name:'Nama bahan utama',hint:'Golden Crush'},{key:'panelName',name:'Nama komponen',hint:'Panel tengah'},{key:'panelFabric',name:'Nama bahan kombinasi',hint:'Golden Crush'},{key:'panelColor',name:'Warna kombinasi',hint:'Cream'}]" :key="f.key" class="text-sm font-medium">{{ f.name }}<input v-model="recipeForm[f.key]" :placeholder="f.hint" maxlength="80" required :disabled="!canWrite" class="mt-1 w-full border p-2 rounded"></label>
-                <label class="text-sm font-medium">Ampar kain utama (cm/pcs)<input v-model.number="recipeForm.mainCm" type="number" min="0.000001" max="91440" step="any" required :disabled="!canWrite" placeholder="Contoh: 171" class="mt-1 w-full border p-2 rounded"><small class="block text-slate-500">{{ cmToYard(recipeForm.mainCm)?.toFixed(4)??'—' }} yard/pcs</small></label>
-                <label class="text-sm font-medium">Ampar kain kombinasi (cm/set)<input v-model.number="recipeForm.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="!canWrite" placeholder="Contoh: 70" class="mt-1 w-full border p-2 rounded"><small class="block text-slate-500">{{ cmToYard(recipeForm.panelCm)?.toFixed(4)??'—' }} yard/set</small></label>
-                <p v-if="selected.combinationRecipe&&(verifiedAmpar(selected.amparCm,selected.yardPerModel)===null||verifiedAmpar(selected.combinationRecipe.panelCm,selected.combinationRecipe.panelYard)===null)" class="sm:col-span-2 text-xs text-amber-700">Nilai lama: utama {{ selected.yardPerModel??'—' }} yard, panel {{ selected.combinationRecipe.panelYard??'—' }} yard. Masukkan ampar fisik yang benar dalam cm. Simpan menerapkan standar ke semua warna ukuran ini; tidak mengubah stok atau biaya historis.</p>
+                <label class="text-sm font-medium">Ampar kain utama (cm/pcs)<input v-model.number="recipeForm.mainCm" type="number" min="0.000001" max="91440" step="any" required :disabled="!canWrite" placeholder="Contoh: 171" class="mt-1 w-full border p-2 rounded"></label>
+                <label class="text-sm font-medium">Ampar kain kombinasi (cm/set)<input v-model.number="recipeForm.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="!canWrite" placeholder="Contoh: 70" class="mt-1 w-full border p-2 rounded"></label>
+                <p v-if="selected.combinationRecipe&&(verifiedAmpar(selected.amparCm,selected.yardPerModel)===null||verifiedAmpar(selected.combinationRecipe.panelCm,selected.combinationRecipe.panelYard)===null)" class="sm:col-span-2 text-xs text-amber-700">Pastikan angka ampar utama dan panel dalam cm. Gunakan Sesuaikan Ampar Massal untuk menyesuaikan data lama sekaligus. Simpan menerapkan standar ke semua warna ukuran ini; tidak mengubah stok atau biaya historis.</p>
             </div>
             <button type="submit" :disabled="!canWrite" class="bg-indigo-600 text-white rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Simpan Spesifikasi</button>
         </form>
@@ -337,7 +337,7 @@ function finish(){
             <div class="border rounded-lg p-3 space-y-2" v-if="ready">
                 <h4 class="font-bold">Tambah sumber pemotongan</h4>
                 <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
-                <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set <span v-if="selectedCutCm!==null">({{ cmToYard(selectedCutCm).toFixed(4) }} yard/set)</span>. Pilih sumber dan masukkan yard serta hasil aktual.</p>
+                <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih sumber dan masukkan yard serta hasil aktual.</p>
                 <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Model Kombinasi. Pencatatan aktual tetap dapat dilakukan.</p>
                 <div class="flex flex-wrap gap-3 text-sm">
                     <button type="button" :disabled="!canWrite" @click="selectAllSources" class="font-semibold text-indigo-600">Pilih semua yang tersedia</button>

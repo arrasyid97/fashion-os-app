@@ -63,3 +63,39 @@ export function lotStandardCost(lots,plan,cm){
     }
     return {cost,qty,actualYard,actualCm:actualYard*91.44/qty,standardYard:qty*y};
 }
+
+export function legacyAmpar(cm,stored){
+    if(cm!==undefined&&cm!==null&&cm!=='')return null;
+    if(stored===undefined||stored===null||stored===''||typeof stored==='boolean')return null;
+    const n=Number(stored);
+    return Number.isFinite(n)&&n>0&&n<=91440?n:null;
+}
+
+export function legacyModelPlan(model){
+    return {id:model.id,main:legacyAmpar(model.amparCm,model.yardPerModel),panel:legacyAmpar(model.combinationRecipe?.panelCm,model.combinationRecipe?.panelYard)};
+}
+
+export function applyLegacyAmparPlan(models,plans,unit){
+    if(!['cm','yard'].includes(unit))throw Error('Pilih satuan data asal.');
+    const byId=new Map(plans.map(p=>[p.id,p]));
+    if(byId.size!==plans.length||plans.some(p=>!models.some(m=>m.id===p.id)))throw Error('Daftar model berubah. Buka ulang koreksi.');
+    return models.map(m=>{
+        const p=byId.get(m.id);
+        if(!p)return m;
+        const current=legacyModelPlan(m);
+        if(current.main!==p.main||current.panel!==p.panel)throw Error('Data '+m.namaModel+' berubah. Buka ulang koreksi.');
+        const cm=v=>unit==='cm'?v:v*91.44;
+        const result={...m};
+        if(p.main!==null){
+            const n=cm(p.main);
+            if(n>91440)throw Error('Ampar utama melebihi batas. Periksa satuan data asal.');
+            result.amparCm=n;result.yardPerModel=cmToYard(n);
+        }
+        if(p.panel!==null){
+            const n=cm(p.panel);
+            if(n>91440)throw Error('Ampar panel melebihi batas. Periksa satuan data asal.');
+            result.combinationRecipe={...m.combinationRecipe,panelCm:n,panelYard:cmToYard(n)};
+        }
+        return result;
+    });
+}
