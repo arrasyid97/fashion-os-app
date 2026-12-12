@@ -160,6 +160,21 @@ function rollBalanceKind(stock){
     return remaining<initial-0.000001?'used':'full';
 }
 
+function requireDeleteConfirmation(input){
+    if(input.confirmFirst!==true||input.confirmFinal!==true)fail(400,'Penghapusan membutuhkan dua konfirmasi.');
+}
+function planBatchDeletion(batch,input){
+    requireDeleteConfirmation(input);
+    if(batch.archived===true)fail(409,'Batch sudah dihapus dari daftar. Muat ulang.');
+    if(input.expectedStatus!==batch.status)fail(409,'Status batch berubah. Muat ulang sebelum menghapus.');
+    if(!['reserved','finished','cancelled'].includes(batch.status))fail(409,'Status batch tidak mendukung penghapusan.');
+    if(batch.status==='reserved'){
+        if(input.confirmUnsewn!==true)fail(400,'Pastikan batch belum dijahit dan seluruh potongan masih utuh.');
+        if(batch.repairs?.length)fail(409,'Batch dengan catatan perbaikan tidak dapat dihapus otomatis. Selesaikan melalui QC.');
+        return 'cancel-and-archive';
+    }
+    return 'archive-only';
+}
 async function combinationOperation({db,userId,input,now=new Date()}) {
     const root=db.collection('combination_production').doc(userId);
     const lots=root.collection('lots'), batches=root.collection('batches'), ops=root.collection('operations');
@@ -181,7 +196,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -342,6 +357,35 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const materialCost=number(b.materialCost+record.cost,0,1000000000000,true);
             tx.update(ref,{repairs:[...prior,record],repairCost:number((b.repairCost||0)+record.cost,0,1000000000000,true),materialCost,repairCostUnverified:prior.some(r=>r.costUnverified===true)||record.costUnverified===true||b.repairCostUnverified===true});
             result={changed:input.source==='warehouse'?'fabric':'batch',batchId:b.id,repairId:opId};
+        }else if(action==='deleteBatch'||action==='restoreBatchHistory'){
+            const ref=batches.doc(id(input.batchId));
+            const b=owned(await tx.get(ref),userId,'Batch kombinasi tidak ditemukan.');
+            if(action==='restoreBatchHistory'){
+                if(b.archived!==true||!['finished','cancelled'].includes(b.status))fail(409,'Batch tidak tersedia dalam arsip.');
+                tx.update(ref,{archived:false,restoredMs:now.getTime()});
+                result={changed:'batch',batchId:b.id,restored:true};
+            }else{
+                const mode=planBatchDeletion(b,input);
+                if(mode==='cancel-and-archive'){
+                    // Aggregate all allocations by lot before restoring; preserve FIFO and original cost.
+                    const byLot=new Map();
+                    for(const a of b.allocations){
+                        const lid=id(a.lotId),prior=byLot.get(lid)||{qty:0,cost:0};
+                        byLot.set(lid,{qty:prior.qty+number(a.qty,1,1000000,true),cost:prior.cost+number(a.cost,0,1000000000000,true)});
+                    }
+                    const entries=[...byLot.entries()];
+                    const snaps=await Promise.all(entries.map(([lid])=>tx.get(lots.doc(lid))));
+                    const restored=entries.map(([,a],i)=>{
+                        const l=owned(snaps[i],userId,'Lot potongan tidak ditemukan.');
+                        if(l.voided||l.remaining+a.qty>l.qty||l.costRemaining+a.cost>l.cost)fail(409,'Saldo lot tidak konsisten. Penghapusan dibatalkan.');
+                        return {ref:snaps[i].ref,remaining:l.remaining+a.qty,costRemaining:l.costRemaining+a.cost};
+                    });
+                    restored.forEach(({ref,...fields})=>tx.update(ref,{...fields,active:true}));
+                }
+                tx.update(ref,{archived:true,archivedMs:now.getTime(),archiveOperationId:opId,archiveReason:mode,...(mode==='cancel-and-archive'?{status:'cancelled',closedMs:now.getTime()}: {})});
+                tx.set(root.collection('deletions').doc(opId),{userId,kind:'batch',batchId:b.id,previousStatus:b.status,mode,createdMs:now.getTime()});
+                result={changed:'batch',batchId:b.id,archived:true};
+            }
         }else if(action==='finish'||action==='cancel'){
             const ref=batches.doc(id(input.batchId));
             const b=owned(await tx.get(ref),userId,'Batch kombinasi tidak ditemukan.');
@@ -371,17 +415,22 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,closedMs:now.getTime()});
                 result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
             }
-        }else if(action==='correctCut'){
+        }else if(action==='correctCut'||action==='deleteCut'){
+            if(action==='deleteCut'){
+                requireDeleteConfirmation(input);
+                if(input.confirmUncut!==true)fail(400,'Pastikan kain belum benar-benar dipotong.');
+            }
+            const correctionInput=action==='deleteCut'?{...input,mode:'void'}:input;
             const ref=lots.doc(id(input.lotId));
             const lot=owned(await tx.get(ref),userId,'Lot potongan tidak ditemukan.');
             let stockSnap=null,stock=null;
-            const desiredYard=input.mode==='void'?0:yard(input.yard);
+            const desiredYard=correctionInput.mode==='void'?0:yard(correctionInput.yard);
             if(desiredYard!==yard(lot.yard)){
                 stockSnap=await tx.get(db.collection('fabric_stock').doc(id(lot.sourceId)));
                 stock=owned(stockSnap,userId,'Sumber kain tidak ditemukan.');
             }
-            const p=planCutCorrection(lot,stock,input);
-            const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:input.mode,before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:p.nextQty,yard:p.nextYard,cost:p.nextCost},createdMs:now.getTime()};
+            const p=planCutCorrection(lot,stock,correctionInput);
+            const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:correctionInput.mode,before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:p.nextQty,yard:p.nextYard,cost:p.nextCost},createdMs:now.getTime()};
             if(p.nextStock!==null){
                 tx.update(stockSnap.ref,{sisaYard:p.nextStock});
                 tx.set(db.collection('fabric_movements').doc(),{userId,fabricId:lot.sourceId,purchaseId:lot.sourcePurchaseId,kodeKain:lot.sourceCode,namaKain:lot.fabric,warna:lot.color,tanggalPotong:now,yardPotong:p.deltaYard,nilaiDialihkan:p.deltaCost,tujuanProduksi:'Koreksi hasil potong',catatan:p.reason,source:'combination_production',combinationLotId:lot.id,correctionId:opId,dibuatPada:now});
@@ -408,4 +457,4 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         return result;
     });
 }
-module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput,cutOutput,bagRepairDetails,rollBalanceKind};
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput,cutOutput,bagRepairDetails,rollBalanceKind,requireDeleteConfirmation,planBatchDeletion};

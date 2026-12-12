@@ -18,7 +18,7 @@ const bulkProducts=ref({}),bulkProductChoice=ref({}),bulkLoading=ref(false),bulk
 let bulkRequestVersion=0;
 const cutBasis=90,repairForm=ref(null),batchSearch=ref('');
 const basisLabel=n=>Number(n).toLocaleString('id-ID',{maximumFractionDigits:2});
-const correctionPart=ref(''),correctionForm=ref(null);
+const correctionPart=ref(''),correctionForm=ref(null),showArchivedBatches=ref(false);
 const rowModel=row=>data.value.models.find(m=>m.id===row.modelId);
 const rowFabric=row=>data.value.fabric.find(f=>f.id===row.fabricId);
 const rowTitle=row=>{const m=rowModel(row);return m?[m.namaModel,m.warna,m.ukuran].join(' — '):'Model tidak tersedia';};
@@ -177,12 +177,36 @@ function editCutLot(l){
     if(!canWrite.value||!correctionAllowed(l))return;
     correctionForm.value={lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,mode:'edit',qty:l.qty,yard:l.yard,reason:'',confirmUncut:false};
 }
+async function confirmDelete(body,first,second){
+    if(!canWrite.value||!window.confirm('PERINGATAN 1/2\n\n'+first))return;
+    await write({...body,confirmFirst:true,confirmFinal:true},'PERINGATAN 2/2 — KONFIRMASI TERAKHIR\n\n'+second);
+}
+function deleteCutLot(l){
+    if(!canWrite.value||!correctionAllowed(l))return;
+    const title=[l.model,l.component,l.color,l.size].join(' — ');
+    return confirmDelete({action:'deleteCut',lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,reason:'Hapus catatan salah input: kain belum dipotong',confirmUncut:true},
+        'Hapus '+title+' ('+l.qty+' set)? Hanya untuk catatan salah input ketika kain sebenarnya BELUM dipotong.',
+        'Pastikan kain memang masih utuh. '+basisLabel(l.yard)+' yard dan modal '+money(l.cost)+' akan dikembalikan ke Gudang Kain. Catatan dihapus dari stok aktif. Lanjutkan penghapusan?');
+}
+function deleteBatch(b){
+    if(!canWrite.value||b.archived||b.status==='reserved'&&b.repairs?.length)return;
+    const title=[b.model,b.color,b.size].join(' — ');
+    const active=b.status==='reserved';
+    return confirmDelete({action:'deleteBatch',batchId:b.id,expectedStatus:b.status,...(active?{confirmUnsewn:true}:{})},
+        'Hapus batch '+title+' ('+b.qty+' pcs)? '+(active?'Hanya jika belum dijahit dan semua potongan utuh.':'Batch akan disembunyikan dari riwayat aktif.'),
+        active?'Pastikan seluruh potongan belum dijahit dan masih utuh. Sistem akan membatalkan batch, mengembalikan semua stok potongan dan modal, lalu mengarsipkan catatan. Lanjutkan?':'Catatan akan diarsipkan. Stok barang jadi, transaksi dan HPP yang sudah tercatat tidak akan dibatalkan. Lanjutkan?');
+}
+function restoreBatchHistory(b){
+    if(!canWrite.value||!b.archived)return;
+    return write({action:'restoreBatchHistory',batchId:b.id},'Tampilkan kembali batch ini dalam riwayat? Stok dan modal tidak berubah.');
+}
 function saveCorrection(){
     const f=correctionForm.value;
     if(!f||!correctionAllowed(correctionLot.value)||!String(f.reason).trim())return;
     if(f.mode==='void'&&!f.confirmUncut)return;
     if(f.mode==='edit'&&(!Number.isSafeInteger(Number(f.qty))||Number(f.qty)<1||!(Number(f.yard)>0)))return;
-    write({action:'correctCut',...f},f.mode==='void'?'Batalkan catatan ini? Pastikan kain sebenarnya belum dipotong. Saldo yard dan modal dikembalikan.':'Simpan koreksi berdasarkan hasil fisik sebenarnya? Jumlah potongan, saldo yard dan modal akan disesuaikan. Riwayat sebelum dan sesudah disimpan.');
+    if(f.mode==='void')return confirmDelete({action:'deleteCut',...f},'Hapus catatan pemotongan ini? Hanya jika kain sebenarnya belum dipotong.','Pastikan kain masih utuh. Saldo yard dan modal dikembalikan. Lanjutkan penghapusan?');
+    write({action:'correctCut',...f},'Simpan koreksi berdasarkan hasil fisik sebenarnya? Jumlah potongan, saldo yard dan modal akan disesuaikan. Riwayat sebelum dan sesudah disimpan.');
 }
 const mainPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'main')),batchQty.value):null);
 const panelPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'panel')),batchQty.value):null);
@@ -225,7 +249,9 @@ const filteredActiveBatches=computed(()=>{
     const tokens=normalize(batchSearch.value).split(/\s+/).filter(Boolean);
     return activeBatches.value.filter(b=>b.id===repairForm.value?.batchId||b.id===qc.value?.batchId||tokens.every(t=>normalize([b.model,b.color,b.size,b.worker].join(' ')).includes(t)));
 });
-const history=computed(()=>data.value.batches.filter(b=>b.status!=='reserved'));
+const history=computed(()=>data.value.batches.filter(b=>b.status!=='reserved'&&b.archived!==true));
+const archivedHistory=computed(()=>data.value.batches.filter(b=>b.archived===true));
+const visibleHistory=computed(()=>showArchivedBatches.value?archivedHistory.value:history.value);
 const lotValue=computed(()=>data.value.lots.reduce((n,l)=>n+Number(l.costRemaining||0),0));
 const canWrite=computed(()=>props.subscriptionActive&&!busy.value&&!pending.value);
 async function request(body){
@@ -291,7 +317,7 @@ watch(modelId,async mid=>{
 });
 watch(role,()=>{pickedSources.value=[]});
 watch(tab,()=>{resetBulkProducts();});
-watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';});
+watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -315,7 +341,9 @@ async function retry(){
         if(body.action==='reserve'||body.action==='reserveMany'){batchQty.value='';batchRows.value=[];clearBulk();tab.value='batches';if(body.action==='reserveMany')notice.value='Berhasil membuat '+result.rows+' batch varian dalam satu sesi jahit.';}
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
         if(body.action==='repair'){repairForm.value=null;qc.value=null;notice.value='Pemakaian kain pengganti tersimpan. '+(body.source==='bag'&&body.bagCostStatus==='unknown'?'Modal belum terverifikasi.':'Ringkasan modal diperbarui.');}
-        if(body.action==='correctCut'){correctionForm.value=null;notice.value='Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
+        if(body.action==='correctCut'||body.action==='deleteCut'){correctionForm.value=null;notice.value=body.action==='deleteCut'?'Catatan potongan dihapus. Saldo kain dan modal dikembalikan sesuai catatan.':'Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
+        if(body.action==='deleteBatch'){qc.value=null;repairForm.value=null;notice.value=body.expectedStatus==='reserved'?'Batch dibatalkan dan dihapus dari daftar. Stok potongan dan modal dikembalikan.':'Batch dihapus dari riwayat aktif. Catatan arsip dan saldo historis tetap tersimpan.';}
+        if(body.action==='restoreBatchHistory')notice.value='Batch ditampilkan kembali dalam riwayat.';
         emit('changed',result);
         try{await load();if(modelId.value&&props.mode==='production')await loadProducts(modelId.value);}catch(e){error.value='Data sudah tersimpan, tetapi daftar belum berhasil dimuat: '+e.message;}
     }catch(e){
@@ -629,7 +657,7 @@ function finish(){
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="production-entry-card text-sm flex flex-wrap justify-between gap-2">
                 <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
-                <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
+                <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><button type="button" :disabled="!canWrite||!correctionAllowed(l)" :title="correctionAllowed(l)?'Hapus catatan salah input':'Potongan sudah digunakan atau dialokasikan'" class="ml-3 text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteCutLot(l)">Hapus</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>
         <div v-if="mode==='production'&&tab==='batches'" class="space-y-3">
@@ -640,7 +668,7 @@ function finish(){
                 <p v-if="b.repairs?.length" class="text-xs text-amber-700">{{ b.repairs.length }} catatan perbaikan · tambahan modal tercatat {{ money(b.repairCost) }}</p><p v-if="unverifiedRepair(b)" class="text-xs text-amber-800 font-semibold">Ada kain karung dengan modal belum terverifikasi.</p>
                 <details v-if="b.repairs?.length"><summary class="text-indigo-600 cursor-pointer">Riwayat kain pengganti</summary><p v-for="r in b.repairs" :key="r.id">{{ r.part }} · {{ r.affected }} pcs terdampak · {{ repairSourceLabel(r) }} · {{ r.totalCm!=null?r.totalCm+' cm':'Panjang tidak dicatat' }} · {{ r.costUnverified?'Modal belum terverifikasi':money(r.cost) }} — {{ r.reason }}</p></details>
                 <details><summary class="text-indigo-600 cursor-pointer">Sumber potongan</summary><p v-for="a in b.allocations" :key="a.lotId">{{ a.role==='main'?'Utama':'Kombinasi' }} · {{ a.sourceCode }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
-                <div class="flex flex-wrap gap-2"><button type="button" :disabled="!canWrite" class="bg-indigo-600 text-white rounded px-3 py-2" @click="openQc(b)">Terima Setoran &amp; QC</button><button type="button" :disabled="!canWrite" class="text-indigo-600 px-2 font-semibold" @click="openRepair(b)">+ Catat kain pengganti</button><button type="button" :disabled="!canWrite||!!b.repairs?.length" class="text-red-600 px-2" @click="write({action:'cancel',batchId:b.id},'Batalkan batch hanya jika belum dijahit dan seluruh potongan masih utuh. Kembalikan semua potongan?')">Batalkan Batch</button></div>
+                <div class="flex flex-wrap gap-2"><button type="button" :disabled="!canWrite" class="bg-indigo-600 text-white rounded px-3 py-2" @click="openQc(b)">Terima Setoran &amp; QC</button><button type="button" :disabled="!canWrite" class="text-indigo-600 px-2 font-semibold" @click="openRepair(b)">+ Catat kain pengganti</button><button type="button" :disabled="!canWrite||!!b.repairs?.length" class="text-red-600 px-2" @click="confirmDelete({action:'cancel',batchId:b.id},'Batalkan batch hanya jika belum dijahit dan seluruh potongan masih utuh.','Kembalikan semua potongan dan modal? Batch akan masuk riwayat Dibatalkan.')">Batalkan Batch</button><button type="button" :disabled="!canWrite||!!b.repairs?.length" class="text-red-600 font-semibold px-2 disabled:text-slate-400" @click="deleteBatch(b)">Hapus Batch</button></div>
             <form v-if="repairForm&&repairBatch&&repairForm.batchId===b.id" @submit.prevent="saveRepair" class="border border-indigo-200 rounded-xl p-3 sm:p-4 space-y-4 bg-white">
                 <div class="flex justify-between items-start gap-2"><div><h4 class="font-bold text-base">Catat kain pengganti</h4><p class="text-xs text-slate-500">Batch {{ b.model }} · {{ b.color }} · {{ b.size }} · {{ b.worker }}</p></div><button type="button" :disabled="busy||!!pending" @click="repairForm=null" class="text-slate-500">Tutup</button></div>
                 <div class="grid sm:grid-cols-3 gap-2">
@@ -688,9 +716,11 @@ function finish(){
                 <div class="flex gap-2"><button type="button" :disabled="busy||!!pending" class="text-slate-600" @click="qc=null">Batal</button><button type="submit" :disabled="!canWrite" class="bg-emerald-600 text-white rounded px-3 py-2">Konfirmasi &amp; Masuk Inventaris</button></div>
             </form>
             </article>
-            <h4 class="font-bold">Riwayat batch terbaru (maksimal 60 terbaru + batch aktif)</h4>
-            <p v-if="!history.length" class="text-sm text-slate-500">Belum ada riwayat.</p>
-            <article v-for="b in history" :key="b.id" class="border rounded-lg p-3 text-sm">
+            <div class="flex flex-wrap justify-between items-center gap-2"><h4 class="font-bold">{{ showArchivedBatches?'Arsip batch yang dihapus':'Riwayat batch terbaru' }} <span class="text-xs text-slate-500 font-normal">({{ visibleHistory.length }} catatan)</span></h4><button type="button" @click="showArchivedBatches=!showArchivedBatches" class="text-indigo-600 font-semibold text-xs">{{ showArchivedBatches?'Kembali ke riwayat':'Lihat arsip ('+archivedHistory.length+')' }}</button></div>
+            <p class="text-xs text-slate-500">Maksimal 60 batch terbaru + batch aktif. Menghapus riwayat tidak membatalkan stok atau HPP.</p>
+            <p v-if="!visibleHistory.length" class="text-sm text-slate-500">{{ showArchivedBatches?'Belum ada arsip.':'Belum ada riwayat.' }}</p>
+            <article v-for="b in visibleHistory" :key="b.id" class="production-entry-card text-sm space-y-1">
+                <div class="flex justify-end"><button v-if="!b.archived" type="button" :disabled="!canWrite" class="text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteBatch(b)">Hapus</button><button v-else type="button" :disabled="!canWrite" class="text-xs font-semibold text-indigo-600 disabled:text-slate-400" @click="restoreBatchHistory(b)">Tampilkan kembali</button></div>
                 <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ new Date(b.createdMs).toLocaleDateString('id-ID') }} · {{ b.status==='finished'?'Selesai':'Dibatalkan' }}</p>
                 <template v-if="b.status==='finished'"><p>Lolos {{ b.good }} pcs · tidak lolos {{ b.reject }} pcs · Total modal {{ money(b.totalCost) }}</p><p v-if="b.repairs?.length">Perbaikan {{ b.repairs.length }} catatan · tambahan modal kain {{ money(b.repairCost) }}</p><p v-if="b.processCostVersion===1">Jasa {{ money(b.labor) }} · cutting {{ money(b.cuttingCost) }} · proses lainnya {{ money(b.otherProcessCost) }}</p><p class="font-bold">{{ unverifiedRepair(b)?'HPP tercatat (biaya belum terverifikasi)':'HPP aktual' }}: {{ b.hpp===null?'Tidak ada produk lolos QC':money(b.hpp)+'/pcs' }}</p></template>
                 <details v-if="b.repairs?.length"><summary class="text-indigo-600 cursor-pointer">Riwayat kain pengganti</summary><p v-for="r in b.repairs" :key="r.id">{{ r.part }} · {{ r.affected }} pcs · {{ repairSourceLabel(r) }} · {{ r.costUnverified?'Modal belum terverifikasi':money(r.cost) }} — {{ r.reason }}</p></details>

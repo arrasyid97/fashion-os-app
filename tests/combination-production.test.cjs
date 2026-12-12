@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {recipe,componentKey,allocateLots,calcCutCost,qcCost,cutOutput,planMassCuts,bagRepairDetails,rollBalanceKind}=require('../server/combination-production.cjs');
+const {recipe,componentKey,allocateLots,calcCutCost,qcCost,cutOutput,planMassCuts,bagRepairDetails,rollBalanceKind,planCutCorrection,planBatchDeletion,requireDeleteConfirmation}=require('../server/combination-production.cjs');
 const r={pattern:'SALFA-V1',mainFabric:'Golden Crush',panelName:'Panel tengah',panelFabric:'Golden Crush',panelColor:'Cream',panelYard:0.6};
 const black={id:'M1',namaModel:'Salfa',warna:'Hitam',ukuran:'M',combinationRecipe:r};
 const mah={...black,id:'M2',warna:'Mahogany'};
@@ -48,4 +48,29 @@ test('actual output, estimate and discrepancy use 90 cm per yard',()=>{
     const plan=planMassCuts([row],[black],new Map([['F1',stock]]));
     assert.equal(plan.remaining.get('F1'),1.5);assert.equal(plan.planned[0].measurement.delta,-1);assert.equal(plan.planned[0].cost,285000);
     assert.throws(()=>planMassCuts([{...row,qty:21}],[black],new Map([['F1',stock]])),/melebihi saldo/);
+});
+
+test('deletion requires two affirmative confirmations',()=>{
+    assert.throws(()=>requireDeleteConfirmation({confirmFirst:true}),/dua konfirmasi/);
+    assert.throws(()=>requireDeleteConfirmation({confirmFinal:true}),/dua konfirmasi/);
+    assert.doesNotThrow(()=>requireDeleteConfirmation({confirmFirst:true,confirmFinal:true}));
+});
+test('batch removal preserves finished records and only cancels intact unsewn reserved batches',()=>{
+    const yes={confirmFirst:true,confirmFinal:true};
+    assert.equal(planBatchDeletion({status:'finished'},{...yes,expectedStatus:'finished'}),'archive-only');
+    assert.equal(planBatchDeletion({status:'cancelled'},{...yes,expectedStatus:'cancelled'}),'archive-only');
+    assert.equal(planBatchDeletion({status:'reserved'},{...yes,expectedStatus:'reserved',confirmUnsewn:true}),'cancel-and-archive');
+    assert.throws(()=>planBatchDeletion({status:'reserved',repairs:[{}]},{...yes,expectedStatus:'reserved',confirmUnsewn:true}),/perbaikan/);
+    assert.throws(()=>planBatchDeletion({status:'reserved'},{...yes,expectedStatus:'reserved'}),/belum dijahit/);
+    assert.throws(()=>planBatchDeletion({status:'finished'},{...yes,expectedStatus:'reserved'}),/berubah/);
+    assert.throws(()=>planBatchDeletion({status:'finished',archived:true},{...yes,expectedStatus:'finished'}),/sudah dihapus/);
+});
+test('cut deletion uses correction rules and cannot return physically cut or allocated material',()=>{
+    const l={qty:20,remaining:20,yard:30,cost:300000,costRemaining:300000,correctionVersion:0};
+    const stock={sisaYard:10,jumlahBeliYard:40};
+    const input={mode:'void',expectedVersion:0,expectedQty:20,expectedYard:30,reason:'Salah input',confirmUncut:true};
+    const p=planCutCorrection(l,stock,input);
+    assert.equal(p.nextStock,40);assert.equal(p.nextQty,0);assert.equal(p.deltaCost,-300000);
+    assert.throws(()=>planCutCorrection(l,stock,{...input,confirmUncut:false}),/belum dipotong/);
+    assert.throws(()=>planCutCorrection({...l,remaining:19},stock,input),/digunakan atau dialokasikan/);
 });
