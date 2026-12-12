@@ -184,6 +184,11 @@ async function confirmDelete(body,first,second){
 function deleteCutLot(l){
     if(!canWrite.value||!correctionAllowed(l))return;
     const title=[l.model,l.component,l.color,l.size].join(' — ');
+    if(l.sourceMissing===true){
+        return confirmDelete({action:'deleteCut',lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,reason:'Hapus catatan salah input dengan sumber kain tidak ditemukan; perlu rekonsiliasi modal',confirmUncut:true,confirmMissingSource:true},
+            'Hapus '+title+' ('+l.qty+' set)? Gulungan asal '+l.sourceCode+' tidak ditemukan. Hanya lanjutkan jika catatan potongan ini memang salah dan tidak mewakili potongan fisik.',
+            'Konfirmasi terakhir: '+basisLabel(l.yard)+' yard dan '+money(l.cost)+' TIDAK dikembalikan ke gudang. Modal asal tetap tercatat untuk pemeriksaan. Catatan hilang dari stok aktif. Lanjutkan?');
+    }
     return confirmDelete({action:'deleteCut',lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,reason:'Hapus catatan salah input: kain belum dipotong',confirmUncut:true},
         'Hapus '+title+' ('+l.qty+' set)? Hanya untuk catatan salah input ketika kain sebenarnya BELUM dipotong.',
         'Pastikan kain memang masih utuh. '+basisLabel(l.yard)+' yard dan modal '+money(l.cost)+' akan dikembalikan ke Gudang Kain. Catatan dihapus dari stok aktif. Lanjutkan penghapusan?');
@@ -205,6 +210,7 @@ function saveCorrection(){
     if(!f||!correctionAllowed(correctionLot.value)||!String(f.reason).trim())return;
     if(f.mode==='void'&&!f.confirmUncut)return;
     if(f.mode==='edit'&&(!Number.isSafeInteger(Number(f.qty))||Number(f.qty)<1||!(Number(f.yard)>0)))return;
+    if(f.mode==='void'&&correctionLot.value.sourceMissing===true)return deleteCutLot(correctionLot.value);
     if(f.mode==='void')return confirmDelete({action:'deleteCut',...f},'Hapus catatan pemotongan ini? Hanya jika kain sebenarnya belum dipotong.','Pastikan kain masih utuh. Saldo yard dan modal dikembalikan. Lanjutkan penghapusan?');
     write({action:'correctCut',...f},'Simpan koreksi berdasarkan hasil fisik sebenarnya? Jumlah potongan, saldo yard dan modal akan disesuaikan. Riwayat sebelum dan sesudah disimpan.');
 }
@@ -341,7 +347,7 @@ async function retry(){
         if(body.action==='reserve'||body.action==='reserveMany'){batchQty.value='';batchRows.value=[];clearBulk();tab.value='batches';if(body.action==='reserveMany')notice.value='Berhasil membuat '+result.rows+' batch varian dalam satu sesi jahit.';}
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
         if(body.action==='repair'){repairForm.value=null;qc.value=null;notice.value='Pemakaian kain pengganti tersimpan. '+(body.source==='bag'&&body.bagCostStatus==='unknown'?'Modal belum terverifikasi.':'Ringkasan modal diperbarui.');}
-        if(body.action==='correctCut'||body.action==='deleteCut'){correctionForm.value=null;notice.value=body.action==='deleteCut'?'Catatan potongan dihapus. Saldo kain dan modal dikembalikan sesuai catatan.':'Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
+        if(body.action==='correctCut'||body.action==='deleteCut'){correctionForm.value=null;notice.value=body.action==='deleteCut'?(result.warehouseRestored===false?'Catatan potongan dihapus dari stok aktif. Sumber kain tidak ditemukan; tidak ada pengembalian yard atau modal. Riwayat dan nilai asal disimpan untuk rekonsiliasi.':'Catatan potongan dihapus. Saldo kain dan modal dikembalikan sesuai catatan.'):'Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
         if(body.action==='deleteBatch'){qc.value=null;repairForm.value=null;notice.value=body.expectedStatus==='reserved'?'Batch dibatalkan dan dihapus dari daftar. Stok potongan dan modal dikembalikan.':'Batch dihapus dari riwayat aktif. Catatan arsip dan saldo historis tetap tersimpan.';}
         if(body.action==='restoreBatchHistory')notice.value='Batch ditampilkan kembali dalam riwayat.';
         emit('changed',result);
@@ -656,7 +662,7 @@ function finish(){
             <p class="text-xs text-slate-500">Setiap lot membawa biaya dan sumber gulungan sendiri. Lot dengan saldo nol disembunyikan.</p>
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="production-entry-card text-sm flex flex-wrap justify-between gap-2">
-                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
+                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.sourceMissing" class="text-xs text-amber-700 mt-1">Sumber kain tidak ditemukan. Hapus hanya jika catatan salah; yard dan modal tidak dapat dikembalikan.</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
                 <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><button type="button" :disabled="!canWrite||!correctionAllowed(l)" :title="correctionAllowed(l)?'Hapus catatan salah input':'Potongan sudah digunakan atau dialokasikan'" class="ml-3 text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteCutLot(l)">Hapus</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>

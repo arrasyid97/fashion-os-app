@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {recipe,componentKey,allocateLots,calcCutCost,qcCost,cutOutput,planMassCuts,bagRepairDetails,rollBalanceKind,planCutCorrection,planBatchDeletion,requireDeleteConfirmation}=require('../server/combination-production.cjs');
+const {recipe,componentKey,allocateLots,calcCutCost,qcCost,cutOutput,planMassCuts,bagRepairDetails,rollBalanceKind,planCutCorrection,planBatchDeletion,requireDeleteConfirmation,planMissingSourceDeletion}=require('../server/combination-production.cjs');
 const r={pattern:'SALFA-V1',mainFabric:'Golden Crush',panelName:'Panel tengah',panelFabric:'Golden Crush',panelColor:'Cream',panelYard:0.6};
 const black={id:'M1',namaModel:'Salfa',warna:'Hitam',ukuran:'M',combinationRecipe:r};
 const mah={...black,id:'M2',warna:'Mahogany'};
@@ -73,4 +73,13 @@ test('cut deletion uses correction rules and cannot return physically cut or all
     assert.equal(p.nextStock,40);assert.equal(p.nextQty,0);assert.equal(p.deltaCost,-300000);
     assert.throws(()=>planCutCorrection(l,stock,{...input,confirmUncut:false}),/belum dipotong/);
     assert.throws(()=>planCutCorrection({...l,remaining:19},stock,input),/digunakan atau dialokasikan/);
+});
+
+test('missing source deletion preserves original yard and cost for reconciliation without warehouse return',()=>{
+    const lot={qty:20,remaining:20,yard:60,cost:1200000,costRemaining:1200000,correctionVersion:0};
+    const input={confirmFirst:true,confirmFinal:true,confirmUncut:true,confirmMissingSource:true,expectedVersion:0,expectedQty:20,expectedYard:60,reason:'Salah input'};
+    assert.deepEqual(planMissingSourceDeletion(lot,input),{reason:'Salah input',unreconciledYard:60,unreconciledCost:1200000,qty:0});
+    assert.throws(()=>planMissingSourceDeletion(lot,{...input,confirmMissingSource:false}),/tidak dapat dikembalikan/);
+    assert.throws(()=>planMissingSourceDeletion({...lot,remaining:19},input),/digunakan atau dialokasikan/);
+    assert.throws(()=>planMissingSourceDeletion(lot,{...input,expectedVersion:1}),/sudah berubah/);
 });
