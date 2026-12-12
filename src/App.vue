@@ -20852,17 +20852,17 @@ SKU-BAJU-PUTIH-S"
 </div>
 
 <div v-if="activePage === 'produksi'">
-    <div class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
+    <div class="min-h-screen w-full bg-slate-50 p-3 sm:p-6">
         <div class="max-w-7xl mx-auto">
 
-            <div class="bg-white/70 backdrop-blur-sm p-6 sm:p-8 rounded-2xl shadow-xl border border-slate-200 animate-fade-in-up">
+            <div class="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-sm">
                 
                 <div class="flex flex-wrap justify-between items-center gap-4 mb-6 pb-6 border-b border-slate-200">
                     <div class="flex items-center gap-4">
     <div>
-        <h2 class="text-3xl font-bold text-slate-800">Manajemen Produksi</h2>
+        <p class="text-xs font-semibold tracking-widest text-slate-500 mb-1">FASHION OS / OPERASIONAL</p><h2 class="text-2xl sm:text-3xl font-bold text-slate-800">Manajemen Produksi</h2>
         
-        <p class="text-slate-500 mt-1">Lacak semua batch produksi, mulai dari bahan baku hingga produk jadi.</p>
+        <p class="text-slate-500 mt-1">Kelola alur kain, pemotongan, jahit, QC dan laporan produksi.</p>
     </div>
     <button @click="showModal('produksiInfo')" class="bg-indigo-100 text-indigo-700 font-bold py-2 px-4 rounded-lg hover:bg-indigo-200 text-sm flex items-center gap-2 flex-shrink-0">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" /></svg>
@@ -20875,8 +20875,8 @@ SKU-BAJU-PUTIH-S"
                 </div>
 
                 <CombinationProduction ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                    <div class="bg-slate-50/50 p-4 rounded-xl border">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Laporan & Analisis</label>
                         <div class="flex flex-wrap gap-2">
                             <button @click="showModal('analisisModel')" class="flex-1 text-sm bg-white border border-slate-300 text-slate-700 font-bold py-2 px-3 rounded-lg hover:bg-slate-100">Analisis Model</button>
@@ -20885,7 +20885,7 @@ SKU-BAJU-PUTIH-S"
                             <button @click="showModal('laporanSemuanya')" class="flex-1 text-sm bg-emerald-600 text-white font-bold py-2 px-3 rounded-lg hover:bg-emerald-700">Laporan Semuanya</button>
                         </div>
                     </div>
-                    <div class="bg-slate-50/50 p-4 rounded-xl border">
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
                         <label class="block text-sm font-semibold text-slate-700 mb-2">Filter & Pencarian batch produksi / kode aktual</label>
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                             <input v-model="uiState.produksiSearch" type="text" placeholder="Cari..." class="w-full p-2 border border-slate-300 rounded-md shadow-sm">
@@ -20905,7 +20905,7 @@ SKU-BAJU-PUTIH-S"
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     <p v-if="filteredProduksiBatches.length === 0" class="md:col-span-2 lg:col-span-3 text-center py-16 text-slate-500">
                         Batch produksi tidak ditemukan.
                     </p>
