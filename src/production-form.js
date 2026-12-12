@@ -50,13 +50,13 @@ export function previewFifo(lots,qty){
     return {cost,missing:left,rows};
 }
 
-export function cmToYard(cm){if(cm===''||cm==null||!Number.isFinite(Number(cm))||Number(cm)<0)return null;return Number(cm)/91.44;}
+export function cmToYard(cm){if(cm===''||cm==null||!Number.isFinite(Number(cm))||Number(cm)<0)return null;return Number(cm)/90;}
 
-export function verifiedAmpar(cm,yards){const y=cmToYard(cm);return y!==null&&y>0&&Number.isFinite(Number(yards))&&Math.abs(y-Number(yards))<0.000001?Number(cm):null;}
+export function verifiedAmpar(cm){const y=cmToYard(cm);return y!==null&&y>0&&y<=1000?Number(cm):null;}
 
 export function amparTarget(yard,cm){const y=cmToYard(cm),n=Number(yard);return yard!==''&&yard!=null&&Number.isFinite(n)&&n>=0&&y>0?Math.floor(n/y+1e-10):null;}
 
-export function cutEfficiency(yard,qty,cm){const y=cmToYard(cm),n=Number(yard),q=Number(qty);if(!y||!Number.isFinite(n)||n<=0||!Number.isSafeInteger(q)||q<=0)return null;return {actualCm:n*91.44/q,standardYard:q*y,efficiency:q*y/n*100,target:amparTarget(n,cm)};}
+export function cutEfficiency(yard,qty,cm){const y=cmToYard(cm),n=Number(yard),q=Number(qty);if(!y||!Number.isFinite(n)||n<=0||!Number.isSafeInteger(q)||q<=0)return null;return {actualCm:n*90/q,standardYard:q*y,efficiency:q*y/n*100,target:amparTarget(n,cm)};}
 
 export function lotStandardCost(lots,plan,cm){
     const y=cmToYard(cm);
@@ -69,7 +69,7 @@ export function lotStandardCost(lots,plan,cm){
         actualYard+=a.qty*Number(l.yard)/Number(l.qty);
         qty+=a.qty;
     }
-    return {cost,qty,actualYard,actualCm:actualYard*91.44/qty,standardYard:qty*y};
+    return {cost,qty,actualYard,actualCm:actualYard*90/qty,standardYard:qty*y};
 }
 
 export function legacyAmpar(cm,stored){
@@ -92,7 +92,7 @@ export function applyLegacyAmparPlan(models,plans,unit){
         if(!p)return m;
         const current=legacyModelPlan(m);
         if(current.main!==p.main||current.panel!==p.panel)throw Error('Data '+m.namaModel+' berubah. Buka ulang koreksi.');
-        const cm=v=>unit==='cm'?v:v*91.44;
+        const cm=v=>unit==='cm'?v:v*90;
         const result={...m};
         if(p.main!==null){
             const n=cm(p.main);
@@ -112,8 +112,21 @@ export function amparUsage(lengthCm,layers,extraCm=0,cmPerYard=90){
     const vals=[lengthCm,layers,extraCm,cmPerYard];
     if(vals.some(v=>v==null||v===''||typeof v==='boolean'||!Number.isFinite(Number(v))))return null;
     const [len,count,extra,basis]=vals.map(Number);
-    if(len<=0||len>91440||!Number.isSafeInteger(count)||count<1||count>1000000||extra<0||extra>91440000||![90,91.44].includes(basis))return null;
+    if(len<=0||len>91440||!Number.isSafeInteger(count)||count<1||count>1000000||extra<0||extra>91440000||basis!==90)return null;
     const cm=len*count+extra,yard=Math.round(cm/basis*1000000)/1000000;
     if(yard<=0||yard>1000000)return null;
     return {cm,yard,lengthCm:len,layers:count,extraCm:extra,cmPerYard:basis};
+}
+
+export function cutOutput(lengthCm,qty,availableYard,measuredYard){
+    if([lengthCm,availableYard].some(v=>v==null||v===''||typeof v==='boolean'||!Number.isFinite(Number(v))))return null;
+    const len=Number(lengthCm),available=Number(availableYard);
+    if(len<=0||len>90000||available<0||available>1000000)return null;
+    const estimatedQty=Math.floor(available*90/len+1e-10);
+    if(qty==null||qty===''||typeof qty==='boolean'||!Number.isSafeInteger(Number(qty))||Number(qty)<1||Number(qty)>1000000)return {estimatedQty,yard:null};
+    const actualQty=Number(qty),measured=measuredYard!=null&&measuredYard!=='';
+    if(measured&&(typeof measuredYard==='boolean'||!Number.isFinite(Number(measuredYard))||Number(measuredYard)<=0))return {estimatedQty,yard:null};
+    const yard=Math.round((measured?Number(measuredYard):len*actualQty/90)*1000000)/1000000;
+    if(yard<=0||yard>1000000)return {estimatedQty,yard:null};
+    return {lengthCm:len,availableYard:available,estimatedQty,actualQty,delta:actualQty-estimatedQty,yard,cm:yard*90,cmPerYard:90,measured};
 }

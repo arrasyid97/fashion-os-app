@@ -3,7 +3,7 @@
 import { ref, computed, watch } from 'vue';
 import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
-import { previewFifo, cmToYard, verifiedAmpar, lotStandardCost, legacyAmpar, processCost, amparUsage } from '../production-form.js';
+import { previewFifo, cmToYard, verifiedAmpar, lotStandardCost, legacyAmpar, processCost, cutOutput } from '../production-form.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
 const emit=defineEmits(['changed']);
@@ -12,22 +12,22 @@ const shown=ref(false),info=ref(false),busy=ref(false),error=ref(''),notice=ref(
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),batchQty=ref(''),worker=ref(''),serviceType=ref('pemaklun');
 const cutRows=ref([]),pickedSources=ref([]),batchRows=ref([]);
 const cutSessionInfo=ref(false);
-const cutBasis=ref(90),repairForm=ref(null),batchSearch=ref('');
+const cutBasis=90,repairForm=ref(null),batchSearch=ref('');
 const basisLabel=n=>Number(n).toLocaleString('id-ID',{maximumFractionDigits:2});
 const correctionPart=ref(''),correctionForm=ref(null);
 const rowModel=row=>data.value.models.find(m=>m.id===row.modelId);
 const rowFabric=row=>data.value.fabric.find(f=>f.id===row.fabricId);
 const rowTitle=row=>{const m=rowModel(row);return m?[m.namaModel,m.warna,m.ukuran].join(' — '):'Model tidak tersedia';};
 const rowComponent=row=>{const m=rowModel(row),r=m?.combinationRecipe;return row.role==='main'?'Badan utama — '+(m?.warna||''):((r?.panelName||'Kombinasi')+' — '+(r?.panelColor||''));};
-const usageFor=r=>r.method==='ampar'?amparUsage(r.lengthCm,r.layers,r.extraCm,r.cmPerYard):null;
-const rowYard=r=>r.method==='ampar'?(usageFor(r)?.yard??0):(Number(r.yard)||0);
-const rowBasis=r=>r.cmPerYard===91.44?91.44:90;
+const rowYard=r=>{const q=Number(r.qty),len=Number(r.lengthCm),measured=r.yard!==''&&r.yard!=null;if(!Number.isSafeInteger(q)||q<1||!(len>0))return 0;return Math.round((measured?Number(r.yard):q*len/90)*1000000)/1000000;};
 const rowKey=row=>{const m=rowModel(row);return m?.combinationRecipe?keyFor(m,row.role):'';};
 const yardUsedBy=(fid,except='')=>cutRows.value.filter(r=>r.fabricId===fid&&r.rowId!==except).reduce((n,r)=>n+rowYard(r),0);
-const leftFor=row=>Math.max(0,Math.round(((Number(rowFabric(row)?.sisaYard)||0)-yardUsedBy(row.fabricId,row.rowId))*1000000)/1000000);
+const leftFor=row=>Math.max(0,Math.round(((Number(rowFabric(row)?.sisaYard)||0)-cutRows.value.slice(0,cutRows.value.indexOf(row)).filter(r=>r.fabricId===row.fabricId).reduce((n,r)=>n+rowYard(r),0))*1000000)/1000000);
+const outputFor=row=>cutOutput(row.lengthCm,row.qty,leftFor(row),row.yard);
+const outputDelta=row=>outputFor(row)?.delta??null;
 const sourceAvailable=f=>Math.max(0,Math.round((Number(f.sisaYard)-yardUsedBy(f.id))*1000000)/1000000);
 const cutTotals=computed(()=>({sources:new Set(cutRows.value.map(r=>r.fabricId)).size,yard:cutRows.value.reduce((n,r)=>n+rowYard(r),0),main:cutRows.value.filter(r=>r.role==='main').reduce((n,r)=>n+(Number(r.qty)||0),0),panel:cutRows.value.filter(r=>r.role==='panel').reduce((n,r)=>n+(Number(r.qty)||0),0)}));
-const cutValid=computed(()=>cutRows.value.length>0&&cutRows.value.every(r=>rowFabric(r)&&rowKey(r)&&rowYard(r)>0&&rowYard(r)<=leftFor(r)&&Number.isSafeInteger(Number(r.qty))&&Number(r.qty)>0));
+const cutValid=computed(()=>cutRows.value.length>0&&cutRows.value.every(r=>rowFabric(r)&&rowKey(r)&&outputFor(r)?.yard>0&&outputFor(r).yard<=leftFor(r)));
 const batchTotalQty=computed(()=>batchRows.value.reduce((n,r)=>n+(Number(r.qty)||0),0));
 const recipeForm=ref({pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream',mainCm:'',panelCm:''});
 const qc=ref(null),patternAdvanced=ref(false);
@@ -48,18 +48,6 @@ const complete=computed(()=>Math.min(mainBalance.value,panelBalance.value));
 function standardCm(m,part){return part==='main'?verifiedAmpar(m?.amparCm,m?.yardPerModel):verifiedAmpar(m?.combinationRecipe?.panelCm,m?.combinationRecipe?.panelYard);}
 const mainCm=computed(()=>standardCm(selected.value,'main')),panelCm=computed(()=>standardCm(selected.value,'panel'));
 const selectedCutCm=computed(()=>standardCm(selected.value,role.value));
-const rowCutStats=row=>{
-    const standard=standardCm(rowModel(row),row.role),q=Number(row.qty),cm=rowYard(row)*rowBasis(row);
-    return standard>0&&cm>0&&Number.isSafeInteger(q)&&q>0?{actualCm:cm/q,efficiency:standard*q/cm*100,target:Math.floor(cm/standard+1e-10)}:null;
-};
-const rowCutTarget=row=>{const standard=standardCm(rowModel(row),row.role);return standard>0?Math.floor(rowYard(row)*rowBasis(row)/standard+1e-10):null;};
-function setCutBasis(){
-    for(const r of cutRows.value)r.cmPerYard=cutBasis.value;
-}
-function fillCutTarget(r){
-    const s=standardCm(rowModel(r),r.role);
-    if(s>0&&r.method==='ampar'&&Number(r.lengthCm)>0&&Number(r.layers)>0)r.qty=Math.floor((Number(r.lengthCm)*Number(r.layers))/s+1e-10);
-}
 const repairBatch=computed(()=>data.value.batches.find(b=>b.id===repairForm.value?.batchId&&b.status==='reserved'));
 const repairFabricLabel=computed(()=>{
     const b=repairBatch.value,f=repairForm.value;if(!b||!f)return '';
@@ -91,7 +79,7 @@ function rollLabel(f){return f.balanceKind==='used'?'Saldo pernah dipakai':f.bal
 function openRepair(b){
     if(repairForm.value?.batchId===b.id){repairForm.value=null;return;}
     qc.value=null;
-    repairForm.value={batchId:b.id,role:'main',part:'Lengan',affected:1,reason:'',source:'bag',warehouseKind:'opened',fabricId:'',totalCm:'',cmPerYard:cutBasis.value,bagCostStatus:'',confirmBagCharged:false,confirmBagUnknown:false};
+    repairForm.value={batchId:b.id,role:'main',part:'Lengan',affected:1,reason:'',source:'bag',warehouseKind:'opened',fabricId:'',totalCm:'',cmPerYard:cutBasis,bagCostStatus:'',confirmBagCharged:false,confirmBagUnknown:false};
 }
 function chooseRepairSource(source,kind='opened'){
     const f=repairForm.value;if(!f)return;
@@ -228,7 +216,7 @@ watch(modelId,async mid=>{
     if(mid&&props.mode==='production'){try{await loadProducts(mid)}catch(e){error.value=e.message}}
 });
 watch(role,()=>{pickedSources.value=[]});
-watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';cutBasis.value=90;correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';});
+watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -289,13 +277,13 @@ function addCutSources(){
     const ids=new Set(pickedSources.value);
     for(const f of matchingFabric.value){
         if(!ids.has(f.id)||alreadyQueued(f)||sourceAvailable(f)<=0||cutRows.value.length>=60)continue;
-        cutRows.value.push({rowId:newId(),modelId:modelId.value,role:role.value,fabricId:f.id,method:'ampar',cmPerYard:cutBasis.value,lengthCm:standardCm(selected.value,role.value)??'',layers:'',extraCm:0,yard:'',qty:''});
+        cutRows.value.push({rowId:newId(),modelId:modelId.value,role:role.value,fabricId:f.id,lengthCm:standardCm(selected.value,role.value)??'',yard:'',qty:''});
     }
     pickedSources.value=[];
 }
 function saveCut(){
     if(!cutValid.value)return;
-    const rows=cutRows.value.map(r=>({modelId:r.modelId,role:r.role,fabricId:r.fabricId,method:r.method,qty:Number(r.qty),...(r.method==='ampar'?{lengthCm:Number(r.lengthCm),layers:Number(r.layers),extraCm:Number(r.extraCm),cmPerYard:r.cmPerYard}:{yard:rowYard(r)})}));
+    const rows=cutRows.value.map(r=>({modelId:r.modelId,role:r.role,fabricId:r.fabricId,method:'output',qty:Number(r.qty),lengthCm:Number(r.lengthCm),...(r.yard!==''&&r.yard!=null?{measuredYard:Number(r.yard)}:{})}));
     write({action:'cutMany',rows},'Simpan '+rows.length+' baris pemotongan dari '+cutTotals.value.sources+' sumber? Seluruh baris harus valid. Yard berkurang dan hasil potong menjadi stok komponen.');
 }
 function addBatchRow(){
@@ -326,7 +314,7 @@ function finish(){
         </div>
     </div>
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
-        <h4 class="font-bold">Panduan produksi kombinasi</h4><p>Cari Model Produk dengan minimal 2 huruf atau angka. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 91,44 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
+        <h4 class="font-bold">Panduan produksi kombinasi</h4><p>Cari Model Produk dengan minimal 2 huruf atau angka. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
         <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Kode pola dibuat otomatis, dan identitas potongan menambahkan ukuran (contoh SALFA-V1-M). Gunakan versi yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
         <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini. Pilih banyak sumber sekaligus dan tambahkan beberapa ukuran/warna ke daftar pemotongan, lalu simpan seluruh sesi. Jangan mencatat yard yang sama melalui potong kain biasa. Sisa kain belum dipotong tetap dalam yard.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
@@ -406,10 +394,9 @@ function finish(){
         <section v-if="mode==='production'&&tab==='cut'" class="space-y-4">
             <div class="border rounded-lg p-3 space-y-2" v-if="ready">
                 <h4 class="font-bold">1. Catat laporan tukang potong</h4>
-                <label class="block text-sm font-medium">Dasar panjang efektif kain<select v-model.number="cutBasis" @change="setCutBasis" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option :value="90">90 cm/yard (sesuai Sheet)</option><option :value="91.44">91,44 cm/yard (baku)</option></select></label>
-                <p class="text-xs text-slate-500">Gunakan dasar yang sesuai panjang kain supplier. Saldo hasil hitung adalah estimasi dari laporan ampar, bukan pengukuran fisik. Dasar ini berlaku untuk seluruh daftar.</p>
+                <p class="text-sm text-slate-500">Pencatatan penggunaan kain produksi</p>
                 <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
-                <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih sumber dan masukkan yard serta hasil aktual.</p>
+                <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih gulungan kain, isi panjang ampar dan hasil potong aktual.</p>
                 <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Model Kombinasi. Pencatatan aktual tetap dapat dilakukan.</p>
                 <div class="flex flex-wrap gap-3 text-sm">
                     <button type="button" :disabled="!canWrite" @click="selectAllSources" class="font-semibold text-indigo-600">Pilih semua yang tersedia</button>
@@ -419,7 +406,7 @@ function finish(){
                     <p v-if="!matchingFabric.length" class="p-3 text-xs text-slate-500">Tidak ada kain sesuai bahan dan warna.</p>
                     <label v-for="f in matchingFabric" :key="f.id" class="flex items-center gap-3 p-2 border-b text-sm">
                         <input type="checkbox" v-model="pickedSources" :value="f.id" :disabled="!canWrite||alreadyQueued(f)||sourceAvailable(f)<=0">
-                        <span class="flex-1"><strong>{{ f.kodeKain }} — {{ f.warna }}</strong><small class="block text-slate-500">{{ f.namaKain }} · {{ f.jumlahRoll }} roll tercatat · {{ basisLabel(sourceAvailable(f)*cutBasis) }} cm tersedia<span v-if="selectedCutCm!==null"> · prediksi {{ Math.floor(sourceAvailable(f)*cutBasis/selectedCutCm+1e-10) }} set</span></small></span>
+                        <span class="flex-1"><strong>{{ f.kodeKain }} — {{ f.warna }}</strong><small class="block text-slate-500">{{ f.namaKain }} · {{ f.jumlahRoll }} roll tercatat · {{ basisLabel(sourceAvailable(f)) }} yard tersedia<span v-if="selectedCutCm!==null"> · prediksi {{ Math.floor(sourceAvailable(f)*cutBasis/selectedCutCm+1e-10) }} set</span></small></span>
                         <small v-if="alreadyQueued(f)" class="text-indigo-600">Sudah di daftar</small>
                     </label>
                 </div>
@@ -431,26 +418,26 @@ function finish(){
                 <p v-if="!cutRows.length" class="text-sm text-slate-500">Daftar kosong. Pilih model dan sumber kain di atas.</p>
                 <div v-for="(r,i) in cutRows" :key="r.rowId" class="border rounded-lg p-3 space-y-2">
                     <div class="flex justify-between gap-2"><div><strong class="text-sm">{{ i+1 }}. {{ rowTitle(r) }}</strong><p class="text-xs text-slate-600">{{ rowComponent(r) }} · {{ rowFabric(r)?.kodeKain || 'Sumber tidak tersedia' }}</p></div><button type="button" :disabled="!canWrite" @click="cutRows.splice(i,1)" class="text-red-600 text-xs">Hapus</button></div>
-                    <label class="block text-xs">Cara input<select v-model="r.method" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="ampar">Panjang × jumlah ampar (cm)</option><option value="yard">Yard terukur (opsional)</option></select></label>
-                    <div v-if="r.method==='ampar'" class="grid sm:grid-cols-3 gap-2">
-                        <label class="text-xs">Panjang satu ampar (cm)<input v-model.number="r.lengthCm" type="number" min="0.000001" step="any" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                        <label class="text-xs">Jumlah ampar/lapis<input v-model.number="r.layers" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                        <label class="text-xs">Tambahan kain terpakai (cm)<input v-model.number="r.extraCm" type="number" min="0" step="any" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
+                    <p class="text-sm font-medium">Gulungan kain: {{ rowFabric(r)?.namaKain }} — {{ rowFabric(r)?.warna }}</p>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="text-xs text-slate-600">Panjang kain tersedia (yard)<strong class="block text-base text-slate-900">{{ basisLabel(leftFor(r)) }}</strong></div>
+                        <label class="text-xs font-medium">Panjang ampar (cm)<input v-model.number="r.lengthCm" type="number" min="0.000001" max="90000" step="any" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
                     </div>
-                    <label v-else class="block text-xs">Yard terpakai terukur<input v-model.number="r.yard" type="number" step="any" min="0.000001" :max="leftFor(r)" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                    <label class="block text-xs">Hasil potong aktual (set lengkap)<input v-model.number="r.qty" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                    <button v-if="r.method==='ampar'" type="button" :disabled="!canWrite" @click="fillCutTarget(r)" class="text-xs text-indigo-600 font-semibold">Isi dari prediksi hasil — periksa sesuai laporan aktual</button>
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-indigo-50 p-2 rounded text-xs">
-                        <div>Saldo sebelum baris<strong class="block">{{ basisLabel(leftFor(r)*rowBasis(r)) }} cm</strong></div>
-                        <div>Terpakai {{ r.method==='ampar'?'(estimasi)':'(terukur)' }}<strong class="block">{{ basisLabel(usageFor(r)?.cm??rowYard(r)*rowBasis(r)) }} cm</strong></div>
-                        <div>Sisa setelah baris<strong class="block">{{ basisLabel((leftFor(r)-rowYard(r))*rowBasis(r)) }} cm</strong></div>
-                        <div>Prediksi maksimal dari saldo<strong class="block">{{ standardCm(rowModel(r),r.role)>0?Math.floor(leftFor(r)*rowBasis(r)/standardCm(rowModel(r),r.role)+1e-10):'—' }} set</strong></div>
+                    <div class="bg-indigo-50 p-3 rounded-lg"><p class="text-xs text-slate-600">Perkiraan hasil potong (otomatis)</p><strong class="text-xl">{{ outputFor(r)?.estimatedQty??'—' }} pcs</strong></div>
+                    <label class="block text-sm font-medium">Hasil potong aktual (pcs)<input v-model.number="r.qty" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1" placeholder="Isi hasil laporan tukang potong"></label>
+                    <div v-if="outputDelta(r)!==null" class="grid grid-cols-3 gap-2 text-xs bg-slate-50 rounded-lg p-3">
+                        <div>Perkiraan<strong class="block text-base">{{ outputFor(r).estimatedQty }} pcs</strong></div>
+                        <div>Aktual<strong class="block text-base">{{ r.qty }} pcs</strong></div>
+                        <div>Selisih<strong class="block text-base" :class="outputDelta(r)<0?'text-red-600':outputDelta(r)>0?'text-green-700':'text-slate-900'">{{ outputDelta(r)>0?'+':'' }}{{ outputDelta(r) }} pcs</strong></div>
                     </div>
-                    <p class="text-xs text-slate-500">Jumlah ampar tidak otomatis sama dengan set hasil potong. Tambahan cm mencakup ujung/limbah yang benar-benar terpakai, bukan sisa kain yang masih dapat digunakan.</p>
-                    <div class="text-xs bg-slate-50 rounded p-2 space-y-1">
-                        <p>Ampar standar: {{ cmLabel(standardCm(rowModel(r),r.role)) }} · target dari yard terpakai: {{ rowCutTarget(r)??'—' }} set</p>
-                        <p v-if="rowCutStats(r)">Ampar aktual rata-rata {{ cmLabel(rowCutStats(r).actualCm) }}/set · efisiensi terhadap standar {{ rowCutStats(r).efficiency.toFixed(1) }}% · selisih hasil {{ Number(r.qty)-rowCutStats(r).target }} set</p>
-                        <p v-if="rowCutStats(r)&&rowCutStats(r).efficiency<100" class="text-amber-700">Pemakaian aktual lebih besar dari standar. Periksa yard terpakai dan jumlah hasil potong sebelum simpan.</p>
+                    <details class="text-xs text-slate-600">
+                        <summary class="cursor-pointer font-medium">Koreksi kain terpakai (jika diketahui)</summary>
+                        <label class="block mt-2">Yard terpakai terukur (opsional)<input v-model.number="r.yard" type="number" min="0.000001" :max="leftFor(r)" step="any" :disabled="!canWrite" class="w-full border p-2 rounded mt-1" placeholder="Kosongkan untuk estimasi otomatis"></label>
+                        <p class="mt-1">Isi jika pemakaian fisik berbeda dari panjang ampar dikali hasil aktual, termasuk kain cacat atau terbuang.</p>
+                    </details>
+                    <div class="grid grid-cols-2 gap-2 bg-slate-50 p-2 rounded text-xs">
+                        <div>Kain terpakai {{ r.yard!==''&&r.yard!=null?'(terukur)':'(estimasi)' }}<strong class="block">{{ basisLabel(rowYard(r)) }} yard</strong></div>
+                        <div>Sisa kain (estimasi)<strong class="block">{{ basisLabel(leftFor(r)-rowYard(r)) }} yard</strong></div>
                     </div>
                     <p v-if="!rowFabric(r)||rowYard(r)>leftFor(r)" class="text-xs text-red-600">Saldo tidak cukup atau sumber berubah. Periksa sebelum simpan.</p>
                 </div>
@@ -526,7 +513,7 @@ function finish(){
             <p class="text-xs text-slate-500">Setiap lot membawa biaya dan sumber gulungan sendiri. Lot dengan saldo nol disembunyikan.</p>
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="border rounded-lg p-3 text-sm flex flex-wrap justify-between gap-2">
-                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">{{ l.measurement.lengthCm }} cm × {{ l.measurement.layers }} ampar + {{ l.measurement.extraCm }} cm = {{ l.measurement.cm }} cm (estimasi, dasar {{ l.measurement.cmPerYard }} cm/yard)</p></div>
+                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
                 <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>
@@ -558,7 +545,7 @@ function finish(){
                     <p v-if="!repairSources.length" class="text-xs text-amber-700">Tidak ada stok gudang yang cocok. Catat pembelian kain terlebih dahulu jika perlu.</p>
                     <p v-else class="text-xs text-slate-500">Sumber diurutkan sesuai pilihan. Status berdasarkan saldo, bukan kondisi fisik gulungan; satu kode bisa mencakup beberapa roll.</p>
                     <label class="block text-sm">Total kain tambahan (cm)<input v-model.number="repairForm.totalCm" type="number" min="0.000001" step="any" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                    <details class="text-xs text-slate-600"><summary class="cursor-pointer">Dasar panjang: {{ repairForm.cmPerYard }} cm/yard</summary><select v-model.number="repairForm.cmPerYard" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option :value="90">90 cm/yard</option><option :value="91.44">91,44 cm/yard</option></select></details>
+                    <p class="text-xs text-slate-600">Dasar perhitungan kain: 90 cm/yard.</p>
                     <div v-if="repairStock" class="bg-slate-50 rounded-lg p-3 text-sm space-y-1"><p :class="repairYard>repairStock.sisaYard?'text-red-600':''">Estimasi sisa: <strong>{{ basisLabel((repairStock.sisaYard-repairYard)*repairForm.cmPerYard) }} cm</strong></p><p>Tambahan modal: <strong>{{ repairCostPreview===null?'Belum tersedia':money(repairCostPreview) }}</strong></p><p class="text-xs text-slate-500">Saldo berkurang hanya sebesar kain yang digunakan, bukan seluruh gulungan.</p></div>
                 </template>
                 <template v-else>

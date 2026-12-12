@@ -62,12 +62,30 @@ function amparUsage(lengthCm,layers,extraCm=0,cmPerYard=90){
     const vals=[lengthCm,layers,extraCm,cmPerYard];
     if(vals.some(v=>v==null||v===''||typeof v==='boolean'||!Number.isFinite(Number(v))))return null;
     const [len,count,extra,basis]=vals.map(Number);
-    if(len<=0||len>91440||!Number.isSafeInteger(count)||count<1||count>1000000||extra<0||extra>91440000||![90,91.44].includes(basis))return null;
+    if(len<=0||len>91440||!Number.isSafeInteger(count)||count<1||count>1000000||extra<0||extra>91440000||basis!==90)return null;
     const cm=len*count+extra,yard=Math.round(cm/basis*1000000)/1000000;
     if(yard<=0||yard>1000000)return null;
     return {cm,yard,lengthCm:len,layers:count,extraCm:extra,cmPerYard:basis};
 }
-function cutInput(row){
+function cutOutput(lengthCm,qty,availableYard,measuredYard){
+    if([lengthCm,availableYard].some(v=>v==null||v===''||typeof v==='boolean'||!Number.isFinite(Number(v))))return null;
+    const len=Number(lengthCm),available=Number(availableYard);
+    if(len<=0||len>90000||available<0||available>1000000)return null;
+    const estimatedQty=Math.floor(available*90/len+1e-10);
+    if(qty==null||qty===''||typeof qty==='boolean'||!Number.isSafeInteger(Number(qty))||Number(qty)<1||Number(qty)>1000000)return {estimatedQty,yard:null};
+    const actualQty=Number(qty),measured=measuredYard!=null&&measuredYard!=='';
+    if(measured&&(typeof measuredYard==='boolean'||!Number.isFinite(Number(measuredYard))||Number(measuredYard)<=0))return {estimatedQty,yard:null};
+    const yard=Math.round((measured?Number(measuredYard):len*actualQty/90)*1000000)/1000000;
+    if(yard<=0||yard>1000000)return {estimatedQty,yard:null};
+    return {lengthCm:len,availableYard:available,estimatedQty,actualQty,delta:actualQty-estimatedQty,yard,cm:yard*90,cmPerYard:90,measured};
+}
+
+function cutInput(row,availableYard){
+    if(row.method==='output'){
+        const output=cutOutput(row.lengthCm,row.qty,availableYard,row.measuredYard);
+        if(!output?.yard)fail(400,'Isi panjang ampar dan hasil potong aktual dengan benar.');
+        return {used:output.yard,measurement:{method:'output',...output}};
+    }
     if(row.method==='ampar'){
         const usage=amparUsage(row.lengthCm,row.layers,row.extraCm,row.cmPerYard);
         if(!usage)fail(400,'Isi panjang ampar, jumlah ampar dan tambahan cm dengan benar.');
@@ -90,12 +108,12 @@ function planMassCuts(rows,models,stocks) {
         const key=componentKey(m,role),pair=JSON.stringify([stock.id,key]);
         if(seen.has(pair))fail(400,'Baris '+(i+1)+': sumber dan komponen sama sudah ada. Gabungkan jumlah yard dan set pada satu baris.');
         seen.add(pair);
-        const {used,measurement}=cutInput(row),qty=number(row.qty,1,1000000,true);
+        const before=remaining.has(stock.id)?remaining.get(stock.id):yard(stock.sisaYard);
+        const {used,measurement}=cutInput(row,before),qty=number(row.qty,1,1000000,true);
         if(measurement.method==='ampar'){
             if(basisByStock.has(stock.id)&&basisByStock.get(stock.id)!==measurement.cmPerYard)fail(400,'Gunakan dasar panjang yard yang sama untuk satu sumber kain dalam sesi ini.');
             basisByStock.set(stock.id,measurement.cmPerYard);
         }
-        const before=remaining.has(stock.id)?remaining.get(stock.id):yard(stock.sisaYard);
         if(used<=0||used>before)fail(409,'Baris '+(i+1)+': total yard pada sumber '+(stock.kodeKain||stock.id)+' melebihi saldo tersedia '+before+' yard.');
         remaining.set(stock.id,Math.round((before-used)*1000000)/1000000);
         planned.push({m,r,role,key,stock,expectedFabric,expectedColor,used,qty,measurement,cost:calcCutCost(stock,used)});
@@ -187,10 +205,10 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 mainCm=number(input.mainCm,0.000001,91440);
                 panelCm=number(raw.panelCm,0.000001,91440);
             }
-            const r=recipe(hasCm?{...raw,panelYard:panelCm/91.44}:raw);
+            const r=recipe(hasCm?{...raw,panelYard:panelCm/90}:raw);
             if(hasCm)r.panelCm=panelCm;
             // Same model + size uses the same panel spec; IDs, cost fields and SKU stay untouched.
-            const next=rows.map(x=>norm(x.namaModel)===norm(m.namaModel)&&norm(x.ukuran)===norm(m.ukuran)?{...x,combinationRecipe:r,...(hasCm?{amparCm:mainCm,yardPerModel:mainCm/91.44}:{})}:x);
+            const next=rows.map(x=>norm(x.namaModel)===norm(m.namaModel)&&norm(x.ukuran)===norm(m.ukuran)?{...x,combinationRecipe:r,...(hasCm?{amparCm:mainCm,yardPerModel:mainCm/90}:{})}:x);
             tx.update(settingsRef,{modelProduk:next});
             result={changed:'settings',modelId:m.id};
         }else if(action==='cutMany'){
@@ -305,8 +323,8 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 const snap=await tx.get(db.collection('fabric_stock').doc(id(input.fabricId)));
                 const stock=owned(snap,userId,'Sumber kain tidak ditemukan.');
                 if(stock.statusPemakaian==='selesai'||norm(stock.namaKain)!==norm(expectedFabric)||norm(stock.warna)!==norm(expectedColor))fail(409,'Sumber kain tidak aktif atau bahan/warna tidak sesuai.');
-                const cm=number(input.totalCm,0.000001,91440000),basis=number(input.cmPerYard,90,91.44);
-                if(![90,91.44].includes(basis))fail(400,'Dasar panjang tidak valid.');
+                const cm=number(input.totalCm,0.000001,91440000),basis=number(input.cmPerYard,90,90);
+                if(basis!==90)fail(400,'Dasar panjang tidak valid.');
                 const used=yard(cm/basis),remaining=yard(stock.sisaYard);
                 if(used<=0||used>remaining)fail(409,'Pemakaian kain pengganti melebihi saldo.');
                 const cost=calcCutCost(stock,used);
@@ -390,4 +408,4 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         return result;
     });
 }
-module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput,bagRepairDetails,rollBalanceKind};
+module.exports={combinationOperation,recipe,componentKey,allocateLots,calcCutCost,qcCost,planMassCuts,planCutCorrection,configuredProcessCosts,amparUsage,cutInput,cutOutput,bagRepairDetails,rollBalanceKind};

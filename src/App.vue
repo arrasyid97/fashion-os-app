@@ -3146,7 +3146,7 @@ appendExportSheet(workbook, '01 Marketplace', marketplaceRows, [8, 45, 30, 34, 1
     'Nama Model': model.namaModel || '',
     'Warna Default': model.warna || '',
     'Ukuran Default': model.ukuran || '',
-    'Yard Per Model': exportNumber(model.yardPerModel),
+    'Yard Per Model': exportNumber(cmToYard(verifiedAmpar(model.amparCm,model.yardPerModel)) ?? model.yardPerModel),
     'Ampar Utama (cm)': verifiedAmpar(model.amparCm,model.yardPerModel) ?? '',
     'Ampar Kombinasi (cm)': verifiedAmpar(model.combinationRecipe?.panelCm,model.combinationRecipe?.panelYard) ?? '',
     'Harga Maklun': exportNumber(model.hargaMaklun),
@@ -8980,7 +8980,7 @@ const analisisModelData = computed(() => {
     const processedData = filteredData.map(item => {
         const modelInfo = state.settings.modelProduk.find(m => m.id === item.modelProdukId) || {};
         const totalBiayaKain = (item.totalYard || 0) * (item.hargaKainPerYard || 0);
-        const yardStandar = modelInfo.yardPerModel || 1;
+        const yardStandar = item.yardPerModel || cmToYard(verifiedAmpar(modelInfo.amparCm,modelInfo.yardPerModel)) || modelInfo.yardPerModel || 1;
         const hargaJasaPerPcs = item.produksiType === 'penjahit' ? (item.hargaJahitPerPcs || 0) : (item.hargaMaklunPerPcs || 0);
         const targetQty = Math.floor((item.totalYard || 0) / yardStandar);
         let aktualFinal = 0;
@@ -11718,7 +11718,7 @@ function selectProductionModel(item, model, batchType) {
     item.sku = '';
     item.warnaKain = model.warna || '';
     item.ukuran = model.ukuran || '';
-    item.yardPerModel = verifiedAmpar(model.amparCm, model.yardPerModel)!==null ? model.yardPerModel : null;
+    item.yardPerModel = cmToYard(verifiedAmpar(model.amparCm, model.yardPerModel));
     item.hargaMaklunPerPcs = model.hargaMaklun ?? 0;
     item.hargaJahitPerPcs = model.hargaJahit ?? 0;
     if(batchType==='new'||uiState.editProduksiBatch.costFormVersion===2){
@@ -22380,7 +22380,7 @@ SKU-BAJU-PUTIH-S"
             <p class="text-xs text-slate-600">Centang semua varian yang menggunakan satuan asal yang sama. Jika ada satuan berbeda, proses terpisah. Angka yang sudah dikonfirmasi tidak diubah lagi.</p>
             <div class="flex gap-3 text-xs"><button type="button" :disabled="isSaving" @click="legacyAmparSelected=legacyAmparRows.map(p=>p.id)" class="font-semibold text-indigo-600">Pilih semua</button><button type="button" :disabled="isSaving" @click="legacyAmparSelected=[]" class="text-slate-600">Kosongkan</button></div>
             <div class="max-h-64 overflow-y-auto border rounded">
-                <label v-for="p in legacyAmparRows" :key="p.id" class="flex gap-2 items-center border-b p-2 text-xs"><input type="checkbox" v-model="legacyAmparSelected" :value="p.id" :disabled="isSaving"><span><strong>{{ p.name }} — {{ p.warna }} — {{ p.ukuran }}</strong><span v-if="p.main!==null" class="block">Utama: {{ Number((p.main*(legacyAmparUnit==='cm'?1:91.44)).toFixed(4)) }} cm</span><span v-if="p.panel!==null" class="block">Kombinasi: {{ Number((p.panel*(legacyAmparUnit==='cm'?1:91.44)).toFixed(4)) }} cm</span></span></label>
+                <label v-for="p in legacyAmparRows" :key="p.id" class="flex gap-2 items-center border-b p-2 text-xs"><input type="checkbox" v-model="legacyAmparSelected" :value="p.id" :disabled="isSaving"><span><strong>{{ p.name }} — {{ p.warna }} — {{ p.ukuran }}</strong><span v-if="p.main!==null" class="block">Utama: {{ Number((p.main*(legacyAmparUnit==='cm'?1:90)).toFixed(4)) }} cm</span><span v-if="p.panel!==null" class="block">Kombinasi: {{ Number((p.panel*(legacyAmparUnit==='cm'?1:90)).toFixed(4)) }} cm</span></span></label>
             </div>
             <div class="flex flex-wrap gap-2"><button type="button" :disabled="isSaving" @click="legacyAmparOpen=false" class="rounded px-3 py-2 bg-slate-200 text-sm">Batal</button><button type="button" :disabled="isSaving || !legacyAmparSelected.length || !isSubscriptionActive" @click="saveLegacyAmpar" class="bg-emerald-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Terapkan {{ legacyAmparSelected.length }} Varian</button></div>
         </div>
@@ -24609,13 +24609,13 @@ SKU-BAJU-PUTIH-S"
             <div class="p-4 bg-yellow-50 border border-yellow-300 rounded-lg">
                 <h4 class="font-semibold text-lg text-yellow-800">Ampar Kain (cm/pcs)</h4>
                 <p class="mt-1">
-                    Masukkan panjang ampar aktual per baju dalam cm. Sistem mengonversi ke yard dengan 1 yard = 91,44 cm. Gunakan Sesuaikan Ampar Massal untuk menerapkan satuan cm pada semua angka lama yang sebelumnya kamu masukkan dalam cm. Gudang Kain tetap mencatat yard.
+                    Masukkan panjang ampar aktual per baju dalam cm. Sistem mengonversi ke yard dengan 1 yard = 90 cm. Gunakan Sesuaikan Ampar Massal untuk menerapkan satuan cm pada semua angka lama yang sebelumnya kamu masukkan dalam cm. Gudang Kain tetap mencatat yard.
                 </p>
                 <p class="mt-2 text-sm">
                     Kalkulasi **Target Qty** di dalam form "Buat Batch Produksi" dihitung secara otomatis berdasarkan rumus:
                 </p>
                 <div class="mt-2 p-2 bg-white text-center font-mono text-slate-800 rounded">
-                    Target Qty = (Yard terpakai × 91,44) / Ampar cm per baju, dibulatkan ke bawah
+                    Target Qty = (Yard terpakai × 90) / Ampar cm per baju, dibulatkan ke bawah
                 </div>
             </div>
 
@@ -26445,7 +26445,7 @@ BAJU-PUTIH-M</pre>
     <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
     <p class="text-sm text-slate-500 mb-2">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
     <button type="button" @click="bulkCombinationInfo=!bulkCombinationInfo" class="text-left text-sm text-indigo-600 font-semibold mb-2">ⓘ Informasi model kombinasi</button>
-    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 91,44 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
+    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 90 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
     <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
         <div class="space-y-4 overflow-y-auto pr-1">
             <div>
@@ -26643,7 +26643,7 @@ BAJU-PUTIH-M</pre>
                                 <div><label class="block text-xs font-medium">Ukuran</label><input v-model="item.ukuran" type="text" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <div><label class="block text-xs font-medium">Yard terpakai (aktual)</label><input list="totalYardHistory" v-model.number="item.totalYard" type="number" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <datalist id="totalYardHistory"><option v-for="yard in totalYardHistory" :key="yard" :value="yard"></option></datalist>
-                                <div><label class="block text-xs font-medium">Ampar standar (cm/pcs)</label><input :value="item.yardPerModel > 0 ? Number((item.yardPerModel*91.44).toFixed(6)) : ''" @input="item.yardPerModel=cmToYard($event.target.value)" type="number" min="0.000001" step="any" placeholder="Contoh: 171" class="mt-1 w-full p-2 border rounded-md"><p class="text-xs text-slate-500">{{ item.yardPerModel>0?Number(item.yardPerModel).toFixed(4)+' yard/pcs':'Isi cm jika standar lama belum dikonfirmasi' }}</p></div>
+                                <div><label class="block text-xs font-medium">Ampar standar (cm/pcs)</label><input :value="item.yardPerModel > 0 ? Number((item.yardPerModel*90).toFixed(6)) : ''" @input="item.yardPerModel=cmToYard($event.target.value)" type="number" min="0.000001" step="any" placeholder="Contoh: 171" class="mt-1 w-full p-2 border rounded-md"><p class="text-xs text-slate-500">{{ item.yardPerModel>0?Number(item.yardPerModel).toFixed(4)+' yard/pcs':'Isi cm jika standar lama belum dikonfirmasi' }}</p></div>
                                 <div><label class="block text-xs font-medium">Harga/Yard</label><input list="hargaKainPerYardHistory" v-model.number="item.hargaKainPerYard" type="number" class="mt-1 w-full p-2 text-sm border rounded-md"></div>
                                 <datalist id="hargaKainPerYardHistory"><option v-for="harga in hargaKainPerYardHistory" :key="harga" :value="harga"></option></datalist>
                                 <div v-if="uiState.newProduksiBatch.produksiType === 'penjahit'">

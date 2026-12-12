@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {recipe,componentKey,allocateLots,calcCutCost,qcCost,bagRepairDetails,rollBalanceKind}=require('../server/combination-production.cjs');
+const {recipe,componentKey,allocateLots,calcCutCost,qcCost,cutOutput,planMassCuts,bagRepairDetails,rollBalanceKind}=require('../server/combination-production.cjs');
 const r={pattern:'SALFA-V1',mainFabric:'Golden Crush',panelName:'Panel tengah',panelFabric:'Golden Crush',panelColor:'Cream',panelYard:0.6};
 const black={id:'M1',namaModel:'Salfa',warna:'Hitam',ukuran:'M',combinationRecipe:r};
 const mah={...black,id:'M2',warna:'Mahogany'};
@@ -35,4 +35,17 @@ test('roll balance recommendations are based on recorded yard',()=>{
     assert.equal(rollBalanceKind({jumlahBeliYard:60,sisaYard:25}),'used');
     assert.equal(rollBalanceKind({jumlahBeliYard:60,sisaYard:60}),'full');
     assert.equal(rollBalanceKind({sisaYard:25}),'unknown');
+});
+
+test('actual output, estimate and discrepancy use 90 cm per yard',()=>{
+    const a=cutOutput(135,19,30);
+    assert.equal(a.estimatedQty,20);assert.equal(a.delta,-1);assert.equal(a.yard,28.5);
+    assert.equal(cutOutput(135,19,30,30).yard,30);
+    assert.equal(cutOutput(135,20,30).delta,0);
+    assert.equal(cutOutput(135,'',30).yard,null);
+    const stock={id:'F1',namaKain:'Golden Crush',warna:'Hitam',sisaYard:30,jumlahBeliYard:30,hargaBeliPerYard:10000};
+    const row={modelId:'M1',role:'main',fabricId:'F1',method:'output',qty:19,lengthCm:135};
+    const plan=planMassCuts([row],[black],new Map([['F1',stock]]));
+    assert.equal(plan.remaining.get('F1'),1.5);assert.equal(plan.planned[0].measurement.delta,-1);assert.equal(plan.planned[0].cost,285000);
+    assert.throws(()=>planMassCuts([{...row,qty:21}],[black],new Map([['F1',stock]])),/melebihi saldo/);
 });
