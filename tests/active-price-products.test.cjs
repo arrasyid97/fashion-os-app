@@ -18,3 +18,9 @@ test('removing a model immediately excludes its variants without modifying inven
  assert.deepEqual(activePriceProducts(products,models.filter(m=>m.id!=='salfa-m'),'u').map(p=>p.docId),['d']);
  assert.equal(products.length,8);
 });
+
+test('hidden model names suppress all matching variants while preserving other models',async()=>{
+ const {activePriceProducts}=await load();
+ assert.deepEqual(activePriceProducts(products,models,'u',[' SALFA ']).map(p=>p.docId),['d']);
+ assert.deepEqual(activePriceProducts(products,models,'u',[]).map(p=>p.docId),['a','d']);
+});

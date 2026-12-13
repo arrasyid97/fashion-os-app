@@ -13767,14 +13767,27 @@ async function saveBulkModelProduk() {
 
 async function removeModelProduk(modelId) {
     if (!currentUser.value) return alert("Anda harus login.");
-    if (!confirm('Anda yakin ingin menghapus model Produk ini?')) return;
-
-    const index = state.settings.modelProduk.findIndex(m => m.id === modelId);
-    if (index > -1) {
-        state.settings.modelProduk.splice(index, 1);
-        await saveData(); // Panggil saveData untuk menyimpan
-        alert('Model Produk berhasil dihapus.');
-    }
+    if (!isSubscriptionActive.value || isSaving.value) return;
+    if (!confirm('Anda yakin ingin menghapus model Produk ini? Transaksi dan SKU historis tidak dihapus.')) return;
+    const uid=currentUser.value.uid;
+    isSaving.value=true;
+    try {
+        const settingsRef=doc(db,'settings',uid);
+        const next=await runTransaction(db,async transaction=>{
+            const snap=await transaction.get(settingsRef);
+            const models=snap.data()?.modelProduk;
+            if(!Array.isArray(models))throw new Error('Daftar model tidak tersedia.');
+            const updated=models.filter(m=>m.id!==modelId);
+            if(updated.length!==models.length)transaction.update(settingsRef,{modelProduk:updated});
+            return updated;
+        });
+        if(currentUser.value?.uid===uid){
+            state.settings.modelProduk=next;
+            invalidateModuleCache('settings');
+            alert('Model Produk berhasil dihapus.');
+        }
+    }catch(error){alert('Gagal menghapus model: '+error.message);}
+    finally{isSaving.value=false;}
 }
 
 async function saveModelProdukEdit() {
