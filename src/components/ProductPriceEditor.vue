@@ -18,9 +18,9 @@
   <p v-if="notice" role="status" class="rounded-lg p-3 text-sm" :class="failed?'bg-red-50 text-red-700':'bg-green-50 text-green-800'">{{notice}}</p>
   <div class="rounded-xl border bg-white p-4">
     <div class="flex items-center justify-between flex-wrap gap-2"><h3 class="font-bold">Harga &amp; HPP per varian</h3><span class="text-xs text-slate-500">{{filtered.length}} varian · {{page}}/{{pageCount}}</span></div>
-    <p class="text-xs text-slate-500 mt-1">Pilih model di atas untuk memfilter daftar. Isi nilai baru lalu simpan pada baris tersebut.</p>
+    <p class="text-xs text-slate-500 mt-1">Hanya varian yang terhubung dengan model aktif di Pengaturan yang ditampilkan. Pilih model di atas untuk memfilter daftar.</p>
     <div class="overflow-x-auto mt-3"><table class="w-full text-sm text-left"><thead><tr><th>Model / SKU</th><th>Warna</th><th>Ukuran</th><th>HPP</th><th v-for="m in channels" :key="m.id">Harga {{m.name}}</th><th>Aksi</th></tr></thead>
-    <tbody><tr v-for="p in visible" :key="p.docId"><td>{{modelLabel(p)}}<p class="text-xs text-slate-500">{{p.sku}}</p></td><td>{{colorOf(p)}}</td><td>{{sizeOf(p)}}</td><td><input class="field w-28" type="number" min="0" step="1" :value="drafts[p.docId]?.hpp??p.hpp??''" @input="setDraft(p.docId,'hpp',$event.target.value)" :disabled="busy"></td><td v-for="m in channels" :key="m.id"><input class="field w-28" type="number" min="0" step="1" :value="drafts[p.docId]?.prices?.[m.id]??p.hargaJual?.[m.id]??''" @input="setPriceDraft(p.docId,m.id,$event.target.value)" :disabled="busy"></td><td><button type="button" class="primary" :disabled="busy||!subscriptionActive||!drafts[p.docId]" @click="saveRow(p)">Simpan</button></td></tr><tr v-if="!visible.length"><td :colspan="5+channels.length">Belum ada produk yang cocok.</td></tr></tbody></table></div>
+    <tbody><tr v-for="p in visible" :key="p.docId"><td>{{modelLabel(p)}}<p class="text-xs text-slate-500">{{p.sku}}</p></td><td>{{colorOf(p)}}</td><td>{{sizeOf(p)}}</td><td><input class="field w-28" type="number" min="0" step="1" :value="drafts[p.docId]?.hpp??p.hpp??''" @input="setDraft(p.docId,'hpp',$event.target.value)" :disabled="busy"></td><td v-for="m in channels" :key="m.id"><input class="field w-28" type="number" min="0" step="1" :value="drafts[p.docId]?.prices?.[m.id]??p.hargaJual?.[m.id]??''" @input="setPriceDraft(p.docId,m.id,$event.target.value)" :disabled="busy"></td><td><button type="button" class="primary" :disabled="busy||!subscriptionActive||!drafts[p.docId]" @click="saveRow(p)">Simpan</button></td></tr><tr v-if="!visible.length"><td :colspan="5+channels.length">Belum ada varian dengan model aktif yang cocok.</td></tr></tbody></table></div>
     <div class="flex justify-end gap-2 mt-3"><button class="choice" :disabled="page<=1||busy" @click="page--">Sebelumnya</button><button class="choice" :disabled="page>=pageCount||busy" @click="page++">Berikutnya</button></div>
   </div>
 </div>
@@ -30,6 +30,7 @@
 import {computed,ref,watch} from 'vue';
 import {auth,db} from '../firebase.js';
 import {doc,writeBatch} from 'firebase/firestore';
+import {activePriceProducts} from '../active-price-products.js';
 const props=defineProps({products:{type:Array,default:()=>[]},modelSettings:{type:Array,default:()=>[]},channels:{type:Array,default:()=>[]},userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false}});
 const emit=defineEmits(['saved']);
 const model=ref(''),colors=ref([]),sizes=ref([]),bulkHpp=ref(''),bulkPrices=ref({}),drafts=ref({}),busy=ref(false),notice=ref(''),failed=ref(false),page=ref(1);
@@ -37,14 +38,18 @@ const modelLabel=p=>props.modelSettings.find(m=>String(m.id)===String(p.model_id
 const modelKey=p=>String(p.model_id||p.modelId||'name:'+modelLabel(p));
 const colorOf=p=>String(p.warna||p.color||'');
 const sizeOf=p=>String(p.varian||p.variant||p.ukuran||'');
-const models=computed(()=>[...new Map(props.products.map(p=>[modelKey(p),{key:modelKey(p),label:modelLabel(p)}])).values()].sort((a,b)=>a.label.localeCompare(b.label,'id')));
-const base=computed(()=>props.products.filter(p=>p.docId&&(!model.value||modelKey(p)===model.value)));
+const activeProducts=computed(()=>activePriceProducts(props.products,props.modelSettings,props.userId));
+const activeProductIds=computed(()=>new Set(activeProducts.value.map(p=>p.docId)));
+const models=computed(()=>[...new Map(activeProducts.value.map(p=>[modelKey(p),{key:modelKey(p),label:modelLabel(p)}])).values()].sort((a,b)=>a.label.localeCompare(b.label,'id')));
+const base=computed(()=>activeProducts.value.filter(p=>!model.value||modelKey(p)===model.value));
 const availableColors=computed(()=>model.value?[...new Set(base.value.map(colorOf))].sort():[]);
 const availableSizes=computed(()=>model.value?[...new Set(base.value.map(sizeOf))].sort():[]);
 const filtered=computed(()=>base.value.filter(p=>(!colors.value.length||colors.value.includes(colorOf(p)))&&(!sizes.value.length||sizes.value.includes(sizeOf(p)))));
 const pageCount=computed(()=>Math.max(1,Math.ceil(filtered.value.length/30)));
 const visible=computed(()=>filtered.value.slice((page.value-1)*30,page.value*30));
 watch(model,()=>{colors.value=[];sizes.value=[];page.value=1;});
+watch(models,rows=>{if(model.value&&!rows.some(m=>m.key===model.value))model.value='';});
+watch(activeProductIds,ids=>{for(const id of Object.keys(drafts.value))if(!ids.has(id))delete drafts.value[id];});
 watch([colors,sizes],()=>{page.value=1;},{deep:true});
 watch(pageCount,n=>{if(page.value>n)page.value=n;});
 const toggle=(list,v)=>{const i=list.indexOf(v);if(i>=0)list.splice(i,1);else list.push(v);};
@@ -57,8 +62,8 @@ async function persist(products,hppInput,priceInputs,confirmBulk=false){
  try{
   const hpp=parse(hppInput),prices=Object.fromEntries(Object.entries(priceInputs||{}).map(([k,v])=>[k,parse(v)]).filter(([k,v])=>v!==undefined&&props.channels.some(c=>String(c.id)===k)));
   if(hpp===undefined&&!Object.keys(prices).length)throw Error('Isi HPP atau harga jual baru terlebih dahulu.');
-  const selected=products.filter(p=>p.docId&&(!p.userId||p.userId===props.userId));
-  if(!selected.length||selected.length!==products.length)throw Error('Produk tidak valid untuk akun ini.');
+  const selected=products.filter(p=>p.docId&&activeProductIds.value.has(p.docId)&&(!p.userId||p.userId===props.userId));
+  if(!selected.length||selected.length!==products.length)throw Error('Produk atau model sudah tidak aktif. Muat ulang daftar.');
   if(confirmBulk&&!window.confirm('Simpan perubahan pada '+selected.length+' varian? Harga transaksi lama tidak berubah.'))return;
   const uid=props.userId,per=(hpp===undefined?0:1)+Object.keys(prices).length;
   const chunkSize=Math.max(1,Math.floor(400/per));let saved=0;
@@ -67,6 +72,7 @@ async function persist(products,hppInput,priceInputs,confirmBulk=false){
    for(let i=0;i<selected.length;i+=chunkSize){
     if(auth.currentUser?.uid!==uid)throw Error('Akun berubah. Proses dihentikan.');
     const chunk=selected.slice(i,i+chunkSize),batch=writeBatch(db),updates=[];
+    if(chunk.some(p=>!activeProductIds.value.has(p.docId)))throw Error('Model berubah atau sudah dihapus. Muat ulang daftar.');
     for(const p of chunk){
      if(hpp!==undefined)batch.update(doc(db,'products',p.docId),{hpp});
      for(const [mid,price] of Object.entries(prices))batch.set(doc(db,'product_prices',p.docId+'-'+mid),{product_id:p.docId,product_sku:p.sku||'',marketplace_id:mid,price,userId:uid},{merge:true});
