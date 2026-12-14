@@ -1,0 +1,41 @@
+export function modelNorm(v){return String(v??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('id-ID')}
+
+export function modelKey(m){return JSON.stringify([m.namaModel,m.warna,m.ukuran].map(modelNorm))}
+
+export function activeModel(m){return !!(m&&m.id&&modelNorm(m.namaModel)&&!m.isDeleted&&!m.deleted&&!m.archived&&!m.deletedAt&&!['deleted','dihapus','arsip','archived'].includes(modelNorm(m.status||m.statusData||m.statusProses)))}
+
+export function modelScope(rows,name,color,size){return rows.filter(m=>activeModel(m)&&modelNorm(m.namaModel)===modelNorm(name)&&(!color||modelNorm(m.warna)===modelNorm(color))&&(!size||modelNorm(m.ukuran)===modelNorm(size)))}
+
+export function ratePatch(input){const out={};for(const k of ['hargaMaklun','hargaJahit','hargaCutting','biayaProsesLainnya']){const v=input[k];if(v==null||String(v).trim()==='')continue;const n=Number(v);if(typeof v==='boolean'||!Number.isSafeInteger(n)||n<0||n>1000000000)throw Error('Biaya harus berupa rupiah bulat 0–1 miliar.');out[k]=n;}return out;}
+
+export function applyRatePatch(rows,targets,patch){const clean=ratePatch(patch);if(!targets.length||!Object.keys(clean).length)throw Error('Pilih varian dan isi biaya baru.');const ids=new Set(targets.map(m=>m.id));if(ids.size!==targets.length)throw Error('ID varian ganda.');for(const old of targets){const matches=rows.filter(m=>m.id===old.id);const now=matches[0];if(matches.length!==1||!activeModel(now)||modelKey(now)!==modelKey(old)||Object.keys(clean).some(k=>now[k]!==old[k]))throw Error('Data varian berubah. Muat ulang dan periksa kembali.');}return rows.map(m=>ids.has(m.id)?{...m,...clean}:m);}
+
+export function templateStamp(m){const r=m.combinationRecipe;return JSON.stringify([m.id,modelKey(m),m.amparCm,m.yardPerModel,m.hargaMaklun,m.hargaJahit,m.hargaCutting,m.biayaProsesLainnya,r?['pattern','mainFabric','panelName','panelFabric','panelColor','panelCm','panelYard'].map(k=>r[k]):null]);}
+
+export function sizeTemplate(m,size){const same=modelNorm(m.ukuran)===modelNorm(size);return {ukuran:size,sourceId:m.id,sourceStamp:templateStamp(m),amparCm:same?m.amparCm??'':'',panelCm:same?m.combinationRecipe?.panelCm??'':'',hargaMaklun:m.hargaMaklun??0,hargaJahit:m.hargaJahit??0,hargaCutting:m.hargaCutting??0,biayaProsesLainnya:m.biayaProsesLainnya??0};}
+
+export function buildExistingVariants(rows,name,colorInput,sizeRows,resolvePattern){
+ const clean=v=>String(v??'').trim().replace(/\s+/g,' ');
+ const colors=[...new Map(colorInput.map(clean).filter(Boolean).map(c=>[modelNorm(c),c])).values()];
+ if(!colors.length||colors.some(c=>c.length>80)||!sizeRows.length||colors.length*sizeRows.length>200)throw Error('Pilih warna dan ukuran. Maksimal 200 kombinasi per simpan.');
+ const group=modelScope(rows,name,'','');if(!group.length)throw Error('Model tidak ditemukan.');
+ const seen=new Set(),known=new Set(rows.map(modelKey)),fresh=[];let skipped=0;
+ const cm=v=>{const n=Number(v);if(v==null||v===''||typeof v==='boolean'||!Number.isFinite(n)||n<=0||n>90000)throw Error('Isi ampar dalam cm lebih dari 0.');return n;};
+ for(const row of sizeRows){
+   const size=clean(row.ukuran),key=modelNorm(size);if(!size||size.length>40||seen.has(key))throw Error('Ukuran kosong, terlalu panjang atau ganda.');seen.add(key);
+   const missing=colors.filter(warna=>!known.has(modelKey({namaModel:group[0].namaModel,warna,ukuran:size})));skipped+=colors.length-missing.length;if(!missing.length)continue;
+   const source=group.find(m=>m.id===row.sourceId);if(!source||templateStamp(source)!==row.sourceStamp)throw Error('Acuan ukuran '+size+' berubah. Pilih ulang acuan.');
+   const sameSize=group.filter(m=>modelNorm(m.ukuran)===key);if(sameSize.length&&!sameSize.some(m=>m.id===source.id))throw Error('Gunakan acuan dari ukuran '+size+' yang sudah terdaftar.');
+   const rates=ratePatch(row);if(Object.keys(rates).length!==4)throw Error('Lengkapi empat tarif biaya ukuran '+size+'.');
+   const amparCm=cm(row.amparCm);let combinationRecipe;
+   if(source.combinationRecipe){
+     const r=source.combinationRecipe,panelCm=cm(row.panelCm);
+     const fields=['mainFabric','panelName','panelFabric','panelColor'];if(fields.some(k=>!clean(r[k])))throw Error('Spesifikasi kombinasi acuan belum lengkap.');
+     const pattern=resolvePattern(group[0].namaModel,size,rows,modelNorm(source.ukuran)===key?r.pattern:'');
+     if(!pattern)throw Error('Kode pola tidak tersedia.');
+     combinationRecipe={pattern,...Object.fromEntries(fields.map(k=>[k,r[k]])),panelCm,panelYard:panelCm/90};
+   }
+   for(const warna of missing)fresh.push({namaModel:group[0].namaModel,warna,ukuran:sameSize[0]?.ukuran||size,amparCm,yardPerModel:amparCm/90,...rates,...(combinationRecipe?{combinationRecipe}:{})});
+ }
+ return {fresh,skipped,total:colors.length*sizeRows.length};
+}
