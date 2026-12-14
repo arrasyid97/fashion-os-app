@@ -11,6 +11,7 @@ import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import {loadAdsV4,summarizeAdsYear} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
+import BulkInventoryRegistration from './components/BulkInventoryRegistration.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import FinanceValidation from './components/FinanceValidation.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
@@ -3704,86 +3705,18 @@ const yearlyPrice = ref(4200000);
 const discountedMonthlyPrice = ref(250000);
 const discountedYearlyPrice = ref(2500000);
 
-async function submitAddProduct() {
-    const form = uiState.modalData;
-    const hppValue = Number(form.hpp);
-    if (!form.nama || !form.modelId || !form.warna || !form.varian) {
-        alert('Nama, Model produk, Warna, dan Varian wajib diisi.');
-        return;
+function handleInventoryRegistered(created) {
+    const uid=currentUser.value?.uid;
+    if(!uid||!Array.isArray(created))return;
+    for(const p of created){
+        if(p.userId!==uid||!p.docId)continue;
+        for(const list of [state.produk,state.inventoryPaginated]){
+            if(!list.some(x=>x.docId===p.docId))list.push(p);
+        }
     }
-    if (!Number.isFinite(hppValue) || hppValue <= 0) {
-        alert('Masukkan HPP/modal per pcs lebih dari Rp0.');
-        return;
-    }
-
-    const userId = currentUser.value.uid;
-
-    try {
-        const newProductRef = doc(collection(db, "products"));
-        // Kode internal dibuat otomatis dan unik; SKU marketplace tetap memakai Model Produk.
-        const skuFormatted = 'FO-' + newProductRef.id.toUpperCase();
-
-        const productData = {
-            id: newProductRef.id,
-            product_name: form.nama,
-            model_id: form.modelId,
-            color: form.warna || '',
-            variant: form.varian || '',
-            physical_stock: 0,
-            hpp: hppValue,
-            userId: userId,
-            sku: skuFormatted
-        };
-
-        const batch = writeBatch(db);
-        batch.set(newProductRef, productData);
-
-        state.settings.marketplaces.forEach(channel => {
-            const priceDocId = `${newProductRef.id}-${channel.id}`;
-            const priceRef = doc(db, "product_prices", priceDocId);
-            batch.set(priceRef, {
-                product_id: newProductRef.id,
-                product_sku: skuFormatted,
-                marketplace_id: channel.id,
-                price: 0,
-                userId: userId
-            });
-        });
-
-        await batch.commit();
-
-        // --- PERBAIKAN DIMULAI DI SINI ---
-
-        // Buat objek produk baru untuk ditambahkan ke state lokal
-        const newProductObject = {
-            docId: newProductRef.id,
-            sku: productData.sku,
-            nama: productData.product_name,
-            model_id: productData.model_id,
-            warna: productData.color,
-            varian: productData.variant,
-            stokFisik: productData.physical_stock,
-            hpp: productData.hpp,
-            hargaJual: {},
-            stokAlokasi: {},
-            userId: productData.userId
-        };
-
-        // 1. Tambahkan ke state utama (untuk halaman HPP, Promosi, dll)
-        state.produk.push(newProductObject);
-        
-        // 2. Tambahkan juga ke state tampilan inventaris agar UI langsung update
-        state.inventoryPaginated.push(newProductObject);
-
-        // --- AKHIR PERBAIKAN ---
-
-        alert(`Produk "${form.nama}" berhasil ditambahkan!`);
-        hideModal();
-
-    } catch (error) {
-        console.error('Error menyimpan produk:', error);
-        alert(`Gagal menyimpan produk: ${error.message}`);
-    }
+    invalidateModuleCache('products');
+    dataFetched.allProductsLoaded=false;
+    dashboardSummaryV2MemoryCache.clear();
 }
 
 
@@ -24519,7 +24452,7 @@ SKU-BAJU-PUTIH-S"
             <div class="p-4 bg-slate-50 rounded-lg border border-slate-200">
                 <h4 class="font-semibold text-lg text-indigo-700">Fungsi Tombol Utama</h4>
                  <ul class="list-disc list-inside ml-4 mt-2 space-y-2 text-sm">
-                    <li><strong>+ Tambah Produk Baru:</strong> Gunakan tombol ini untuk mendaftarkan produk atau varian baru ke dalam sistem untuk **pertama kalinya**. Produk yang baru dibuat akan memiliki stok awal 0.</li>
+                    <li><strong>+ Tambah Produk Baru:</strong> Gunakan tombol ini untuk mendaftarkan produk atau varian baru ke dalam sistem untuk **pertama kalinya**. Pilih beberapa varian sekaligus. Varian yang sudah ada ditandai dan tidak dapat didaftarkan ulang. Produk yang baru dibuat memiliki stok awal 0.</li>
                     <li><strong>Penyesuaian Stok:</strong> Gunakan tombol ini untuk mengubah jumlah stok secara manual di luar transaksi normal. Ini penting untuk:
                         <ul>
                             <li>- Mencatat stok awal saat pertama kali input produk.</li>
@@ -25104,92 +25037,7 @@ SKU-BAJU-PUTIH-S"
         <button @click="executeCompleteTransaction" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700">Ya, Selesaikan</button>
     </div>
 </div>
-<div v-if="uiState.modalType === 'addProduct'" class="bg-white rounded-lg shadow-xl p-6 max-w-3xl w-full h-full md:max-h-[120vh] flex flex-col">
-    <h3 class="text-xl font-bold mb-2">Tambah Produk Baru</h3>
-    <p class="text-sm text-slate-500 mb-4">Isi HPP/modal produk pada formulir ini agar Fashion OS bisa mencocokkan transaksi dengan biaya modal. Harga jual tiap channel dapat diatur di halaman Harga & HPP.</p>
-    <form @submit.prevent="submitAddProduct" class="space-y-4 overflow-y-auto max-h-[75vh] p-2">
-        <div class="rounded-lg border border-indigo-100 bg-indigo-50 p-3 text-sm text-indigo-800">
-            SKU penjualan diambil dari Model Produk. Fashion OS membuat kode internal produk secara otomatis untuk membedakan stok dan HPP tiap varian.
-        </div>
-        
-        <div>
-            <label for="product-model" class="block text-sm font-medium text-slate-700">Model Produk</label>
-            <div v-if="state.settings.modelProduk.length === 0" class="mt-1 p-3 bg-red-100 text-red-800 border-l-4 border-red-500 rounded-lg shadow-sm">
-                <p class="font-semibold mb-1">Peringatan:</p>
-                <p class="text-sm">Anda belum memiliki data model Produk. Silakan tambahkan di halaman Pengaturan terlebih dahulu.</p>
-                <a href="#" @click.prevent="changePage('pengaturan'); hideModal();" class="mt-2 inline-block text-red-700 font-bold hover:underline">
-                    Buka Halaman Pengaturan &raquo;
-                </a>
-            </div>
-            <select v-else v-model="uiState.modalData.modelName" @change="handleProductBaseModelChange()" id="product-model" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" required>
-                <option value="">-- Pilih Model --</option>
-                <option v-for="modelName in availableProductBaseModels" :key="modelName" :value="modelName">{{ modelName }}</option>
-            </select>
-            <p class="mt-1 text-xs text-slate-500">Pilih nama model dasar, lalu tentukan warna dan ukuran pada kolom variasi.</p>
-        </div>
-
-        <div class="relative">
-            <label for="product-variant-search" class="block text-sm font-medium text-slate-700">Variasi (Warna &amp; Ukuran)</label>
-            <input
-                type="text"
-                v-model="uiState.modalData.variantSearch"
-                @input="handleProductVariantSearch()"
-                @focus="productVariantSuggestionsOpen = true"
-                @blur="closeProductVariantSuggestions"
-                @keydown.esc="productVariantSuggestionsOpen = false"
-                id="product-variant-search"
-                class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm"
-                :disabled="!uiState.modalData.modelName"
-                :placeholder="uiState.modalData.modelName ? 'Ketik minimal 2 huruf, misalnya CHOCO M' : 'Pilih Model Produk terlebih dahulu'"
-                autocomplete="off"
-                required
-            >
-            <div
-                v-if="productVariantSuggestionsOpen && uiState.modalData.modelName && String(uiState.modalData.variantSearch || '').trim().length >= 2"
-                class="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-xl"
-            >
-                <button
-                    v-for="variantModel in filteredProductModelVariants"
-                    :key="variantModel.id"
-                    type="button"
-                    @mousedown.prevent="selectProductModelVariant(variantModel)"
-                    class="block w-full border-b border-slate-100 px-4 py-3 text-left last:border-b-0 hover:bg-indigo-50"
-                >
-                    <span class="block font-semibold text-slate-800">{{ [variantModel.namaModel, variantModel.warna, variantModel.ukuran].filter(Boolean).join(' · ') }}</span>
-                    <span class="mt-1 block text-xs text-slate-500">Pilih variasi ini untuk mengisi nama produk, warna, dan ukuran.</span>
-                </button>
-                <p v-if="filteredProductModelVariants.length === 0" class="p-3 text-sm text-slate-500">
-                    Variasi tidak ditemukan. Tambahkan warna dan ukuran ini di Daftar Model Produk terlebih dahulu.
-                </p>
-            </div>
-            <p class="mt-1 text-xs text-slate-500">Cari variasi yang sudah tercatat di Daftar Model Produk. Produk hanya bisa disimpan setelah satu variasi dipilih.</p>
-        </div>
-
-        <div>
-            <label for="product-name" class="block text-sm font-medium text-slate-700">Nama Produk</label>
-            <input type="text" v-model="uiState.modalData.nama" id="product-name" class="mt-1 block w-full rounded-md border border-slate-300 bg-slate-50 p-2 shadow-sm" placeholder="Terisi otomatis setelah variasi dipilih" readonly required>
-        </div>
-        <div>
-            <label for="product-color" class="block text-sm font-medium text-slate-700">Warna</label>
-            <input type="text" v-model="uiState.modalData.warna" id="product-color" class="mt-1 block w-full rounded-md border border-slate-300 bg-slate-50 p-2 shadow-sm" placeholder="Terisi otomatis setelah variasi dipilih" readonly required>
-        </div>
-        <div>
-            <label for="product-variant" class="block text-sm font-medium text-slate-700">Ukuran / Model</label>
-            <input type="text" v-model="uiState.modalData.varian" id="product-variant" class="mt-1 block w-full rounded-md border border-slate-300 bg-slate-50 p-2 shadow-sm" placeholder="Terisi otomatis setelah variasi dipilih" readonly required>
-        </div>
-
-        <div>
-            <label for="product-hpp" class="block text-sm font-medium text-slate-700">HPP / Modal per Produk (Rp)</label>
-            <input type="number" v-model.number="uiState.modalData.hpp" id="product-hpp" min="1" step="1" inputmode="numeric" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" placeholder="Contoh: 65000" required>
-            <p class="mt-1 text-xs text-slate-500">Masukkan modal untuk satu pcs produk, tanpa tanda titik atau koma.</p>
-        </div>
-        
-        <div class="flex justify-end gap-3 mt-15">
-            <button type="button" @click="hideModal" class="bg-slate-300 text-slate-800 font-bold py-2 px-4 rounded-lg hover:bg-slate-400">Batal</button>
-            <button type="submit" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-indigo-700">Tambah Produk</button>
-        </div>
-    </form>
-</div>
+<BulkInventoryRegistration v-if="uiState.modalType === 'addProduct'" :key="currentUser?.uid" :user-id="currentUser?.uid||''" :subscription-active="isSubscriptionActive" @close="hideModal" @created="handleInventoryRegistered" />
 
 <div v-if="uiState.modalType === 'addInvestor' || uiState.modalType === 'editInvestor'" class="bg-white rounded-lg shadow-xl p-6 max-w-2xl w-full">
     <h3 class="text-xl font-bold mb-4">{{ uiState.modalType === 'addInvestor' ? 'Tambah Investor Baru' : 'Edit Data Investor' }}</h3>
