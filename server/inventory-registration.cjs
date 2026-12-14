@@ -48,6 +48,25 @@ function subscribed(row,now){
     const value=key&&row[key];
     return !!value&&(value.toMillis?value.toMillis():value.seconds?value.seconds*1000:new Date(value).getTime())>now;
 }
+function planStockAdjustment(products,rows,type,reason){
+ if(!['penambahan','pengurangan'].includes(type))fail(400,'Tipe tidak valid.');
+ const reasons=type==='penambahan'?['Stok Awal','Hasil Produksi','Retur dari Pelanggan','Penyesuaian Inventaris','Lain-lain']:['Barang Hilang','Barang Rusak','Digunakan untuk Sampel','Penyesuaian Inventaris','Lain-lain'];
+ if(!reasons.includes(reason))fail(400,'Alasan tidak valid.');
+ if(!Array.isArray(rows)||!rows.length||rows.length>60)fail(400,'Pilih 1–60 varian.');
+ const map=new Map(products.map(p=>[p.id,p])),seen=new Set();
+ return rows.map(r=>{
+ const p=map.get(r?.id);if(!p||!active(p)||seen.has(r.id))fail(409,'Produk tidak aktif atau ganda.');seen.add(r.id);
+ const before=Number(p.physical_stock??0),hpp=Number(p.hpp??0),qty=r.qty;
+ if(!Number.isSafeInteger(before)||!Number.isSafeInteger(qty)||qty<1||qty>1000000||!Number.isFinite(hpp)||hpp<0)fail(400,'Jumlah atau HPP tidak valid.');
+ if(r.expectedStock!==before||r.expectedHpp!==hpp)fail(409,'Stok atau HPP berubah. Muat ulang sebelum menyimpan.');
+ const delta=type==='penambahan'?qty:-qty,after=before+delta;
+ if(type==='pengurangan'&&after<0)fail(409,'Stok tidak cukup untuk '+(p.product_name||p.sku));
+ if(!Number.isSafeInteger(after)||Math.abs(after)>1000000000)fail(400,'Saldo di luar batas.');
+ const loss=type==='pengurangan'?Math.round(hpp*qty):0;
+ if(!Number.isSafeInteger(loss)||loss>1000000000000)fail(400,'Kerugian di luar batas.');
+ return {id:p.id,sku:String(p.sku||''),before,after,delta,qty,hpp,loss};
+ });
+}
 async function inventoryRegistration({db,userId,input,now=new Date()}){
     const settings=db.collection('settings').doc(userId),profile=db.collection('users').doc(userId);
     const productQuery=db.collection('products').where('userId','==',userId);
@@ -55,11 +74,19 @@ async function inventoryRegistration({db,userId,input,now=new Date()}){
         const [s,p]=await Promise.all([settings.get(),productQuery.get()]);
         return {rows:catalog(s.data()?.modelProduk||[],p.docs.map(d=>({...d.data(),id:d.id})))};
     }
-    if(input.action!=='create')fail(400,'Tindakan tidak valid.');
+    if(input.action==='stockList'){
+ const [s,p]=await Promise.all([settings.get(),productQuery.get()]);
+ const models=new Map((s.data()?.modelProduk||[]).map(m=>[m.id,m]));
+ return {rows:p.docs.map(d=>({...d.data(),id:d.id})).filter(active).map(p=>{
+ const m=models.get(p.model_id||p.modelId);
+ return {id:p.id,name:String(m?.namaModel||p.product_name||p.nama||'Tanpa nama'),color:String(p.color||p.warna||''),size:String(p.variant||p.varian||''),sku:String(p.sku||''),stock:Number(p.physical_stock??0),hpp:Number(p.hpp??0),masterActive:!!m&&active(m)};
+ }).sort((a,b)=>a.name.localeCompare(b.name,'id')||a.color.localeCompare(b.color,'id')||a.size.localeCompare(b.size,'id',{numeric:true}))};
+ }
+ if(!['create','adjust'].includes(input.action))fail(400,'Tindakan tidak valid.');
     if(typeof input.operationId!=='string'||!/^[a-zA-Z0-9_-]{10,80}$/.test(input.operationId))fail(400,'ID operasi tidak valid.');
     const lock=db.collection('inventory_registration').doc(userId);
     const op=lock.collection('operations').doc(input.operationId);
-    const fingerprint=JSON.stringify(input.rows);
+    const fingerprint=input.action==='create'?JSON.stringify(input.rows):JSON.stringify([input.action,input.type,input.reason,input.rows]);
     return db.runTransaction(async tx=>{
         const [prior,l,s,u,p]=await Promise.all([tx.get(op),tx.get(lock),tx.get(settings),tx.get(profile),tx.get(productQuery)]);
         if(prior.exists){
@@ -67,7 +94,17 @@ async function inventoryRegistration({db,userId,input,now=new Date()}){
             return prior.data().result;
         }
         if(!u.exists||!subscribed(u.data(),now.getTime()))fail(403,'Langganan aktif diperlukan.');
-        const master=s.data()||{};
+        if(input.action==='adjust'){
+ const planned=planStockAdjustment(p.docs.map(d=>({...d.data(),id:d.id})),input.rows,input.type,input.reason);
+ for(const row of planned){
+ tx.update(db.collection('products').doc(row.id),{physical_stock:row.after});
+ if(row.loss>0)tx.set(db.collection('keuangan').doc(),{kategori:'Kerugian Stok',jumlah:row.loss,catatan:input.reason+': '+row.qty+' pcs x '+row.sku,jenis:'pengeluaran',userId,tanggal:now,stockAdjustmentId:input.operationId,productId:row.id});
+ }
+ const result={adjusted:planned,loss:planned.reduce((n,r)=>n+r.loss,0)};
+ tx.set(lock,{userId,version:Number(l.data()?.version||0)+1,updatedMs:now.getTime()},{merge:true});
+ tx.set(op,{fingerprint,result,createdMs:now.getTime()});return result;
+ }
+ const master=s.data()||{};
         const planned=planRegistration(master.modelProduk||[],p.docs.map(d=>({...d.data(),id:d.id})),input.rows);
         const channels=[...new Set((Array.isArray(master.marketplaces)?master.marketplaces:[]).filter(c=>active(c)&&typeof c.id==='string'&&c.id&&!c.id.includes('/')).map(c=>c.id))];
         if(planned.length*(1+channels.length)>440)fail(400,'Terlalu banyak varian dan toko dalam satu sesi. Kurangi jumlah pilihan.');
@@ -86,4 +123,4 @@ async function inventoryRegistration({db,userId,input,now=new Date()}){
         return result;
     });
 }
-module.exports={catalog,planRegistration,inventoryRegistration};
+module.exports={catalog,planRegistration,planStockAdjustment,inventoryRegistration};

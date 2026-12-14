@@ -1,0 +1,4 @@
+const test=require('node:test');const assert=require('node:assert/strict');const {planStockAdjustment}=require('../server/inventory-registration.cjs');
+const products=[{"id":"p1","physical_stock":10,"hpp":96000}],row={"id":"p1","qty":3,"expectedStock":10,"expectedHpp":96000};
+test('addition and reduction',()=>{assert.equal(planStockAdjustment(products,[row],'penambahan','Stok Awal')[0].after,13);assert.equal(planStockAdjustment(products,[row],'pengurangan','Barang Rusak')[0].loss,288000);});
+test('reject invalid and stale stock',()=>{for(const rows of [[{...row,qty:11}],[{...row,expectedStock:9}],[row,row]])assert.throws(()=>planStockAdjustment(products,rows,'pengurangan','Barang Rusak'));});

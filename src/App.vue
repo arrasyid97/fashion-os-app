@@ -12,6 +12,7 @@ import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import {loadAdsV4,summarizeAdsYear} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import BulkInventoryRegistration from './components/BulkInventoryRegistration.vue';
+import BulkStockAdjustment from './components/BulkStockAdjustment.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import FinanceValidation from './components/FinanceValidation.vue';
 import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
@@ -3717,6 +3718,9 @@ function handleInventoryRegistered(created) {
     invalidateModuleCache('products');
     dataFetched.allProductsLoaded=false;
     dashboardSummaryV2MemoryCache.clear();
+    uiState.inventoryFilterStock='all';uiState.inventorySearch='';
+    if(created[0]?.nama)uiState.activeAccordion=getInventoryModelGroupKey(created[0].nama);
+    restartInventoryLive();
 }
 
 
@@ -7952,9 +7956,9 @@ const getInventoryModelGroupKey = value =>
     `model:${getInventoryBaseModelName(value)
         .toLocaleLowerCase('id-ID')}`;
 
+const inventoryLiveProducts=ref(null), inventoryLiveModels=ref(null), inventoryLiveError=ref('');
 const inventoryProductGroups = computed(() => {
-    const loadedProducts =
-        state.inventoryPaginated || [];
+    const loadedProducts = inventoryLiveProducts.value || [];
 
     const searchTerm =
         String(uiState.inventorySearch || '')
@@ -7973,7 +7977,7 @@ const inventoryProductGroups = computed(() => {
     const groupedModels = new Map();
 
     (
-        state.settings.modelProduk ||
+        inventoryLiveModels.value ||
         []
     ).forEach(model => {
         const modelId = model?.id;
@@ -8102,18 +8106,9 @@ const inventoryProductGroups = computed(() => {
                 variants,
                 totalStock,
                 totalNilaiStok,
-                isLoaded:
-                    inventoryModelLoaded[
-                        group.groupKey
-                    ] === true,
-                isLoading:
-                    inventoryModelLoading[
-                        group.groupKey
-                    ] === true,
-                error:
-                    inventoryModelErrors[
-                        group.groupKey
-                    ] || ''
+                isLoaded: inventoryLiveProducts.value!==null,
+                isLoading: inventoryLiveProducts.value===null&&!inventoryLiveError.value,
+                error: inventoryLiveError.value
             };
         });
 
@@ -10237,7 +10232,7 @@ function unlockStatistikPenjualan() {
 function showModal(type, data = {}) {
     // --- PERBAIKAN DIMULAI DI SINI ---
     // Pastikan semua data produk sudah dimuat sebelum membuka modal yang memerlukannya
-    if (type === 'addStockIn' || type === 'priceCalculator' || type === 'addProduksi') {
+    if (type === 'priceCalculator' || type === 'addProduksi') {
         fetchAllProductData(currentUser.value.uid);
     }
     // --- AKHIR PERBAIKAN ---
@@ -15462,10 +15457,7 @@ const toggleInventoryGroup =
         uiState.activeAccordion =
             group.groupKey;
 
-        await loadInventoryModelProducts(
-            currentUser.value?.uid,
-            group
-        );
+        // All inventory groups are populated by the live server snapshot.
     };
 
 const openInventoryStock =
@@ -20027,6 +20019,37 @@ void [
     diskonMinBelanjaComputed,
     showNotesModal
 ];
+let inventoryLiveUnsubs=[],inventoryLiveGeneration=0;
+function restartInventoryLive(){
+ const gen=++inventoryLiveGeneration;
+ inventoryLiveUnsubs.forEach(stop=>stop());inventoryLiveUnsubs=[];
+ inventoryLiveProducts.value=null;inventoryLiveModels.value=null;inventoryLiveError.value='';
+ const uid=currentUser.value?.uid;if(!uid||activePage.value!=='inventaris')return;
+ const error=e=>{if(gen===inventoryLiveGeneration)inventoryLiveError.value='Sinkronisasi inventaris gagal: '+e.message;};
+ inventoryLiveUnsubs.push(onSnapshot(doc(db,'settings',uid),{includeMetadataChanges:true},snap=>{
+  if(gen!==inventoryLiveGeneration||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+  inventoryLiveModels.value=(snap.data()?.modelProduk||[]).filter(isActiveExportRecord);
+ },error));
+ inventoryLiveUnsubs.push(onSnapshot(query(collection(db,'products'),where('userId','==',uid)),{includeMetadataChanges:true},snap=>{
+  if(gen!==inventoryLiveGeneration||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+  const previous=new Map((state.produk||[]).map(p=>[p.docId,p]));
+  inventoryLiveProducts.value=snap.docs.filter(d=>isActiveExportRecord(d.data())).map(d=>{
+   const mapped=mapInventoryProductDocument(d),old=previous.get(d.id);
+   return {...mapped,hargaJual:old?.hargaJual||{},stokAlokasi:old?.stokAlokasi||{}};
+  });
+  state.inventoryPaginated=[...inventoryLiveProducts.value];
+  for(const p of inventoryLiveProducts.value){const old=previous.get(p.docId);if(old)Object.assign(old,p);else state.produk.push(p);}
+ },error));
+}
+watch([activePage,()=>currentUser.value?.uid],restartInventoryLive,{immediate:true});
+async function handleBulkStockAdjusted(payload){
+ for(const r of payload.adjusted||[])for(const list of [state.produk,state.inventoryPaginated,inventoryLiveProducts.value||[]]){
+  const p=list.find(x=>x.docId===r.id);if(p){p.stokFisik=r.after;p.physical_stock=r.after;}
+ }
+ invalidateModuleCache('products');dataFetched.allProductsLoaded=false;dashboardSummaryV2MemoryCache.clear();
+ restartInventoryLive();
+ if(payload.loss>0){invalidateModuleCache('finance');dataFetched.finance=false;try{await fetchKeuanganData(true);}catch(e){console.error(e);}}
+}
 </script>
 
 <template>
@@ -20923,7 +20946,8 @@ SKU-BAJU-PUTIH-S"
                             <h2 class="text-3xl font-bold text-slate-800">Manajemen Inventaris</h2>
                             <p class="text-slate-500 mt-1">Kelola semua produk, varian, dan stok Anda secara terpusat.</p>
                         </div>
-                        <button @click="showModal('inventarisInfo')" class="bg-indigo-100 text-indigo-700 font-bold py-2 px-4 rounded-lg hover:bg-indigo-200 text-sm">
+                        <button @click="restartInventoryLive" class="bg-white border border-slate-300 text-slate-700 font-semibold py-2 px-3 rounded-lg text-sm">Muat ulang inventaris</button>
+<button @click="showModal('inventarisInfo')" class="bg-indigo-100 text-indigo-700 font-bold py-2 px-4 rounded-lg hover:bg-indigo-200 text-sm">
                             Informasi
                         </button>
                     </div>
@@ -20946,7 +20970,8 @@ SKU-BAJU-PUTIH-S"
                     </div>
                 </div>
 
-                <div class="mb-6 p-4 bg-slate-50/50 rounded-xl border">
+                <p v-if="inventoryLiveError" class="mb-3 text-sm text-red-700">{{inventoryLiveError}}</p><p v-else-if="inventoryLiveProducts===null||inventoryLiveModels===null" class="mb-3 text-sm text-slate-500">Menyinkronkan inventaris dari Firebase…</p><p v-else class="mb-3 text-xs text-emerald-700">Data server terverifikasi · {{inventoryLiveProducts.length}} produk</p>
+<div class="mb-6 p-4 bg-slate-50/50 rounded-xl border">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label class="block text-sm font-medium text-slate-700 mb-1">Cari Nama Produk</label>
@@ -21046,7 +21071,7 @@ SKU-BAJU-PUTIH-S"
                                     <tr v-else-if="group.error">
                                         <td colspan="7" class="px-6 py-6 text-center text-red-600">
                                             {{ group.error }}
-                                            <button @click.stop="loadInventoryModelProducts(currentUser.uid, group, true)" class="ml-2 underline font-semibold">
+                                            <button @click.stop="restartInventoryLive" class="ml-2 underline font-semibold">
                                                 Coba Lagi
                                             </button>
                                         </td>
@@ -25259,79 +25284,7 @@ BAJU-PUTIH-M</pre>
     </div>
 </div>
 
-<div v-if="uiState.modalType === 'addStockIn'" class="bg-white rounded-lg shadow-xl p-6 max-w-3xl w-full max-h-[90vh] flex flex-col">
-    <div class="flex items-center gap-4 mb-4">
-        <h3 class="text-xl font-bold">Buat Penyesuaian Stok</h3>
-        <button @click="showModal('panduanStockAdjustment')" class="bg-indigo-100 text-indigo-700 font-bold py-2 px-4 rounded-lg hover:bg-indigo-200 text-sm flex items-center gap-2">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"></path></svg>
-            Informasi
-        </button>
-    </div>
-    
-    <form @submit.prevent="submitStockAdjustment" class="flex flex-col h-full space-y-4">
-        <div>
-            <label class="block text-sm font-medium text-slate-700">Tipe Penyesuaian</label>
-            <select v-model="uiState.modalData.tipe" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" required>
-                <option value="penambahan">Penambahan Stok (+)</option>
-                <option value="pengurangan">Pengurangan Stok (-)</option>
-            </select>
-        </div>
-
-        <div class="relative">
-    <label for="stock-in-sku" class="block text-sm font-medium text-slate-700">Cari SKU Produk</label>
-    <input 
-        type="text" 
-        v-model="uiState.modalData.sku" 
-        @input="handleStockInSearch"  id="stock-in-sku" 
-        class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" 
-        placeholder="Ketik SKU atau Nama Produk..." 
-        required 
-        autocomplete="off"
-    >
-    <div v-if="uiState.stockInSearchRecommendations.length > 0" class="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-        <div 
-            v-for="p in uiState.stockInSearchRecommendations" 
-            :key="p.sku" 
-            @click="selectStockInRecommendation(p)" 
-            class="p-3 hover:bg-slate-100 cursor-pointer border-b last:border-b-0"
-        >
-            <p class="font-semibold text-slate-800">{{ p.nama }}</p>
-            <p class="text-sm text-slate-500">{{ p.sku }} - {{ p.warna }} - {{ p.varian }} | <span class="font-medium">Stok: {{ p.stokFisik }}</span></p>
-        </div>
-    </div>
-</div>
-
-        <div>
-            <label for="stock-in-qty" class="block text-sm font-medium text-slate-700">Jumlah (Pcs)</label>
-            <input type="number" v-model.number="uiState.modalData.qty" id="stock-in-qty" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" placeholder="Contoh: 50" required>
-        </div>
-
-        <div>
-            <label for="stock-in-reason" class="block text-sm font-medium text-slate-700">Alasan Penyesuaian</label>
-            <select v-model="uiState.modalData.alasan" id="stock-in-reason" class="mt-1 block w-full p-2 border border-slate-300 rounded-md shadow-sm" required>
-                <option value="" disabled>-- Pilih Alasan --</option>
-                <template v-if="uiState.modalData.tipe === 'penambahan'">
-                    <option value="Stok Awal">Stok Awal</option>
-                    <option value="Hasil Produksi">Hasil Produksi</option>
-                    <option value="Retur dari Pelanggan">Retur dari Pelanggan</option>
-                    <option value="Penyesuaian Inventaris">Penyesuaian Inventaris (+)</option>
-                </template>
-                <template v-else>
-                    <option value="Barang Hilang">Barang Hilang</option>
-                    <option value="Barang Rusak">Barang Rusak</option>
-                    <option value="Digunakan untuk Sampel">Digunakan untuk Sampel</option>
-                    <option value="Penyesuaian Inventaris">Penyesuaian Inventaris (-)</option>
-                </template>
-                <option value="Lain-lain">Lain-lain</option>
-            </select>
-        </div>
-        
-        <div class="flex justify-end gap-3 mt-auto pt-4 border-t">
-            <button type="button" @click="hideModal" class="bg-slate-200 text-slate-800 font-bold py-2 px-4 rounded-lg hover:bg-slate-300">Batal</button>
-            <button type="submit" class="bg-green-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-green-700">Simpan Penyesuaian</button>
-        </div>
-    </form>
-</div>
+<BulkStockAdjustment v-if="uiState.modalType === 'addStockIn'" :key="currentUser?.uid" :user-id="currentUser?.uid||''" :subscription-active="isSubscriptionActive" @close="hideModal" @adjusted="handleBulkStockAdjusted" />
 
 <div v-if="uiState.nestedModalType === 'panduanStockIn'" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-lg shadow-xl p-6 max-w-3xl w-4/5 max-h-[90vh] flex flex-col">
