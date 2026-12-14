@@ -26221,7 +26221,7 @@ BAJU-PUTIH-M</pre>
     <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
     <p class="text-sm text-slate-500 mb-2">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
     <button type="button" @click="bulkCombinationInfo=!bulkCombinationInfo" class="text-left text-sm text-indigo-600 font-semibold mb-2">ⓘ Informasi model kombinasi</button>
-    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 90 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Model Kombinasi di Pengaturan untuk model lama.</p>
+    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 90 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Produksi di Pengaturan untuk model lama.</p>
     <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
         <div class="space-y-4 overflow-y-auto pr-1">
             <div>
@@ -26306,7 +26306,7 @@ BAJU-PUTIH-M</pre>
                 <label class="block text-sm font-medium text-slate-700">Ampar kain utama (cm/pcs)</label>
                 <input type="number" min="0.000001" max="91440" step="any" v-model.number="editAmparCm" placeholder="Contoh: 171" :disabled="isSaving" class="mt-1 w-full p-2 border rounded-md">
                 <p v-if="verifiedAmpar(uiState.modalData.amparCm,uiState.modalData.yardPerModel)===null" class="text-xs text-amber-700 mt-1">Pastikan angka ampar sudah dalam cm. Gunakan Sesuaikan Ampar Massal di daftar model agar tidak perlu mengedit satu per satu.</p>
-                <p v-if="uiState.modalData.combinationRecipe" class="text-xs text-indigo-700 mt-1">Untuk mengubah ampar utama dan panel seluruh warna pada ukuran ini sekaligus, gunakan Spesifikasi Model Kombinasi.</p>
+                <p v-if="uiState.modalData.combinationRecipe" class="text-xs text-indigo-700 mt-1">Untuk mengubah ampar utama dan panel seluruh warna pada ukuran ini sekaligus, gunakan Spesifikasi Produksi.</p>
             </div>
             <div>
                 <label class="block text-sm font-medium text-slate-700">Harga Jasa Maklun (Rp)</label>
@@ -26447,7 +26447,7 @@ BAJU-PUTIH-M</pre>
                             <div class="p-4 bg-white rounded-lg space-y-2 text-sm h-full border sticky top-0">
     <h5 class="font-semibold mb-2 text-center">Ringkasan Biaya Baris Ini</h5>
     <template v-if="productionModelFor(item)?.combinationRecipe">
-        <p class="text-indigo-700 text-sm">Biaya kombinasi dihitung dari lot yang digunakan. Buka Produksi Kombinasi untuk saldo, bahan utama, panel, jasa, dan HPP aktual.</p>
+        <p class="text-indigo-700 text-sm">Biaya kombinasi dihitung dari lot yang digunakan. Klik Kelola Produksi untuk saldo, bahan utama, panel, jasa, dan HPP aktual.</p>
         <button type="button" @click="routeCombinationFromRow(item)" class="text-indigo-600 font-bold">Lihat ringkasan kombinasi</button>
     </template>
     <template v-else>

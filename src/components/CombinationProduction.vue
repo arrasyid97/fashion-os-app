@@ -416,14 +416,14 @@ function finish(){
 <template>
 <section class="production-workspace border border-slate-200 rounded-2xl bg-white p-4 sm:p-6 mb-6">
     <div class="flex flex-wrap justify-between items-center gap-2">
-        <div><p v-if="mode==='production'" class="workspace-kicker">FASHION OS / WORKSPACE PRODUKSI</p><h3 class="font-bold text-lg sm:text-xl text-slate-800">{{ mode==='settings'?'Spesifikasi Model Kombinasi':'Produksi Kombinasi & Stok Potongan' }}</h3><p class="text-sm text-slate-500">Kelola pemotongan, stok komponen, penjahitan dan QC dalam satu alur.</p></div>
+        <div><p v-if="mode==='production'" class="workspace-kicker">FASHION OS / WORKSPACE PRODUKSI</p><h3 class="font-bold text-lg sm:text-xl text-slate-800">{{ mode==='settings'?'Spesifikasi Produksi':'Pengelolaan Produksi & Stok Potongan' }}</h3><p class="text-sm text-slate-500">Kelola pemotongan, stok komponen, penjahitan dan QC dalam satu alur.</p></div>
         <div class="flex gap-2">
             <button type="button" class="bg-indigo-50 text-indigo-700 font-semibold rounded-lg px-3 py-2 text-sm" @click="info=!info">ⓘ Informasi</button>
-            <button type="button" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm font-semibold" @click="openPanel">{{ shown?'Tutup':mode==='settings'?'Atur Kombinasi':'Buka Produksi Kombinasi' }}</button>
+            <button type="button" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm font-semibold" @click="openPanel">{{ shown?'Tutup':mode==='settings'?'Atur Spesifikasi':'Kelola Produksi' }}</button>
         </div>
     </div>
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
-        <h4 class="font-bold">Panduan produksi kombinasi</h4><p>Gunakan Input massal untuk memilih banyak model, warna dan ukuran sekaligus, atau mode satu model untuk detail stok. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
+        <h4 class="font-bold">Panduan pengelolaan produksi</h4><p>Gunakan Input massal untuk memilih banyak model, warna dan ukuran sekaligus, atau mode satu model untuk detail stok. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
         <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Kode pola dibuat otomatis, dan identitas potongan menambahkan ukuran (contoh SALFA-V1-M). Gunakan versi yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
         <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini. Pilih banyak sumber sekaligus dan tambahkan beberapa ukuran/warna ke daftar pemotongan, lalu simpan seluruh sesi. Jangan mencatat yard yang sama melalui potong kain biasa. Sisa kain belum dipotong tetap dalam yard.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
@@ -546,7 +546,7 @@ function finish(){
                 <p class="text-sm text-slate-500">Pencatatan penggunaan kain produksi</p>
                 <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
                 <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih gulungan kain, isi panjang ampar dan hasil potong aktual.</p>
-                <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Model Kombinasi. Pencatatan aktual tetap dapat dilakukan.</p>
+                <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Produksi. Pencatatan aktual tetap dapat dilakukan.</p>
                 <div class="flex flex-wrap gap-3 text-sm">
                     <button type="button" :disabled="!canWrite" @click="selectAllSources" class="font-semibold text-indigo-600">Pilih semua yang tersedia</button>
                     <button type="button" :disabled="!canWrite" @click="pickedSources=[]" class="text-slate-600">Kosongkan pilihan</button>
