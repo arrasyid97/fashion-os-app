@@ -10,9 +10,14 @@ export function ratePatch(input){const out={};for(const k of ['hargaMaklun','har
 
 export function applyRatePatch(rows,targets,patch){const clean=ratePatch(patch);if(!targets.length||!Object.keys(clean).length)throw Error('Pilih varian dan isi biaya baru.');const ids=new Set(targets.map(m=>m.id));if(ids.size!==targets.length)throw Error('ID varian ganda.');for(const old of targets){const matches=rows.filter(m=>m.id===old.id);const now=matches[0];if(matches.length!==1||!activeModel(now)||modelKey(now)!==modelKey(old)||Object.keys(clean).some(k=>now[k]!==old[k]))throw Error('Data varian berubah. Muat ulang dan periksa kembali.');}return rows.map(m=>ids.has(m.id)?{...m,...clean}:m);}
 
+// SYIRA is an explicitly confirmed single-fabric model. Preserve legacy records,
+// but do not treat a leftover recipe as an active specification or copy it.
+export function allowsAdditionalComponents(m){return modelNorm(m?.namaModel)!=='syira';}
+export function hasCombinationRecipe(m){return allowsAdditionalComponents(m)&&!!m?.combinationRecipe;}
+
 export function templateStamp(m){const r=m.combinationRecipe;return JSON.stringify([m.id,modelKey(m),m.amparCm,m.yardPerModel,m.hargaMaklun,m.hargaJahit,m.hargaCutting,m.biayaProsesLainnya,r?['pattern','mainFabric','panelName','panelFabric','panelColor','panelCm','panelYard'].map(k=>r[k]):null]);}
 
-export function sizeTemplate(m,size){const same=modelNorm(m.ukuran)===modelNorm(size);return {ukuran:size,sourceId:m.id,sourceStamp:templateStamp(m),amparCm:same?m.amparCm??'':'',panelCm:same?m.combinationRecipe?.panelCm??'':'',hargaMaklun:m.hargaMaklun??0,hargaJahit:m.hargaJahit??0,hargaCutting:m.hargaCutting??0,biayaProsesLainnya:m.biayaProsesLainnya??0};}
+export function sizeTemplate(m,size){const same=modelNorm(m.ukuran)===modelNorm(size);return {ukuran:size,sourceId:m.id,sourceStamp:templateStamp(m),amparCm:same?m.amparCm??'':'',panelCm:same&&hasCombinationRecipe(m)?m.combinationRecipe?.panelCm??'':'',hargaMaklun:m.hargaMaklun??0,hargaJahit:m.hargaJahit??0,hargaCutting:m.hargaCutting??0,biayaProsesLainnya:m.biayaProsesLainnya??0};}
 
 export function buildExistingVariants(rows,name,colorInput,sizeRows,resolvePattern){
  const clean=v=>String(v??'').trim().replace(/\s+/g,' ');
@@ -28,7 +33,7 @@ export function buildExistingVariants(rows,name,colorInput,sizeRows,resolvePatte
    const sameSize=group.filter(m=>modelNorm(m.ukuran)===key);if(sameSize.length&&!sameSize.some(m=>m.id===source.id))throw Error('Gunakan acuan dari ukuran '+size+' yang sudah terdaftar.');
    const rates=ratePatch(row);if(Object.keys(rates).length!==4)throw Error('Lengkapi empat tarif biaya ukuran '+size+'.');
    const amparCm=cm(row.amparCm);let combinationRecipe;
-   if(source.combinationRecipe){
+   if(hasCombinationRecipe(source)){
      const r=source.combinationRecipe,panelCm=cm(row.panelCm);
      const fields=['mainFabric','panelName','panelFabric','panelColor'];if(fields.some(k=>!clean(r[k])))throw Error('Spesifikasi kombinasi acuan belum lengkap.');
      const pattern=resolvePattern(group[0].namaModel,size,rows,modelNorm(source.ukuran)===key?r.pattern:'');
@@ -42,4 +47,4 @@ export function buildExistingVariants(rows,name,colorInput,sizeRows,resolvePatte
 
 export function scopedRecipeTarget(rows,name,id){if(!modelNorm(name)||!id)return undefined;const matches=modelScope(rows,name,'','').filter(m=>m.id===id);return matches.length===1?matches[0]:undefined;}
 
-export function scopedRecipePending(rows,name,body){return !body||(body.action==='recipe'&&!!scopedRecipeTarget(rows,name,body.modelId));}
+export function scopedRecipePending(rows,name,body){return !body||(body.action==='recipe'&&!!scopedRecipeTarget(rows,name,body.modelId)&&allowsAdditionalComponents(scopedRecipeTarget(rows,name,body.modelId)));}
