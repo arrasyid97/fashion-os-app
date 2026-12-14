@@ -35,8 +35,8 @@ function planRegistration(models,products,rows){
         if(!v)fail(409,'Model sudah berubah atau tidak aktif. Muat ulang daftar.');
         if(seen.has(v.modelId))fail(400,'Varian yang sama dipilih dua kali.');
         seen.add(v.modelId);
-        const hpp=Number(r.hpp);
-        if(r.hpp==null||r.hpp===''||typeof r.hpp==='boolean'||!Number.isSafeInteger(hpp)||hpp<1||hpp>1000000000)fail(400,'HPP harus berupa angka rupiah bulat lebih dari nol.');
+        const hpp=Object.prototype.hasOwnProperty.call(r,'hpp')?Number(r.hpp):0;
+        if(Object.prototype.hasOwnProperty.call(r,'hpp')&&(r.hpp==null||r.hpp===''||typeof r.hpp==='boolean'||!Number.isSafeInteger(hpp)||hpp<1||hpp>1000000000))fail(400,'HPP lama tidak valid. Muat ulang formulir.');
         if(v.existing.length)fail(409,v.name+' — '+v.color+' — '+v.size+' sudah ada di inventaris. Muat ulang daftar; tidak ada produk baru yang disimpan.');
         planned.push({...v,hpp});
     }

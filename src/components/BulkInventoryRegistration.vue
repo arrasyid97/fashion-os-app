@@ -1,7 +1,7 @@
 <template>
   <div class="register-workspace">
     <header class="register-header">
-      <div><p class="kicker">FASHION OS / INVENTARIS</p><h3 class="text-xl font-bold">Tambah Produk Baru</h3><p class="text-sm text-slate-500">Daftarkan banyak varian sekaligus. Stok awal 0, SKU internal dibuat otomatis.</p></div>
+      <div><p class="kicker">FASHION OS / INVENTARIS</p><h3 class="text-xl font-bold">Tambah Produk Baru</h3><p class="text-sm text-slate-500">Daftarkan banyak varian sekaligus. SKU otomatis, stok awal 0. Harga dan HPP diatur pada halaman Harga &amp; HPP.</p></div>
       <button type="button" class="secondary" :disabled="busy" @click="close">Tutup</button>
     </header>
     <div class="register-body">
@@ -28,24 +28,23 @@
         </div>
         <p v-if="!ready" class="text-sm text-slate-500 py-4">{{ busy?'Memeriksa data terbaru dari server…':'Daftar belum terverifikasi. Muat ulang inventaris.' }}</p>
         <div v-else class="table-wrap mt-3">
-          <table><thead><tr><th>Pilih</th><th>Model / varian</th><th>Status inventaris</th><th>HPP baru / pcs</th></tr></thead><tbody>
+          <table><thead><tr><th>Pilih</th><th>Model / varian</th><th>Status inventaris</th></tr></thead><tbody>
             <tr v-for="r in visible" :key="r.modelId" :class="selected.includes(r.modelId)?'selected-row':''">
               <td><input type="checkbox" :checked="selected.includes(r.modelId)" :disabled="busy||!!pending||r.existing.length>0" :aria-label="'Pilih '+r.name+' '+r.color+' '+r.size" @change="toggle(r,$event.target.checked)"></td>
               <td><strong>{{r.name}}</strong><span class="sub">{{r.color}} · {{r.size}}</span></td>
-              <td v-if="r.existing.length"><span class="existing">Sudah ada</span><span v-for="p in r.existing" :key="p.id" class="sub">{{p.sku||p.id}} · stok {{p.stock}} · {{money(p.hpp)}}</span><span v-if="r.existing.length>1" class="sub text-amber-700">Ada {{r.existing.length}} catatan lama; periksa inventaris.</span></td>
+              <td v-if="r.existing.length"><span class="existing">Sudah ada</span><span v-for="p in r.existing" :key="p.id" class="sub">{{p.sku||p.id}} · stok {{p.stock}}</span><span v-if="r.existing.length>1" class="sub text-amber-700">Ada {{r.existing.length}} catatan lama; periksa inventaris.</span></td>
               <td v-else><span class="missing">Belum terdaftar</span></td>
-              <td><input v-if="!r.existing.length" v-model.number="hpp[r.modelId]" type="number" min="1" max="1000000000" step="1" placeholder="Rp" :disabled="busy||!!pending||!selected.includes(r.modelId)" :aria-label="'HPP '+r.name+' '+r.color+' '+r.size"><span v-else class="text-slate-400 text-xs">Tidak diubah</span></td>
-            </tr><tr v-if="!visible.length"><td colspan="4" class="text-center text-slate-500 py-4">Tidak ada varian sesuai filter.</td></tr>
+            </tr><tr v-if="!visible.length"><td colspan="3" class="text-center text-slate-500 py-4">Tidak ada varian sesuai filter.</td></tr>
           </tbody></table>
         </div>
       </section>
-      <section class="panel">
-        <p class="kicker">LANGKAH 02</p><h4 class="font-bold">Isi HPP massal</h4><p class="text-xs text-slate-500">Terapkan pada varian terpilih (sesuai seluruh pilihan atau ukuran tertentu), lalu koreksi masing-masing bila diperlukan.</p>
-        <div class="flex flex-wrap items-end gap-2 mt-3"><label class="flex-1 min-w-[140px]">HPP per pcs<input v-model.number="bulkHpp" type="number" min="1" step="1" placeholder="Contoh: 96100" :disabled="busy||!!pending"></label><label class="flex-1 min-w-[120px]">Terapkan ke<select v-model="bulkSize" :disabled="busy||!!pending"><option value="">Semua ukuran terpilih</option><option v-for="v in selectedSizes" :key="v">{{v}}</option></select></label><button type="button" class="primary" :disabled="busy||!!pending||!validHpp(bulkHpp)||!selectedRows.length" @click="applyHpp">Terapkan HPP</button></div>
-        <details v-if="selectedRows.length" class="mt-3"><summary class="cursor-pointer text-sm font-semibold text-indigo-700">Daftar seluruh {{selectedRows.length}} varian terpilih ({{missingHpp}} belum diisi)</summary><div class="review-list"><div v-for="r in selectedRows" :key="r.modelId" class="review-row"><span>{{r.name}} · {{r.color}} · {{r.size}}</span><input v-model.number="hpp[r.modelId]" type="number" min="1" step="1" placeholder="HPP" :disabled="busy||!!pending"><button type="button" class="text-red-600 text-xs" :disabled="busy||!!pending" @click="toggle(r,false)">Hapus</button></div></div></details>
+      <section v-if="selectedRows.length" class="panel">
+        <h4 class="font-bold">Ringkasan {{selectedRows.length}} varian dipilih</h4>
+        <p class="text-xs text-slate-500">Stok awal 0. HPP dan harga jual diisi melalui Harga &amp; HPP setelah produk terdaftar.</p>
+        <div class="review-list"><div v-for="r in selectedRows" :key="r.modelId" class="flex items-center justify-between border-t py-2 text-sm"><span>{{r.name}} · {{r.color}} · {{r.size}}</span><button type="button" class="text-red-600 text-xs" :disabled="busy||!!pending" @click="toggle(r,false)">Hapus</button></div></div>
       </section>
     </div>
-    <footer class="register-footer"><div><strong>{{selectedRows.length}} varian baru</strong><p class="text-xs text-slate-500">{{missingHpp?missingHpp+' HPP belum valid':'Stok awal 0 · harga jual diatur di Harga & HPP'}}</p></div><div class="flex flex-wrap gap-2"><button type="button" class="secondary" :disabled="busy" @click="close">Tutup</button><button type="button" class="primary" :disabled="busy||!!pending||!ready||!subscriptionActive||!selectedRows.length||missingHpp>0" @click="submit(false)">{{busy?'Memproses…':'Simpan '+selectedRows.length+' Produk'}}</button></div></footer>
+    <footer class="register-footer"><div><strong>{{selectedRows.length}} varian baru</strong><p class="text-xs text-slate-500">Stok awal 0 · HPP dan harga jual diatur di Harga &amp; HPP</p></div><div class="flex flex-wrap gap-2"><button type="button" class="secondary" :disabled="busy" @click="close">Tutup</button><button type="button" class="primary" :disabled="busy||!!pending||!ready||!subscriptionActive||!selectedRows.length" @click="submit(false)">{{busy?'Memproses…':'Simpan '+selectedRows.length+' Produk'}}</button></div></footer>
   </div>
 </template>
 <script setup>
@@ -54,7 +53,7 @@ import {computed,ref,watch,onUnmounted} from 'vue';
 import {auth} from '../firebase.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean});
 const emit=defineEmits(['close','created']);
-const rows=ref([]),selected=ref([]),hpp=ref({}),family=ref(''),color=ref(''),size=ref(''),search=ref(''),status=ref('all'),bulkHpp=ref(''),bulkSize=ref(''),busy=ref(false),ready=ref(false),error=ref(''),notice=ref(''),pending=ref(null);
+const rows=ref([]),selected=ref([]),family=ref(''),color=ref(''),size=ref(''),search=ref(''),status=ref('all'),busy=ref(false),ready=ref(false),error=ref(''),notice=ref(''),pending=ref(null);
 const statuses=[{id:'all',label:'Semua'},{id:'missing',label:'Belum terdaftar'},{id:'existing',label:'Sudah ada'}];
 const norm=v=>String(v??'').trim().toLocaleLowerCase('id-ID');
 const unique=(list,k)=>[...new Set(list.map(r=>r[k]))].sort((a,b)=>a.localeCompare(b,'id',{numeric:true}));
@@ -64,13 +63,8 @@ const colors=computed(()=>unique(byFamily.value,'color')),sizes=computed(()=>uni
 const visible=computed(()=>byFamily.value.filter(r=>(!color.value||r.color===color.value)&&(!size.value||r.size===size.value)&&(status.value==='all'||(status.value==='existing')===!!r.existing.length)&&norm(search.value).split(/\s+/).every(q=>norm([r.name,r.color,r.size].join(' ')).includes(q))));
 const existingCount=computed(()=>rows.value.filter(r=>r.existing.length).length);
 const selectedRows=computed(()=>rows.value.filter(r=>selected.value.includes(r.modelId)&&!r.existing.length));
-const selectedSizes=computed(()=>unique(selectedRows.value,'size'));
-const validHpp=v=>v!==''&&Number.isSafeInteger(Number(v))&&Number(v)>0&&Number(v)<=1000000000;
-const missingHpp=computed(()=>selectedRows.value.filter(r=>!validHpp(hpp.value[r.modelId])).length);
-const money=v=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(Number(v)||0);
 let generation=0;
 watch(family,()=>{color.value='';size.value='';});
-watch(selectedSizes,v=>{if(bulkSize.value&&!v.includes(bulkSize.value))bulkSize.value='';});
 function storageKey(uid){return 'fashion-os-inventory-registration-pending-'+uid;}
 async function request(body,uid){
  const user=auth.currentUser;if(!user||user.uid!==uid)throw Error('Silakan masuk kembali.');
@@ -87,25 +81,24 @@ async function load(){
  if(family.value&&!families.value.includes(family.value))family.value='';
  }catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
-watch(()=>props.userId,uid=>{generation++;busy.value=false;ready.value=false;rows.value=[];selected.value=[];hpp.value={};pending.value=null;notice.value='';try{const raw=localStorage.getItem(storageKey(uid));if(raw)pending.value=JSON.parse(raw);}catch(_){/* unavailable */}if(uid)load();},{immediate:true});
+watch(()=>props.userId,uid=>{generation++;busy.value=false;ready.value=false;rows.value=[];selected.value=[];pending.value=null;notice.value='';try{const raw=localStorage.getItem(storageKey(uid));if(raw)pending.value=JSON.parse(raw);}catch(_){/* unavailable */}if(uid)load();},{immediate:true});
 onUnmounted(()=>{generation++;});
 function toggle(r,checked){if(busy.value||pending.value||r.existing.length)return;if(checked){if(selected.value.length>=60&&!selected.value.includes(r.modelId)){error.value='Maksimal 60 varian per sesi.';return;}selected.value=[...new Set([...selected.value,r.modelId])];}else selected.value=selected.value.filter(id=>id!==r.modelId);}
 function selectVisible(){const next=[...new Set([...selected.value,...visible.value.filter(r=>!r.existing.length).map(r=>r.modelId)])];if(next.length>60){error.value='Maksimal 60 varian per sesi. Persempit filter.';return;}selected.value=next;error.value='';}
 function clearSelection(){selected.value=[];}
-function applyHpp(){if(!validHpp(bulkHpp.value))return;for(const r of selectedRows.value)if(!bulkSize.value||r.size===bulkSize.value)hpp.value[r.modelId]=Number(bulkHpp.value);}
 function close(){if(!busy.value&&(!selectedRows.value.length||pending.value||window.confirm('Tutup formulir? Pilihan yang belum disimpan akan hilang.')))emit('close');}
 async function submit(retry){
  if(busy.value||!props.subscriptionActive)return;
- if(!retry){if(!ready.value||!selectedRows.value.length||missingHpp.value||pending.value)return;
+ if(!retry){if(!ready.value||!selectedRows.value.length||pending.value)return;
  if(!window.confirm('Tambahkan '+selectedRows.value.length+' varian baru dengan stok awal 0?'))return;
- pending.value={action:'create',operationId:crypto.randomUUID(),rows:selectedRows.value.map(r=>({modelId:r.modelId,hpp:Number(hpp.value[r.modelId])}))};
+ pending.value={action:'create',operationId:crypto.randomUUID(),rows:selectedRows.value.map(r=>({modelId:r.modelId}))};
  try{localStorage.setItem(storageKey(props.userId),JSON.stringify(pending.value));}catch(_){/* pending in memory */}
  }
  if(!pending.value)return;
  const uid=props.userId,g=++generation;busy.value=true;error.value='';notice.value='';let reload=false;
  try{const data=await request(pending.value,uid);if(g!==generation||props.userId!==uid)return;
  pending.value=null;try{localStorage.removeItem(storageKey(uid));}catch(_){/* unavailable */}
- selected.value=[];hpp.value={};ready.value=false;notice.value=(data.created||[]).length+' produk berhasil ditambahkan. Varian yang sudah ada tidak diubah.';emit('created',data.created||[]);reload=true;
+ selected.value=[];ready.value=false;notice.value=(data.created||[]).length+' produk berhasil ditambahkan. Varian yang sudah ada tidak diubah.';emit('created',data.created||[]);reload=true;
  }catch(e){if(g===generation){error.value=e.message;if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){pending.value=null;try{localStorage.removeItem(storageKey(uid));}catch(_){/* unavailable */}ready.value=false;reload=true;}}}
  finally{if(g===generation){busy.value=false;if(reload){const prior=error.value;await load();if(prior&&!error.value)error.value=prior;}}}
 }
