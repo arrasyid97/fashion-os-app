@@ -3,11 +3,12 @@
   <div class="metrics"><div><small>Model aktif</small><strong>{{groups.length}}</strong></div><div><small>Total varian</small><strong>{{active.length}}</strong></div><div><small>Warna model dipilih</small><strong>{{colors.length}}</strong></div><div><small>Ukuran model dipilih</small><strong>{{sizes.length}}</strong></div></div>
   <div class="panel">
     <div class="heading"><div><h4>Kelola model terdaftar</h4><p>Pilih model terlebih dahulu untuk menambah varian atau memperbarui biaya produksi.</p></div><span class="sync" :class="ready?'ok':''">{{ready?'Terhubung ke server':error||'Memuat data server…'}}</span></div>
-    <div class="model-tabs"><button v-for="g in groups" :key="g.key" type="button" :disabled="busy" :class="name===g.key?'chosen':'secondary'" @click="name=g.key">{{g.label}} <small>{{g.count}}</small></button></div>
-    <div v-if="name" class="heading actions"><div><h4>{{label}}</h4><p>{{group.length}} varian · {{colors.length}} warna · {{sizes.length}} ukuran</p></div><div class="buttons"><button class="primary" type="button" :disabled="!canWrite" @click="openAdd">+ Tambah warna / ukuran</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='cost'?'':'cost'">Ubah biaya massal</button></div></div>
+    <div class="model-tabs"><button v-for="g in groups" :key="g.key" type="button" :disabled="busy||specBusy||parentBusy" :class="name===g.key?'chosen':'secondary'" @click="name=g.key">{{g.label}} <small>{{g.count}}</small></button></div>
+    <div v-if="name" class="heading actions"><div><h4>{{label}}</h4><p>{{group.length}} varian · {{colors.length}} warna · {{sizes.length}} ukuran</p></div><div class="buttons"><button class="primary" type="button" :disabled="!canWrite" @click="openAdd">+ Tambah warna / ukuran</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='cost'?'':'cost'">Ubah biaya massal</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='spec'?'':'spec'">Atur Spesifikasi</button></div></div>
   </div>
   <p v-if="notice" role="status" class="notice" :class="failed?'bad':'ok'">{{notice}}</p>
-  <div v-if="mode==='add'" class="panel">
+  <div v-if="mode==='spec' && name" :key="name" class="panel"><CombinationProduction mode="settings" :settings-model-name="name" :user-id="userId" :subscription-active="subscriptionActive && ready && !parentBusy" :models="group" @changed="$emit('recipe-changed',$event)" @busy-change="specBusy=$event" @close="mode=''" /><slot name="legacy" :group="group" :label="label" /></div>
+  <div v-if="mode==='add'" :key="name+'-add'" class="panel">
     <div class="heading"><div><h4>Tambah varian — {{label}}</h4><p>Varian lama dilewati otomatis. Acuan spesifikasi dapat dipilih per ukuran.</p></div><button type="button" class="secondary" :disabled="busy" @click="mode=''">Tutup</button></div>
     <div class="subheading">1. Pilih warna</div><div class="buttons"><button type="button" class="secondary" :disabled="busy" @click="addColors=[...colors]">Semua warna terdaftar</button><button type="button" class="secondary" :disabled="busy" @click="addColors=[]">Kosongkan</button></div>
     <div class="chips"><label v-for="c in colors" :key="c"><input type="checkbox" v-model="addColors" :value="c" :disabled="busy"> {{c}}</label></div>
@@ -16,15 +17,15 @@
     <div class="buttons"><button type="button" class="secondary" :disabled="busy" @click="addAllSizes">Semua ukuran terdaftar</button><button v-for="s in sizes" :key="s" type="button" class="secondary" :disabled="busy||addSizes.some(r=>modelNorm(r.ukuran)===modelNorm(s))" @click="addSize(s)">+ {{s}}</button></div>
     <div class="inline"><input v-model="newSize" class="field" placeholder="Ukuran baru, misal XXL" :disabled="busy" @keydown.enter.prevent="addNewSize"><button type="button" class="secondary" :disabled="busy||!newSize.trim()" @click="addNewSize">+ Ukuran baru</button></div>
     <div v-for="(r,i) in addSizes" :key="r.ukuran" class="size-card">
-      <div class="heading"><strong>Ukuran {{r.ukuran}}</strong><button type="button" class="danger-link" :disabled="busy" @click="addSizes.splice(i,1)">Hapus</button></div>
-      <label class="field-label">Acuan spesifikasi<select class="field" :value="r.sourceId" :disabled="busy" @change="setSource(i,$event.target.value)"><option v-for="m in sources(r.ukuran)" :key="m.id" :value="m.id">{{m.warna}} · {{m.ukuran}} · {{m.combinationRecipe?'Kombinasi':'Bahan tunggal'}}</option></select></label>
+      <div class="heading"><strong>{{label}} — Ukuran {{r.ukuran}}</strong><button type="button" class="danger-link" :disabled="busy" @click="addSizes.splice(i,1)">Hapus</button></div>
+      <label class="field-label">Acuan spesifikasi<select class="field" :value="r.sourceId" :disabled="busy" @change="setSource(i,$event.target.value)"><option v-for="m in sources(r.ukuran)" :key="m.id" :value="m.id">{{m.namaModel}} · {{m.warna}} · {{m.ukuran}} · {{m.combinationRecipe?'Kombinasi':'Bahan tunggal'}}</option></select></label>
       <p class="muted">{{sizes.some(s=>modelNorm(s)===modelNorm(r.ukuran))?'Ampar dan biaya disalin dari acuan; periksa jika berbeda antarwarna.':'Ukuran baru: masukkan ampar aktual, jangan memakai ukuran lama tanpa pemeriksaan.'}}</p>
       <div class="fields"><label class="field-label">Ampar utama (cm)<input v-model="r.amparCm" type="number" min="0.01" step="any" class="field" :disabled="busy"></label><label v-if="isCombo(r)" class="field-label">Ampar panel (cm)<input v-model="r.panelCm" type="number" min="0.01" step="any" class="field" :disabled="busy"></label><label v-for="f in costFields" :key="f.key" class="field-label">{{f.label}} (Rp)<input v-model="r[f.key]" type="number" min="0" step="1" class="field" :disabled="busy"></label></div>
     </div>
     <div class="review"><strong>{{addPlan.fresh.length}} varian baru · {{addPlan.skipped}} sudah ada</strong><p v-if="addPlan.error" class="muted">{{addPlan.error}}</p><details v-if="addPlan.fresh.length"><summary>Lihat daftar yang akan ditambahkan</summary><div class="preview-list"><div v-for="r in addPlan.fresh" :key="modelKey(r)">{{r.namaModel}} · {{r.warna}} · {{r.ukuran}}</div></div></details><p class="muted">Hanya master model. Stok, SKU inventaris, HPP dan transaksi lama tidak diubah.</p></div>
     <div class="footer"><button type="button" class="secondary" :disabled="busy" @click="mode=''">Batal</button><button type="button" class="primary" :disabled="!canWrite||!addPlan.fresh.length||!!addPlan.error" @click="saveAdd">{{busy?'Menyimpan…':'Simpan '+addPlan.fresh.length+' varian baru'}}</button></div>
   </div>
-  <div v-if="name" class="panel">
+  <div v-if="name && mode!=='add' && mode!=='spec'" class="panel">
     <div class="heading"><div><h4>Daftar varian {{label}}</h4><p>Filter warna dan ukuran berlaku juga untuk perubahan biaya massal.</p></div><span>{{filtered.length}} varian</span></div>
     <div class="fields filters"><label class="field-label">Warna<select v-model="color" class="field" :disabled="busy"><option value="">Semua warna</option><option v-for="c in colors" :key="c">{{c}}</option></select></label><label class="field-label">Ukuran<select v-model="size" class="field" :disabled="busy"><option value="">Semua ukuran</option><option v-for="s in sizes" :key="s">{{s}}</option></select></label><label class="field-label">Cari varian<input v-model="search" class="field" placeholder="Warna atau ukuran" :disabled="busy"></label></div>
     <div v-if="mode==='cost'" class="cost-panel">
@@ -42,17 +43,19 @@
 <script setup>
 /* global defineProps, defineEmits */
 import {computed,ref,watch,onUnmounted} from 'vue';
+import CombinationProduction from './CombinationProduction.vue';
 import {db,auth} from '../firebase.js';
 import {doc,collection,onSnapshot,runTransaction} from 'firebase/firestore';
 import {modelNorm,modelKey,activeModel,modelScope,ratePatch,applyRatePatch,sizeTemplate,buildExistingVariants} from '../model-management.js';
 import {resolvePattern} from '../combination-pattern.js';
 import {verifiedAmpar,legacyAmpar} from '../production-form.js';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},parentBusy:{type:Boolean,default:false}});
-const emit=defineEmits(['edit','remove','changed']);
+const emit=defineEmits(['edit','remove','changed','recipe-changed','context-changed']);
 const costFields=[{key:'hargaMaklun',label:'Maklun'},{key:'hargaJahit',label:'Jahit'},{key:'hargaCutting',label:'Cutting'},{key:'biayaProsesLainnya',label:'Proses lain'}];
 const rows=ref([]),ready=ref(false),error=ref(''),busy=ref(false),notice=ref(''),failed=ref(false),name=ref(''),color=ref(''),size=ref(''),search=ref(''),mode=ref(''),selected=ref([]),patch=ref({}),page=ref(1);
+const specBusy=ref(false);
 const addColors=ref([]),newColors=ref(''),newSize=ref(''),addSizes=ref([]);
-const canWrite=computed(()=>ready.value&&!busy.value&&!props.parentBusy&&props.subscriptionActive&&!!props.userId&&auth.currentUser?.uid===props.userId);
+const canWrite=computed(()=>ready.value&&!busy.value&&!specBusy.value&&!props.parentBusy&&props.subscriptionActive&&!!props.userId&&auth.currentUser?.uid===props.userId);
 const active=computed(()=>rows.value.filter(activeModel));
 const groups=computed(()=>{const map=new Map();for(const m of active.value){const key=modelNorm(m.namaModel);if(!map.has(key))map.set(key,{key,label:m.namaModel,count:0});map.get(key).count++;}return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'id'));});
 const label=computed(()=>groups.value.find(g=>g.key===name.value)?.label||'');
@@ -72,7 +75,9 @@ function oldRange(k){const vals=[...new Set(targets.value.map(m=>m[k]==null?'Bel
 function ampar(cm,yard){const v=verifiedAmpar(cm);return v!==null?v+' cm':(legacyAmpar(cm,yard)??'—')+' (periksa)';}
 function resetScope(){selected.value=[];patch.value={};page.value=1;}
 watch([color,size,search,mode],resetScope,{flush:'sync'});
-watch(name,()=>{color.value='';size.value='';search.value='';mode.value='';resetScope();notice.value='';},{flush:'sync'});
+function resetAdd(){addColors.value=[];newColors.value='';newSize.value='';addSizes.value=[];}
+watch(name,()=>{color.value='';size.value='';search.value='';mode.value='';resetScope();resetAdd();specBusy.value=false;notice.value='';},{flush:'sync'});
+watch([name,mode],()=>emit('context-changed'),{flush:'sync'});
 watch(groups,g=>{if(!g.some(x=>x.key===name.value))name.value=g[0]?.key||'';});
 watch(filtered,list=>{const ids=new Set(list.map(m=>m.id));selected.value=selected.value.filter(id=>ids.has(id));if(page.value>pageCount.value)page.value=pageCount.value;});
 let unsub=null,generation=0;
@@ -80,7 +85,7 @@ watch(()=>props.userId,uid=>{if(unsub)unsub();const g=++generation;ready.value=f
 onUnmounted(()=>{generation++;if(unsub)unsub();});
 function sources(s){const same=group.value.filter(m=>modelNorm(m.ukuran)===modelNorm(s));return same.length?same:group.value;}
 function isCombo(r){return !!group.value.find(m=>m.id===r.sourceId)?.combinationRecipe;}
-function openAdd(){mode.value='add';addColors.value=[];newColors.value='';newSize.value='';addSizes.value=[];addAllSizes();}
+function openAdd(){resetAdd();mode.value='add';addAllSizes();}
 function addSize(s){if(!s||addSizes.value.some(r=>modelNorm(r.ukuran)===modelNorm(s)))return;const source=sources(s)[0];if(source)addSizes.value.push(sizeTemplate(source,s));}
 function addAllSizes(){for(const s of sizes.value)addSize(s);}
 function addNewSize(){const s=newSize.value.trim();if(!s||s.length>40)return;addSize(s);newSize.value='';}

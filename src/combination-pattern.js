@@ -6,7 +6,7 @@ export function knownPatterns(name,size,models){return [...new Map((models||[]).
 
 export function resolvePattern(name,size,models,manual=''){
     const bySize=knownPatterns(name,size,models),all=knownPatterns(name,'',models),custom=String(manual||'').trim();
-    if(bySize.length>1)throw new Error('Kode pola lama untuk ukuran '+size+' berbeda-beda. Periksa Spesifikasi Model Kombinasi terlebih dahulu.');
+    if(bySize.length>1)throw new Error('Kode pola lama untuk ukuran '+size+' berbeda-beda. Periksa Spesifikasi Produksi terlebih dahulu.');
     if(bySize.length){
         if(custom&&patternNormalize(custom)!==patternNormalize(bySize[0]))throw new Error('Ukuran '+size+' sudah memakai kode '+bySize[0]+'. Gunakan kode lama atau atur perubahan versi secara terpisah.');
         return bySize[0];

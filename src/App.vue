@@ -13572,8 +13572,10 @@ const legacyAmparUnit = ref('cm');
 const legacyAmparSelected = ref([]);
 const legacyAmparRows = ref([]);
 const legacyAmparCandidates = computed(() => (state.settings.modelProduk || []).map(m => ({...legacyModelPlan(m),name:m.namaModel,warna:m.warna,ukuran:m.ukuran})).filter(p => p.id && (p.main !== null || p.panel !== null)));
-function openLegacyAmpar() {
-    legacyAmparRows.value = legacyAmparCandidates.value.map(p => ({...p}));
+function legacyForGroup(group) { const ids = new Set(group.map(m=>m.id)); return legacyAmparCandidates.value.filter(p=>ids.has(p.id)); }
+function resetLegacyAmpar() { legacyAmparOpen.value=false; legacyAmparRows.value=[]; legacyAmparSelected.value=[]; }
+function openLegacyAmpar(group) {
+    legacyAmparRows.value = legacyForGroup(group).map(p => ({...p}));
     legacyAmparSelected.value = legacyAmparRows.value.map(p => p.id);
     legacyAmparUnit.value = 'cm';
     legacyAmparOpen.value = true;
@@ -22348,9 +22350,9 @@ SKU-BAJU-PUTIH-S"
         <button @click="addModelProduk()" class="bg-blue-600 text-white font-bold py-2 px-4 rounded-lg hover:bg-blue-700 text-sm" :disabled="!isSubscriptionActive">+ Model Baru</button>
     </div>
     
-    <CombinationProduction mode="settings" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :models="state.settings.modelProduk || []" @changed="handleCombinationUpdated" />
-    <section v-if="legacyAmparCandidates.length || legacyAmparOpen" class="mb-4 border rounded-lg p-3 space-y-3">
-        <div class="flex flex-wrap justify-between items-center gap-2"><div><strong class="text-sm">Sesuaikan Ampar Massal</strong><p class="text-xs text-slate-500">{{ legacyAmparCandidates.length }} varian masih menggunakan format lama.</p></div><button type="button" :disabled="isSaving || !isSubscriptionActive" @click="openLegacyAmpar" class="bg-indigo-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Sesuaikan Semua ke CM</button></div>
+    <ModelManagement :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :parent-busy="isSaving" @edit="openModelEdit" @remove="removeModelProduk" @changed="handleModelManagementChanged" @recipe-changed="handleCombinationUpdated" @context-changed="resetLegacyAmpar"><template #legacy="{group,label}">
+    <section v-if="legacyForGroup(group).length || legacyAmparOpen" class="mb-4 border rounded-lg p-3 space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2"><div><strong class="text-sm">Sesuaikan Ampar Massal</strong><p class="text-xs text-slate-500">{{ legacyForGroup(group).length }} varian {{label}} masih menggunakan format lama.</p></div><button type="button" :disabled="isSaving || !isSubscriptionActive" @click="openLegacyAmpar(group)" class="bg-indigo-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Sesuaikan Semua ke CM</button></div>
         <div v-if="legacyAmparOpen" class="space-y-2 border-t pt-3">
             <label class="block text-sm font-medium">Satuan angka yang dahulu kamu masukkan<select v-model="legacyAmparUnit" :disabled="isSaving" class="w-full border rounded p-2 mt-1"><option value="cm">CM — angka 192 berarti 192 cm (sesuai cara kerja saya)</option><option value="yard">Yard — konversikan angka lama menjadi cm</option></select></label>
             <p class="text-xs text-slate-600">Centang semua varian yang menggunakan satuan asal yang sama. Jika ada satuan berbeda, proses terpisah. Angka yang sudah dikonfirmasi tidak diubah lagi.</p>
@@ -22361,7 +22363,7 @@ SKU-BAJU-PUTIH-S"
             <div class="flex flex-wrap gap-2"><button type="button" :disabled="isSaving" @click="legacyAmparOpen=false" class="rounded px-3 py-2 bg-slate-200 text-sm">Batal</button><button type="button" :disabled="isSaving || !legacyAmparSelected.length || !isSubscriptionActive" @click="saveLegacyAmpar" class="bg-emerald-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Terapkan {{ legacyAmparSelected.length }} Varian</button></div>
         </div>
     </section>
-    <ModelManagement :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :parent-busy="isSaving" @edit="openModelEdit" @remove="removeModelProduk" @changed="handleModelManagementChanged" />
+</template></ModelManagement>
 </div>
                     
                     <div v-if="uiState.pengaturanTab === 'kategori-kain'" class="animate-fade-in">
@@ -26221,7 +26223,7 @@ BAJU-PUTIH-M</pre>
     <h3 class="text-xl font-bold mb-1">Tambah Model &amp; Varian Massal</h3>
     <p class="text-sm text-slate-500 mb-2">Masukkan warna sekali saja. Setiap ukuran akan dibuat untuk semua warna. Varian lama tidak akan diubah.</p>
     <button type="button" @click="bulkCombinationInfo=!bulkCombinationInfo" class="text-left text-sm text-indigo-600 font-semibold mb-2">ⓘ Informasi model kombinasi</button>
-    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk Salfa: warna jual adalah Hitam, Mahogany, dan warna badan lainnya. Panel Cream dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 90 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Produksi di Pengaturan untuk model lama.</p>
+    <p v-if="bulkCombinationInfo" class="text-xs bg-slate-50 border p-2 rounded mb-2">Untuk model dengan komponen tambahan, warna jual adalah warna bahan utama. Panel dicatat sebagai komponen bersama per ukuran dan pola. Kode pola otomatis mengikuti nama model dan kode lama jika tersedia. Identitas tiap ukuran berbeda. Isi ampar kain utama dan panel dalam cm per baju, bukan yard. Konversi otomatis 1 yard = 90 cm. Data lama yang belum dikonfirmasi perlu diperiksa. Varian lama tidak ditimpa; gunakan Spesifikasi Produksi di Pengaturan untuk model lama.</p>
     <form @submit.prevent="saveBulkModelProduk" class="flex flex-col gap-4 min-h-0">
         <div class="space-y-4 overflow-y-auto pr-1">
             <div>

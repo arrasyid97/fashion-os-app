@@ -39,3 +39,7 @@ export function buildExistingVariants(rows,name,colorInput,sizeRows,resolvePatte
  }
  return {fresh,skipped,total:colors.length*sizeRows.length};
 }
+
+export function scopedRecipeTarget(rows,name,id){if(!modelNorm(name)||!id)return undefined;const matches=modelScope(rows,name,'','').filter(m=>m.id===id);return matches.length===1?matches[0]:undefined;}
+
+export function scopedRecipePending(rows,name,body){return !body||(body.action==='recipe'&&!!scopedRecipeTarget(rows,name,body.modelId));}

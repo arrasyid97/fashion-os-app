@@ -5,11 +5,12 @@ import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
 import { bulkCutGroups, bulkCutCandidates } from '../production-bulk.js';
 import { previewFifo, cmToYard, verifiedAmpar, lotStandardCost, legacyAmpar, processCost, cutOutput } from '../production-form.js';
+import { modelScope, scopedRecipeTarget, scopedRecipePending } from '../model-management.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
-const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]}});
-const emit=defineEmits(['changed']);
+const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]},settingsModelName:{type:String,default:''}});
+const emit=defineEmits(['changed','close','busy-change']);
 const data=ref({models:[],fabric:[],lots:[],batches:[]});
-const shown=ref(false),info=ref(false),busy=ref(false),error=ref(''),notice=ref(''),pending=ref(null),tab=ref('cut');
+const shown=ref(props.mode==='settings'&&!!props.settingsModelName),info=ref(false),busy=ref(false),error=ref(''),notice=ref(''),pending=ref(null),tab=ref('cut');
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),batchQty=ref(''),worker=ref(''),serviceType=ref('pemaklun');
 const cutRows=ref([]),pickedSources=ref([]),batchRows=ref([]);
 const cutSessionInfo=ref(false);
@@ -36,8 +37,15 @@ const batchTotalQty=computed(()=>batchRows.value.reduce((n,r)=>n+(Number(r.qty)|
 const recipeForm=ref({pattern:'',mainFabric:'',panelName:'Panel tengah',panelFabric:'',panelColor:'Cream',mainCm:'',panelCm:''});
 const qc=ref(null),patternAdvanced=ref(false);
 const patternConflict=ref('');
-const allModels=computed(()=>props.mode==='settings'?props.models:data.value.models);
-const selected=computed(()=>allModels.value.find(m=>m.id===modelId.value));
+const scopedSettings=computed(()=>props.mode==='settings'&&!!props.settingsModelName);
+const allModels=computed(()=>props.mode==='settings'?(scopedSettings.value?modelScope(props.models,props.settingsModelName,'',''):props.models):data.value.models);
+const settingsLabel=computed(()=>allModels.value[0]?.namaModel||props.settingsModelName);
+const settingsRecipeEnabled=ref(false);
+const pendingInScope=computed(()=>!scopedSettings.value||scopedRecipePending(allModels.value,props.settingsModelName,pending.value));
+watch(busy,v=>emit('busy-change',v),{flush:'sync'});
+const selected=computed(()=>scopedSettings.value?scopedRecipeTarget(allModels.value,props.settingsModelName,modelId.value):allModels.value.find(m=>m.id===modelId.value));
+const hasSizeRecipe=computed(()=>!!selected.value&&allModels.value.some(m=>normalize(m.namaModel)===normalize(selected.value.namaModel)&&normalize(m.ukuran)===normalize(selected.value.ukuran)&&m.combinationRecipe));
+const settingsFormVisible=computed(()=>!!selected.value&&(hasSizeRecipe.value||settingsRecipeEnabled.value));
 const ready=computed(()=>!!selected.value?.combinationRecipe);
 const normalize=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('id-ID');
 const selectableModels=computed(()=>allModels.value.filter(x=>x.namaModel&&x.warna&&x.ukuran&&(props.mode==='settings'||x.combinationRecipe)));
@@ -283,6 +291,7 @@ async function reload(){
     catch(e){error.value=e.message}finally{busy.value=false}
 }
 async function openPanel(){
+    if(scopedSettings.value){if(!busy.value)emit('close');return;}
     shown.value=!shown.value;
     if(shown.value&&props.mode==='production')await reload();
 }
@@ -306,6 +315,7 @@ async function loadProducts(mid){
     if(modelId.value===mid){products.value=result.products;if(!products.value.some(p=>p.id===productId.value))productId.value='';}
 }
 watch(modelId,async mid=>{
+    settingsRecipeEnabled.value=false;
     correctionPart.value='';correctionForm.value=null;
     patternAdvanced.value=false;
     patternConflict.value='';
@@ -321,6 +331,7 @@ watch(modelId,async mid=>{
     pickedSources.value=[];productId.value='';products.value=[];
     if(mid&&props.mode==='production'){try{await loadProducts(mid)}catch(e){error.value=e.message}}
 });
+watch(allModels,()=>{if(scopedSettings.value&&modelId.value&&!selected.value)modelId.value='';});
 watch(role,()=>{pickedSources.value=[]});
 watch(tab,()=>{resetBulkProducts();});
 watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
@@ -328,7 +339,7 @@ function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
 function clearPending(){pending.value=null;try{localStorage.removeItem(pendingKey());}catch(_){/* no local storage */}}
-watch(shown,visible=>{if(visible&&!pending.value){try{const saved=localStorage.getItem(pendingKey());if(saved)pending.value=JSON.parse(saved);}catch(_){/* ignore invalid local record */}}});
+watch(shown,visible=>{if(visible&&!pending.value){try{const saved=localStorage.getItem(pendingKey());if(saved)pending.value=JSON.parse(saved);}catch(_){/* ignore invalid local record */}}},{immediate:true});
 async function write(body,message){
     if(!canWrite.value)return;
     if(!window.confirm(message))return;
@@ -336,7 +347,7 @@ async function write(body,message){
     await retry();
 }
 async function retry(){
-    if(!pending.value||busy.value||!props.subscriptionActive)return;
+    if(!pending.value||busy.value||!props.subscriptionActive||!pendingInScope.value)return;
     busy.value=true;error.value='';notice.value='';
     const body=pending.value;
     try{
@@ -364,14 +375,14 @@ function startNewPattern(){
 }
 function saveRecipe(){
     const m=selected.value;
-    if(!m)return;
+    if(!m||!canWrite.value||(scopedSettings.value&&!settingsFormVisible.value))return;
     const previous=knownPatterns(m.namaModel,m.ukuran,allModels.value);
     const changed=previous.some(p=>normalize(p)!==normalize(recipeForm.value.pattern));
     const warning=changed?' Kode pola berubah: potongan versi lama tetap tersimpan dan tidak akan dialokasikan ke versi baru. Pastikan stok lama sudah ditangani.':'';
     const {mainCm,panelCm,...fields}=recipeForm.value;
     const mainYard=cmToYard(mainCm),panelYard=cmToYard(panelCm);
     if(!(mainYard>0)||!(panelYard>0)||mainYard>1000||panelYard>1000){error.value='Isi ampar utama dan kombinasi dalam cm dengan benar.';return;}
-    write({action:'recipe',modelId:modelId.value,mainCm:Number(mainCm),recipe:{...fields,panelCm:Number(panelCm),panelYard}},'Simpan standar ampar cm untuk seluruh warna model dan ukuran ini? ID, stok, biaya lot dan SKU lama tetap.'+warning);
+    write({action:'recipe',modelId:modelId.value,mainCm:Number(mainCm),recipe:{...fields,panelCm:Number(panelCm),panelYard}},'Simpan standar ampar cm untuk '+m.namaModel+' ukuran '+m.ukuran+' (seluruh warna)? ID, stok, biaya lot dan SKU lama tetap.'+warning);
 }
 function alreadyQueued(f){
     if(!ready.value)return false;
@@ -416,14 +427,14 @@ function finish(){
 <template>
 <section class="production-workspace border border-slate-200 rounded-2xl bg-white p-4 sm:p-6 mb-6">
     <div class="flex flex-wrap justify-between items-center gap-2">
-        <div><p v-if="mode==='production'" class="workspace-kicker">FASHION OS / WORKSPACE PRODUKSI</p><h3 class="font-bold text-lg sm:text-xl text-slate-800">{{ mode==='settings'?'Spesifikasi Produksi':'Pengelolaan Produksi & Stok Potongan' }}</h3><p class="text-sm text-slate-500">Kelola pemotongan, stok komponen, penjahitan dan QC dalam satu alur.</p></div>
+        <div><p v-if="mode==='production'" class="workspace-kicker">FASHION OS / WORKSPACE PRODUKSI</p><h3 class="font-bold text-lg sm:text-xl text-slate-800">{{ mode==='settings'?'Spesifikasi Produksi'+(scopedSettings?' — '+settingsLabel:''):'Pengelolaan Produksi & Stok Potongan' }}</h3><p class="text-sm text-slate-500">{{ mode==='settings'?'Atur standar bahan dan ampar untuk model yang dipilih.':'Kelola pemotongan, stok komponen, penjahitan dan QC dalam satu alur.' }}</p></div>
         <div class="flex gap-2">
             <button type="button" class="bg-indigo-50 text-indigo-700 font-semibold rounded-lg px-3 py-2 text-sm" @click="info=!info">ⓘ Informasi</button>
-            <button type="button" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm font-semibold" @click="openPanel">{{ shown?'Tutup':mode==='settings'?'Atur Spesifikasi':'Kelola Produksi' }}</button>
+            <button type="button" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm font-semibold" :disabled="scopedSettings&&busy" @click="openPanel">{{ shown?'Tutup':mode==='settings'?'Atur Spesifikasi':'Kelola Produksi' }}</button>
         </div>
     </div>
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
-        <h4 class="font-bold">Panduan pengelolaan produksi</h4><p>Gunakan Input massal untuk memilih banyak model, warna dan ukuran sekaligus, atau mode satu model untuk detail stok. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
+        <template v-if="mode==='settings'"><h4 class="font-bold">Panduan spesifikasi produksi</h4><p>Pilih varian dari model yang sedang dikelola. Model bahan tunggal tidak memerlukan panel tambahan. Untuk model dengan komponen tambahan, spesifikasi panel berlaku pada semua warna dalam ukuran yang dipilih. Periksa ampar dalam cm (1 yard = 90 cm). Pengaturan tidak mengubah stok atau biaya historis.</p></template><template v-else><h4 class="font-bold">Panduan pengelolaan produksi</h4><p>Gunakan Input massal untuk memilih banyak model, warna dan ukuran sekaligus, atau mode satu model untuk detail stok. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
         <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Kode pola dibuat otomatis, dan identitas potongan menambahkan ukuran (contoh SALFA-V1-M). Gunakan versi yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
         <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini. Pilih banyak sumber sekaligus dan tambahkan beberapa ukuran/warna ke daftar pemotongan, lalu simpan seluruh sesi. Jangan mencatat yard yang sama melalui potong kain biasa. Sisa kain belum dipotong tetap dalam yard.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
@@ -431,14 +442,14 @@ function finish(){
         <p>5. Jika ada bagian cacat, cari kain di karung sisa produksi dulu, lalu sisa gulungan terbuka, baru gulungan baru. Karung tidak perlu kode roll; cocokkan bahan dan warna secara fisik. Jika sudah dibebankan dan tidak masih di saldo gudang, tidak ada biaya tambahan. Jika asal/modal tidak jelas, tandai belum terverifikasi. Jangan pilih karung untuk kain yang diketahui masih tercatat di gudang; gunakan sumber gudang yang sesuai. Sisa gulungan dan gulungan baru mengurangi saldo dan menambah modal batch.</p>
         <p>6. Setelah jahit, input hasil lolos QC dan biaya aktual. Inventaris hanya bertambah dari hasil lolos QC. HPP aktual batch mencakup potongan terpakai, biaya jasa dan aksesori, bukan potongan sisa. Cutting dan proses lainnya diambil dari tarif model dan dikunci untuk seluruh jumlah yang diproses. Jangan masukkan cutting lagi ke tarif jasa jika sudah terpisah. Untuk batch lama, input aksesori tetap tersedia. HPP master tidak ditimpa otomatis.</p>
         <p>7. Klik Lihat / koreksi potongan pada saldo utama atau panel. Pilih lot sumber dan perbaiki jumlah set atau yard aktual dengan alasan. Lot harus masih utuh, belum terpakai/dialokasikan. Pembatalan seluruh catatan hanya jika kain sebenarnya belum dipotong. Komponen lengkap dihitung otomatis. Riwayat koreksi tersimpan. Data lama tidak dimigrasikan. Laporan kombinasi dan biaya batch tersedia di menu ini; laporan lama tidak digabung otomatis.</p>
-        <button type="button" class="text-indigo-600 font-semibold" @click="info=false">Tutup Informasi</button>
+        </template><button type="button" class="text-indigo-600 font-semibold" @click="info=false">Tutup Informasi</button>
     </div>
     <div v-if="shown" class="mt-4 space-y-4">
         <p v-if="error" class="p-3 rounded-lg bg-red-50 text-red-700 text-sm">{{ error }}</p>
         <p v-if="notice" class="p-3 rounded-lg bg-emerald-50 text-emerald-700 text-sm">{{ notice }}</p>
         <div v-if="pending" class="p-3 rounded-lg border border-amber-300 text-sm">
-            <p>Permintaan belum terkonfirmasi. Jangan input ulang. Tombol ini mengirim ID operasi yang sama untuk mencegah pencatatan ganda.</p>
-            <button type="button" :disabled="busy || !subscriptionActive" class="mt-2 font-bold text-indigo-600 disabled:opacity-50" @click="retry">Coba lagi permintaan yang sama</button>
+            <p v-if="!pendingInScope">Ada permintaan lama yang belum terkonfirmasi untuk model atau menu lain. Buka model asal atau halaman produksi untuk menyelesaikannya. Tidak akan dikirim dari model ini.</p><p v-else>Permintaan belum terkonfirmasi. Jangan input ulang. Tombol ini mengirim ID operasi yang sama untuk mencegah pencatatan ganda.</p>
+            <button type="button" :disabled="busy || !subscriptionActive || !pendingInScope" class="mt-2 font-bold text-indigo-600 disabled:opacity-50" @click="retry">Coba lagi permintaan yang sama</button>
         </div>
         <div v-if="mode==='production'" class="workspace-tabs">
             <button v-for="t in [{id:'cut',name:'Pemotongan kain'+(cutRows.length?' ('+cutRows.length+')':'')},{id:'stock',name:'Stok potongan'},{id:'reserve',name:'Buat batch jahit'+(batchRows.length?' ('+batchRows.length+')':'')},{id:'batches',name:'Batch & hasil QC'}]" :key="t.id" type="button" class="workspace-tab" :class="tab===t.id?'is-active':''" @click="tab=t.id">{{ t.name }}</button>
@@ -485,11 +496,12 @@ function finish(){
             <p v-if="bulkError" class="text-sm text-red-700 bg-red-50 p-3 rounded-lg">{{ bulkError }}</p>
         </div>
         <div v-if="mode==='settings'||(entryMode==='single'&&(tab==='cut'||tab==='reserve'))">
-            <ProductionModelPicker v-model="modelId" :models="selectableModels" :disabled="busy||!!pending" />
+            <label v-if="scopedSettings" class="block text-sm font-medium">Varian {{settingsLabel}}<select v-model="modelId" :disabled="busy||!!pending" class="mt-1 w-full border rounded-md p-2 text-sm bg-white"><option value="">Pilih warna dan ukuran</option><option v-for="m in selectableModels" :key="m.id" :value="m.id">{{m.namaModel}} — {{m.warna}} — {{m.ukuran}}</option></select></label><ProductionModelPicker v-else v-model="modelId" :models="selectableModels" :disabled="busy||!!pending" />
             <p v-if="mode==='production'&&!allModels.some(m=>m.combinationRecipe)" class="mt-2 text-sm text-slate-500">Belum ada model kombinasi. Atur spesifikasi melalui Pengaturan → Daftar Model Produk.</p>
         </div>
-        <form v-if="mode==='settings'&&selected" @submit.prevent="saveRecipe" class="space-y-3">
-            <p class="text-xs text-slate-500">Pengaturan diterapkan pada seluruh warna dari nama model dan ukuran yang dipilih, tanpa mengganti ID. Untuk ukuran lain, pilih variannya lagi.</p>
+        <div v-if="scopedSettings&&selected&&!settingsFormVisible" class="border rounded-lg p-3 space-y-2 text-sm"><strong>{{selected.namaModel}} — {{selected.warna}} — {{selected.ukuran}}</strong><p>Model bahan tunggal. Ampar utama: {{verifiedAmpar(selected.amparCm,selected.yardPerModel)??legacyAmpar(selected.amparCm,selected.yardPerModel)??'Belum diatur'}} cm.</p><p class="text-slate-500">Untuk mengubah ampar utama atau biaya, gunakan Edit pada daftar varian. Panel tambahan tidak wajib.</p><button type="button" :disabled="!canWrite" class="text-indigo-600 font-semibold" @click="settingsRecipeEnabled=true">+ Atur komponen kain tambahan</button></div>
+        <form v-if="mode==='settings'&&selected&&(!scopedSettings||settingsFormVisible)" @submit.prevent="saveRecipe" class="space-y-3">
+            <p class="text-sm font-semibold">Target: {{selected.namaModel}} — ukuran {{selected.ukuran}} (seluruh warna)</p><p class="text-xs text-slate-500">Pengaturan diterapkan pada seluruh warna dari nama model dan ukuran yang dipilih, tanpa mengganti ID. Untuk ukuran lain, pilih variannya lagi.</p>
             <div class="border rounded-lg p-3 bg-slate-50 space-y-2 text-sm">
                 <p class="text-xs text-slate-600">Kode pola otomatis, kode lama tetap dipertahankan.</p>
                 <p>Identitas potongan: <strong>{{ patternSizeLabel(recipeForm.pattern,selected.ukuran) }}</strong></p>
