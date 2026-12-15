@@ -19,7 +19,7 @@ function planAmparReconciliation({models,lots,batches,stocks,rows,cutoff,compone
  for(const l of lots){
   if(l.voided||!keys.has(l.key))continue;
   if(!Number.isFinite(l.createdMs)||l.createdMs>cutoff){skips.newer++;continue;}
-  if(l.amparReconciliationId){skips.corrected++;continue;}
+  // During the temporary correction period, recompute against the current stored lot, not the original snapshot.
   const cm=keys.get(l.key), ms=l.measurement;
   if(ms?.measured===true){skips.measured++;continue;}
   if(ms?.method!=='output'||ms.measured!==false||!validCm(ms.lengthCm)||ms.cmPerYard!==90||ms.actualQty!==l.qty||!int(l.qty)||l.qty===0||!near(Number(l.yard),round(ms.lengthCm*l.qty/90))){skips.legacy++;continue;}
