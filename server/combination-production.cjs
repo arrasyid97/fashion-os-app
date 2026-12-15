@@ -266,7 +266,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','reconcileFabric','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','finishMany','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','reconcileFabric','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -484,6 +484,29 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.set(root.collection('deletions').doc(opId),{userId,kind:'batch',batchId:b.id,previousStatus:b.status,mode,createdMs:now.getTime()});
                 result={changed:'batch',batchId:b.id,archived:true};
             }
+        }else if(action==='finishMany'){
+            const rows=input.rows;
+            if(!Array.isArray(rows)||!rows.length||rows.length>100)fail(400,'Pilih 1–100 batch untuk QC massal.');
+            if(input.confirmAllReceived!==true)fail(400,'Konfirmasi seluruh batch terpilih sudah disetor dan diperiksa.');
+            const ids=rows.map(r=>id(r.batchId));if(new Set(ids).size!==ids.length)fail(400,'Batch duplikat.');
+            const snaps=await Promise.all(ids.map(v=>tx.get(batches.doc(v))));
+            const selected=snaps.map(s=>owned(s,userId,'Batch tidak ditemukan.'));
+            const productIds=[...new Set(selected.map(b=>id(b.productId)))];
+            const products=await Promise.all(productIds.map(v=>tx.get(db.collection('products').doc(v))));
+            const stockMap=new Map(products.map(s=>{const p=owned(s,userId,'Produk inventaris tidak tersedia.');return [p.id,{p,ref:s.ref,stock:number(p.physical_stock??0,-1000000000,1000000000,true),added:0}];}));
+            const plans=selected.map((b,i)=>{
+                const row=rows[i];if(b.status!=='reserved'||b.archived||row.expectedQty!==b.qty||row.expectedMaterialCost!==b.materialCost)fail(409,'Batch '+b.model+' '+b.color+' '+b.size+' berubah. Muat ulang sebelum QC.');
+                const good=number(row.good,0,b.qty,true),labor=number(row.labor,0,1000000000000,true);
+                const accessories=b.processCostVersion===1?number(b.cuttingCost+b.otherProcessCost,0,1000000000000,true):number(row.accessories,0,1000000000000,true);
+                const target=stockMap.get(b.productId),p=target.p;
+                if(p.model_id!==b.modelId||p.sku!==b.sku||norm(p.color)!==norm(b.color)||norm(p.variant)!==norm(b.size))fail(409,'Identitas produk berubah sejak batch dibuat.');
+                const finishedDate=workDay(input.finishedDate,now);if(b.workDate&&finishedDate<b.workDate)fail(400,'Tanggal setoran sebelum tanggal penyerahan.');
+                target.added+=good;
+                return {ref:snaps[i].ref,fields:{status:'finished',good,reject:b.qty-good,labor,accessories,...qcCost(b.materialCost,labor,accessories,good),finishedDate,closedMs:now.getTime(),qcOperationId:opId}};
+            });
+            const stockAfter={};for(const [pid,t] of stockMap){const next=number(t.stock+t.added,-1000000000,1000000000,true);stockAfter[pid]=next;if(t.added)tx.update(t.ref,{physical_stock:next});}
+            for(const p of plans)tx.update(p.ref,p.fields);
+            result={changed:'products',rows:plans.length,good:plans.reduce((n,p)=>n+p.fields.good,0),reject:plans.reduce((n,p)=>n+p.fields.reject,0),stockAfter};
         }else if(action==='finish'||action==='cancel'){
             const ref=batches.doc(id(input.batchId));
             const b=owned(await tx.get(ref),userId,'Batch kombinasi tidak ditemukan.');
