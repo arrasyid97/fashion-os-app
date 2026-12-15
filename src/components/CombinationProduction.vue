@@ -237,6 +237,25 @@ const correctionCost=computed(()=>{
     return f.mode==='void'?0:Math.round(Number(l.cost)/Number(l.yard)*Number(f.yard));
 });
 function correctionAllowed(l){return !!l&&!l.voided&&l.remaining===l.qty&&l.costRemaining===l.cost;}
+const stockChecked=ref([]);
+const deletableLots=computed(()=>data.value.lots.filter(correctionAllowed));
+const selectedStockLots=computed(()=>deletableLots.value.filter(l=>stockChecked.value.includes(l.id)));
+const allStockChecked=computed(()=>deletableLots.value.length>0&&selectedStockLots.value.length===deletableLots.value.length);
+function toggleAllStock(){stockChecked.value=allStockChecked.value?[]:deletableLots.value.map(l=>l.id);}
+function deleteSelectedStock(){
+    if(!canWrite.value||!selectedStockLots.value.length)return;
+    const chosen=selectedStockLots.value;
+    // Keep each transaction below Firestore's write limit.
+    const group=chosen.slice(0,100);
+    const rows=group.map(l=>({lotId:l.id,expectedVersion:l.correctionVersion||0,expectedQty:l.qty,expectedYard:l.yard,sourceState:l.sourceMissing?'missing':l.sourceClosed?'closed':'active'}));
+    const noRestore=group.filter(l=>l.sourceMissing||l.sourceClosed);
+    const qty=group.reduce((n,l)=>n+Number(l.qty),0);
+    const restore=group.filter(l=>!l.sourceMissing&&!l.sourceClosed).reduce((n,l)=>n+Number(l.yard),0);
+    return confirmDelete({action:'deleteCuts',rows,confirmUncut:true},
+      'Hapus '+group.length+' catatan ('+qty+' set)? Hanya untuk catatan salah input yang tidak mewakili potongan fisik.'+(chosen.length>100?' Maksimal 100 catatan per transaksi; sisanya tetap terpilih.':''),
+      'Saldo '+basisLabel(restore)+' yard dari sumber aktif akan dikembalikan. '+noRestore.length+' catatan dengan sumber lama ditutup/hilang tidak mengembalikan yard atau modal. Riwayat koreksi dipertahankan. Lanjutkan?');
+}
+
 function openCorrection(part){correctionPart.value=part;correctionForm.value=null;}
 function editCutLot(l){
     if(!canWrite.value||!correctionAllowed(l))return;
@@ -337,6 +356,7 @@ async function request(body){
 async function load(){
     if(props.mode==='settings')return;
     data.value=await request({action:'list'});
+    stockChecked.value=stockChecked.value.filter(id=>data.value.lots.some(l=>l.id===id&&correctionAllowed(l)));
     if(!data.value.models.some(m=>m.id===modelId.value))modelId.value='';
     const validIds=bulkIds.value.filter(id=>data.value.models.some(m=>m.id===id&&activeModel(m)));
     if(validIds.length!==bulkIds.value.length)bulkIds.value=validIds;
@@ -391,7 +411,7 @@ watch(modelId,async mid=>{
 watch(allModels,()=>{if(scopedSettings.value&&modelId.value&&!selected.value)modelId.value='';});
 watch(role,()=>{pickedSources.value=[]});
 watch(tab,()=>{resetBulkProducts();});
-watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';cutter.value='';cutChecked.value=[];sewChecked.value=[];cutFilter.value='';sewFilter.value='';cutDate.value=today();sewDate.value=today();singleTypes.value={};singleFabric.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
+watch(()=>props.userId,()=>{stockChecked.value=[];shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';cutter.value='';cutChecked.value=[];sewChecked.value=[];cutFilter.value='';sewFilter.value='';cutDate.value=today();sewDate.value=today();singleTypes.value={};singleFabric.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -416,6 +436,7 @@ async function retry(){
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
         if(body.action==='repair'){repairForm.value=null;qc.value=null;notice.value='Pemakaian kain pengganti tersimpan. '+(body.source==='bag'&&body.bagCostStatus==='unknown'?'Modal belum terverifikasi.':'Ringkasan modal diperbarui.');}
         if(body.action==='correctCut'||body.action==='deleteCut'){correctionForm.value=null;notice.value=body.action==='deleteCut'?(result.warehouseRestored===false?'Catatan potongan dihapus dari stok aktif. Sumber kain tidak tersedia atau sudah ditutup; tidak ada pengembalian yard atau modal. Riwayat dan nilai asal disimpan untuk rekonsiliasi.':'Catatan potongan dihapus. Saldo kain dan modal dikembalikan sesuai catatan.'):'Koreksi potongan berhasil disimpan. Saldo dan modal diperbarui dari server.';}
+        if(body.action==='deleteCuts'){const deleted=new Set(body.rows.map(r=>r.lotId));stockChecked.value=stockChecked.value.filter(id=>!deleted.has(id));correctionForm.value=null;notice.value='Berhasil menghapus '+result.deleted+' catatan ('+result.deletedQty+' set). '+result.withoutRestore+' catatan tanpa pengembalian kain. Riwayat koreksi tersimpan.';}
         if(body.action==='deleteBatch'){qc.value=null;repairForm.value=null;notice.value=body.expectedStatus==='reserved'?'Batch dibatalkan dan dihapus dari daftar. Stok potongan dan modal dikembalikan.':'Batch dihapus dari riwayat aktif. Catatan arsip dan saldo historis tetap tersimpan.';}
         if(body.action==='restoreBatchHistory')notice.value='Batch ditampilkan kembali dalam riwayat.';
         emit('changed',result);
@@ -749,9 +770,10 @@ function finish(){
             <div v-if="panelStockGroups.length" class="bulk-panel space-y-2"><h4 class="font-bold">Stok panel bersama</h4><p class="text-xs text-slate-500">Saldo yang sama dipakai semua warna badan dengan ukuran dan pola yang cocok.</p><div v-for="g in panelStockGroups" :key="g.key" class="flex flex-wrap justify-between gap-2 border rounded-lg p-3 text-sm"><div><strong>{{g.model}} · {{g.color}} · {{g.size}}</strong><p class="text-xs text-slate-500">{{g.fabric}} · {{g.pattern}} · {{g.component}}</p><p class="text-xs text-slate-500">Warna badan: {{g.colors.join(', ')||'Spesifikasi lama'}}</p></div><strong class="text-indigo-700">{{g.qty}} set tersedia</strong></div></div>
             <div class="font-semibold">Saldo potongan aktif: {{ data.lots.reduce((n,l)=>n+l.remaining,0) }} set · {{ money(lotValue) }}</div>
             <p class="text-xs text-slate-500">Setiap lot membawa biaya dan sumber gulungan sendiri. Lot dengan saldo nol disembunyikan.</p>
+            <div v-if="data.lots.length" class="sticky top-0 z-10 bg-white border rounded-lg p-3 space-y-2 shadow-sm"><div class="flex flex-wrap items-center justify-between gap-3"><label class="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" :checked="allStockChecked" :disabled="!canWrite||!deletableLots.length" @change="toggleAllStock">Pilih semua yang dapat dihapus ({{deletableLots.length}})</label><div class="flex flex-wrap items-center gap-2"><span class="text-xs text-slate-600">{{selectedStockLots.length}} catatan terpilih · {{selectedStockLots.reduce((n,l)=>n+Number(l.qty),0)}} set</span><button type="button" @click="stockChecked=[]" :disabled="!canWrite||!stockChecked.length" class="border rounded px-3 py-2 text-xs">Kosongkan</button><button type="button" @click="deleteSelectedStock" :disabled="!canWrite||!selectedStockLots.length" class="bg-red-600 text-white rounded px-3 py-2 text-sm font-semibold disabled:opacity-50">Hapus terpilih ({{selectedStockLots.length}})</button></div></div><p class="text-xs text-slate-500">Catatan yang sudah terpakai atau dialokasikan tidak dapat dipilih. Maksimal 100 catatan per transaksi.</p></div>
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
-            <div v-for="l in data.lots" :key="l.id" class="production-entry-card text-sm flex flex-wrap justify-between gap-2">
-                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p class="text-xs text-slate-500">{{l.worker||'Tukang potong belum tercatat'}} · {{l.workDate||new Date(l.createdMs).toLocaleDateString('id-ID')}}</p><p v-if="l.sourceMissing||l.sourceClosed" class="text-xs text-amber-700 mt-1">Sumber kain {{l.sourceClosed?'sudah ditutup pada sistem lama':'tidak ditemukan'}}. Catatan salah dapat dihapus tanpa mengembalikan yard atau modal.</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
+            <div v-for="l in data.lots" :key="l.id" class="production-entry-card text-sm flex flex-wrap justify-between gap-2" :class="stockChecked.includes(l.id)?'border-indigo-400 bg-indigo-50':''">
+                <label class="flex items-start pt-1"><input type="checkbox" v-model="stockChecked" :value="l.id" :disabled="!canWrite||!correctionAllowed(l)" :aria-label="'Pilih '+l.model+' '+l.color+' '+l.size"></label><div class="flex-1"><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p class="text-xs text-slate-500">{{l.worker||'Tukang potong belum tercatat'}} · {{l.workDate||new Date(l.createdMs).toLocaleDateString('id-ID')}}</p><p v-if="l.sourceMissing||l.sourceClosed" class="text-xs text-amber-700 mt-1">Sumber kain {{l.sourceClosed?'sudah ditutup pada sistem lama':'tidak ditemukan'}}. Catatan salah dapat dihapus tanpa mengembalikan yard atau modal.</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
                 <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><button type="button" :disabled="!canWrite||!correctionAllowed(l)" :title="correctionAllowed(l)?'Hapus catatan salah input':'Potongan sudah digunakan atau dialokasikan'" class="ml-3 text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteCutLot(l)">Hapus</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>
