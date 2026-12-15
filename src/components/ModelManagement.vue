@@ -49,8 +49,8 @@
       <div class="heading"><div><h4>Ubah panjang ampar — {{label}}</h4><p>Pilih varian dengan filter atau checkbox. Masukkan panjang baru per ukuran dalam cm; kolom kosong tidak diubah.</p></div><button type="button" class="secondary" :disabled="busy" @click="mode=''">Tutup</button></div>
       <div class="buttons"><button type="button" class="secondary" :disabled="busy||!filtered.length" @click="selected=filtered.map(m=>m.id)">Pilih semua {{filtered.length}} hasil filter</button><button type="button" class="secondary" :disabled="busy" @click="selected=[]">Kosongkan pilihan</button></div>
       <div class="table-wrap"><table><thead><tr><th>Ukuran</th><th>Varian dipilih</th><th>Ampar saat ini</th><th>Ampar baru (cm)</th><th v-if="amparHasPanel">Panel saat ini</th><th v-if="amparHasPanel">Panel baru (cm)</th></tr></thead><tbody><tr v-for="g in amparGroups" :key="g.key"><td><strong>{{g.size}}</strong></td><td>{{g.rows.length}}</td><td>{{amparRange(g.rows,false)}}</td><td><input :value="amparDraft[g.key]?.main??''" @input="setAmpar(g.key,'main',$event.target.value)" type="number" min="0.01" max="90000" step="any" placeholder="Tidak diubah" class="field" :disabled="busy"></td><td v-if="amparHasPanel">{{g.panel?amparRange(g.rows,true):'—'}}</td><td v-if="amparHasPanel"><input v-if="g.panel" :value="amparDraft[g.key]?.panel??''" @input="setAmpar(g.key,'panel',$event.target.value)" type="number" min="0.01" max="90000" step="any" placeholder="Tidak diubah" class="field" :disabled="busy"><span v-else>—</span></td></tr></tbody></table></div>
-      <div class="review"><strong>{{targets.length}} varian dipilih · {{amparChangedCount}} varian akan diubah</strong><p v-if="amparError" class="bad">{{amparError}}</p><p class="muted">Konversi otomatis 1 yard = 90 cm. Tarif jahit, cutting, maklun dan proses lain tidak berubah. Untuk panel bersama, pilih semua warna yang memakai pola yang sama. Batch lama dan HPP historis tidak dihitung ulang.</p></div>
-      <p v-if="failed&&notice" role="alert" class="bad">{{notice}}</p><div class="footer"><button type="button" class="primary" :disabled="!canWrite||!amparChangedCount||!!amparError" @click="saveAmpar">{{busy?'Menyimpan…':'Simpan ampar '+amparChangedCount+' varian'}}</button></div>
+      <div class="review"><strong>{{targets.length}} varian dipilih · {{amparChangedCount}} varian akan diubah</strong><p v-if="amparError" class="bad">{{amparError}}</p><p class="muted">Konversi otomatis 1 yard = 90 cm. Tarif jahit, cutting, maklun dan proses lain tidak berubah. Untuk panel bersama, pilih semua warna yang memakai pola yang sama. Secara normal hanya produksi baru yang mengikuti ampar baru. Gunakan opsi koreksi satu kali di bawah untuk pencatatan lama yang salah.</p></div>
+      <label class="review"><input type="checkbox" v-model="reconcileOnce" :disabled="busy"> Koreksi satu kali data pemotongan lama, sisa kain, dan batch jahit berjalan yang sesuai. <small class="block muted">Hanya catatan estimasi ampar yang dapat dikoreksi; hasil QC selesai dan pemakaian terukur dilindungi. Pilihan kembali nonaktif setelah berhasil.</small></label><p v-if="failed&&notice" role="alert" class="bad">{{notice}}</p><div class="footer"><button type="button" class="primary" :disabled="!canWrite||!amparChangedCount||!!amparError" @click="saveAmpar">{{busy?'Menyimpan…':'Simpan ampar '+amparChangedCount+' varian'}}</button></div>
     </div>
     <div class="table-wrap"><table><thead><tr><th v-if="mode==='cost'||mode==='ampar'">Pilih</th><th>Warna</th><th>Ukuran</th><th>Ampar (cm)</th><th v-for="f in costFields" :key="f.key">{{f.label}}</th><th>Aksi</th></tr></thead><tbody><tr v-for="m in visible" :key="m.id" :class="(mode==='cost'||mode==='ampar')&&selected.includes(m.id)?'selected-row':''"><td v-if="mode==='cost'||mode==='ampar'"><input type="checkbox" v-model="selected" :value="m.id" :disabled="busy"></td><td>{{m.warna||'—'}}</td><td><strong>{{m.ukuran||'—'}}</strong></td><td>{{ampar(m.amparCm,m.yardPerModel)}}<small v-if="hasCombinationRecipe(m)" class="block">Panel: {{ampar(m.combinationRecipe.panelCm,m.combinationRecipe.panelYard)}}</small></td><td v-for="f in costFields" :key="f.key">{{m[f.key]==null?'Belum diatur':money(m[f.key])}}</td><td><button type="button" class="link" :disabled="!canWrite" @click="$emit('edit',m)">Edit</button><button type="button" class="danger-link" :disabled="!canWrite" @click="$emit('remove',m.id)">Hapus</button></td></tr><tr v-if="!visible.length"><td :colspan="(mode==='cost'||mode==='ampar')?9:8">Tidak ada varian yang cocok.</td></tr></tbody></table></div>
     <div class="heading pagination"><small>{{filtered.length}} varian · Halaman {{page}} / {{pageCount}}</small><div class="buttons"><button type="button" class="secondary" :disabled="page<=1||busy" @click="page--">Sebelumnya</button><button type="button" class="secondary" :disabled="page>=pageCount||busy" @click="page++">Berikutnya</button></div></div>
@@ -126,10 +126,42 @@ const amparGroups=computed(()=>sizes.value.map(size=>{const list=targets.value.f
 const amparHasPanel=computed(()=>amparGroups.value.some(g=>g.panel));
 function amparRange(list,panel){const values=[...new Set(list.filter(m=>!panel||hasCombinationRecipe(m)).map(m=>panel?ampar(m.combinationRecipe.panelCm,m.combinationRecipe.panelYard):ampar(m.amparCm,m.yardPerModel)))];return values.join(' / ')||'—';}
 function setAmpar(key,field,value){amparDraft.value={...amparDraft.value,[key]:{...amparDraft.value[key],[field]:value}};}
-function openAmpar(){if(mode.value==='ampar'){mode.value='';return;}mode.value='ampar';selected.value=filtered.value.map(m=>m.id);}
+function openAmpar(){reconcileOnce.value=false;if(mode.value==='ampar'){mode.value='';return;}mode.value='ampar';selected.value=filtered.value.map(m=>m.id);}
 const amparChangedCount=computed(()=>{try{return targets.value.filter(m=>Object.keys(amparPatch(amparDraft.value[modelNorm(m.ukuran)])).length).length;}catch{return 0;}});
 const amparError=computed(()=>{try{for(const g of amparGroups.value)amparPatch(amparDraft.value[g.key]);if(amparChangedCount.value)applyAmparPatch(rows.value,targets.value,amparDraft.value);return '';}catch(e){return e.message;}});
+const reconcileOnce=ref(false),reconcilePending=ref(null);
+async function amparRequest(body){
+ const u=auth.currentUser;if(!u||u.uid!==props.userId)throw Error('Silakan login kembali.');
+ const token=await u.getIdToken();const res=await fetch('/api/combination-production',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
+ const data=await res.json();if(!res.ok){const e=Error(data.message||'Koreksi gagal.');e.status=res.status;throw e;}return data;
+}
+async function saveReconciliation(){
+ if(!canWrite.value)return;
+ const uid=props.userId,key='fashion-os-ampar-reconcile-'+uid;
+ busy.value=true;failed.value=false;notice.value='';
+ try{
+  let body=reconcilePending.value?.uid===uid?reconcilePending.value.body:null;
+  if(!body){try{body=JSON.parse(localStorage.getItem(key)||'null');}catch(_){/* invalid cache */}}
+  if(!body){
+   const chosen=targets.value.flatMap(m=>{const p=amparPatch(amparDraft.value[modelNorm(m.ukuran)]);return Object.keys(p).length?[{modelId:m.id,...p}]:[];});
+   const p=await amparRequest({action:'previewAmparReconciliation',rows:chosen});
+   if(props.userId!==uid)return;
+   const skipped=Object.entries(p.skips).filter(([k])=>k!=='unchanged').reduce((n,[,v])=>n+v,0);
+   if(!window.confirm('Koreksi satu kali: '+p.variants+' varian, '+p.lots+' lot potongan, '+p.batches+' batch berjalan, '+p.sources+' sumber kain.\\nPerubahan kain terpakai: '+p.deltaYard.toLocaleString('id-ID')+' yard.\\nPerubahan modal kain: '+money(p.deltaCost)+'.\\nCatatan dilindungi/dilewati: '+skipped+' (selesai '+p.skips.finished+', terukur '+p.skips.measured+', data lama tidak lengkap '+p.skips.legacy+', sudah dikoreksi '+p.skips.corrected+').\\nPastikan ampar baru benar-benar mencerminkan pemakaian fisik. Pengeluaran pembelian tidak berubah. Lanjutkan?'))return;
+   body={action:'reconcileAmparOnce',rows:chosen,cutoff:p.cutoff,stamp:p.stamp,confirmPhysical:true,operationId:crypto.randomUUID()};
+   reconcilePending.value={uid,body};try{localStorage.setItem(key,JSON.stringify(body));}catch(_){/* retry in memory */}
+  }else if(!window.confirm('Lanjutkan permintaan koreksi sebelumnya dengan ID yang sama?'))return;
+  const result=await amparRequest(body);
+  reconcilePending.value=null;try{localStorage.removeItem(key);}catch(_){/* ignore */}
+  if(props.userId!==uid)return;
+  const snap=await getDocFromServer(doc(db,'settings',uid));rows.value=snap.data()?.modelProduk||[];
+  emit('changed',{changed:'settings',rows:rows.value});emit('recipe-changed',{changed:'fabric'});
+  notice.value='Koreksi berhasil: '+result.lots+' lot, '+result.batches+' batch, '+result.sources+' sumber kain. Perubahan selanjutnya hanya untuk produksi baru.';reconcileOnce.value=false;mode.value='';resetScope();
+ }catch(e){if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){reconcilePending.value=null;try{localStorage.removeItem(key);}catch(_){/* ignore */}}failed.value=true;notice.value=e.message;}
+ finally{busy.value=false;}
+}
 async function saveAmpar(){
+ if(reconcileOnce.value)return saveReconciliation();
  if(!canWrite.value||!amparChangedCount.value||amparError.value)return;
  const picked=JSON.parse(JSON.stringify(targets.value)),draft=JSON.parse(JSON.stringify(amparDraft.value)),count=amparChangedCount.value;
  const summary=amparGroups.value.map(g=>{const p=amparPatch(draft[g.key]);return Object.keys(p).length?g.size+': '+(p.main!=null?'utama '+p.main+' cm ':'')+(p.panel!=null?'panel '+p.panel+' cm':''):'';}).filter(Boolean).join('\n');
