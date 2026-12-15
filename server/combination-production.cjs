@@ -233,7 +233,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -481,6 +481,45 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,finishedDate,closedMs:now.getTime()});
                 result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
             }
+        }else if(action==='deleteCuts'){
+            requireDeleteConfirmation(input);
+            if(input.confirmUncut!==true)fail(400,'Pastikan semua catatan yang dipilih memang salah input dan bukan potongan fisik.');
+            const rows=input.rows;
+            if(!Array.isArray(rows)||!rows.length||rows.length>100)fail(400,'Pilih 1–100 catatan potongan per penghapusan.');
+            const ids=rows.map(r=>id(r?.lotId));
+            if(new Set(ids).size!==ids.length)fail(400,'Daftar penghapusan duplikat.');
+            const snapshots=await Promise.all(ids.map(v=>tx.get(lots.doc(v))));
+            const selected=snapshots.map(s=>owned(s,userId,'Catatan potongan berubah. Muat ulang daftar.'));
+            const sourceIds=[...new Set(selected.map(l=>id(l.sourceId)))];
+            const sourceSnaps=await Promise.all(sourceIds.map(v=>tx.get(db.collection('fabric_stock').doc(v))));
+            const stocks=new Map(sourceSnaps.map((snap,i)=>[sourceIds[i],snap.exists?owned(snap,userId,'Sumber kain bukan milik akun ini.'):null]));
+            const plans=[],changedStocks=new Set();
+            for(let i=0;i<selected.length;i++){
+                const lot=selected[i],row=rows[i],stock=stocks.get(lot.sourceId);
+                const missing=!stock,closed=!!stock&&stock.statusPemakaian==='selesai'&&stock.financialCompletionVersion!==2;
+                const noRestore=missing||closed;
+                if(row.sourceState!==(missing?'missing':closed?'closed':'active'))fail(409,'Status sumber kain berubah. Muat ulang dan konfirmasi kembali.');
+                const correction={...row,mode:'void',reason:'Hapus massal catatan pemotongan salah input',confirmUncut:true,confirmFirst:true,confirmFinal:true,confirmMissingSource:noRestore};
+                const p=noRestore?planMissingSourceDeletion(lot,correction):planCutCorrection(lot,stock,correction);
+                if(!noRestore&&p.nextStock!==null){stocks.set(lot.sourceId,{...stock,sisaYard:p.nextStock});changedStocks.add(lot.sourceId);}
+                plans.push({lot,p,missing,closed,noRestore});
+            }
+            // All rows and combined source balances validated before any writes.
+            for(const key of changedStocks)tx.update(db.collection('fabric_stock').doc(key),{sisaYard:stocks.get(key).sisaYard});
+            let deletedQty=0,restoredYard=0,unreconciledYard=0,unreconciledCost=0;
+            plans.forEach(({lot,p,missing,closed,noRestore},i)=>{
+                const auditRef=root.collection('corrections').doc();
+                const before={qty:lot.qty,yard:lot.yard,cost:lot.cost},after=noRestore?{qty:0,yard:lot.yard,cost:lot.cost}:{qty:0,yard:0,cost:0};
+                const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:closed?'closed-source-void':missing?'missing-source-void':'void',before,after,bulkOperationId:opId,bulkRow:i+1,warehouseRestored:!noRestore,createdMs:now.getTime(),...(noRestore?{unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost}:{})};
+                tx.set(auditRef,audit);
+                tx.update(lots.doc(lot.id),{...(noRestore?{sourceMissingAtDeletion:missing,sourceClosedAtDeletion:closed,unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost}:{qty:0,yard:0,cost:0}),remaining:0,costRemaining:0,active:false,voided:true,warehouseRestored:!noRestore,closedMs:now.getTime(),correctionVersion:Number(lot.correctionVersion||0)+1,lastCorrection:{id:auditRef.id,reason:p.reason,before,after,createdMs:now.getTime()}});
+                if(!noRestore){
+                    tx.set(db.collection('fabric_movements').doc(),{userId,fabricId:lot.sourceId,purchaseId:lot.sourcePurchaseId||lot.sourceId,kodeKain:lot.sourceCode||lot.sourceId,namaKain:lot.fabric,warna:lot.color,tanggalPotong:now,yardPotong:p.deltaYard,nilaiDialihkan:p.deltaCost,tujuanProduksi:'Koreksi hasil potong massal',catatan:p.reason,source:'combination_production',combinationLotId:lot.id,correctionId:auditRef.id,dibuatPada:now});
+                    restoredYard-=p.deltaYard;
+                }else{unreconciledYard+=p.unreconciledYard;unreconciledCost+=p.unreconciledCost;}
+                deletedQty+=lot.qty;
+            });
+            result={changed:'fabric',deleted:plans.length,deletedQty,restoredYard:Math.round(restoredYard*1000000)/1000000,unreconciledYard:Math.round(unreconciledYard*1000000)/1000000,unreconciledCost,withoutRestore:plans.filter(p=>p.noRestore).length};
         }else if(action==='correctCut'||action==='deleteCut'){
             if(action==='deleteCut'){
                 requireDeleteConfirmation(input);
