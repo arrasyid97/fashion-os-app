@@ -164,6 +164,14 @@ function bagRepairDetails(input){
     return {sourceCode:'Karung sisa produksi',bagCostStatus:input.bagCostStatus,costUnverified:input.bagCostStatus==='unknown',totalCm,cost:0,yard:0};
 }
 
+function legacyClosed(stock){return stock.statusPemakaian==='selesai'&&stock.financialCompletionVersion!==2;}
+function legacyBalanceHint(stock,movements){
+    const initial=Number(stock.jumlahBeliYard),stored=Number(stock.sisaYard);
+    const completion=movements.filter(m=>m.fabricId===stock.id&&m.movementType==='completion');
+    if(!(initial>0)||!Number.isFinite(stored)||stored<0||stored>initial)return null;
+    if(completion.length===1&&stored===0){const n=Number(completion[0].yardPotong);if(Number.isFinite(n)&&n>0&&n<=initial)return yard(n);}
+    return null;
+}
 function rollBalanceKind(stock){
     const initial=Number(stock.jumlahBeliYard),remaining=Number(stock.sisaYard);
     if(!(initial>0)||!Number.isFinite(remaining)||remaining<0||remaining>initial+0.000001)return 'unknown';
@@ -212,8 +220,11 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         ]);
         const batchRows=[...new Map([...reserved.docs,...recent.docs].map(s=>[s.id,present(s)])).values()].sort((a,b)=>b.createdMs-a.createdMs);
         const sourceIds=new Set(fabric.docs.map(s=>s.id));
-        const closedSources=new Set(fabric.docs.filter(s=>s.data().statusPemakaian==='selesai'&&s.data().financialCompletionVersion!==2).map(s=>s.id));
-        return {workers:workerSnap.docs.map(present).filter(w=>w.userId===userId),models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>Number(x.sisaYard)>0&&(x.statusPemakaian!=='selesai'||x.financialCompletionVersion===2)).map(x=>({id:x.id,financeComplete:x.statusPemakaian==='selesai',kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).map(l=>({...l,sourceMissing:!sourceIds.has(l.sourceId),sourceClosed:closedSources.has(l.sourceId)})).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
+        const allFabric=fabric.docs.map(present);
+        const closedSources=new Set(allFabric.filter(legacyClosed).map(s=>s.id));
+        const completionMoves=closedSources.size?(await db.collection('fabric_movements').where('userId','==',userId).where('movementType','==','completion').get()).docs.map(present):[];
+        const fabricOverview=allFabric.map(x=>({id:x.id,kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,sisaYard:x.sisaYard??null,financeComplete:x.statusPemakaian==='selesai',financeLinked:!!x.financeRecordId,legacyClosed:legacyClosed(x),suggestedYard:legacyClosed(x)?legacyBalanceHint(x,completionMoves):null}));
+        return {fabricOverview,workers:workerSnap.docs.map(present).filter(w=>w.userId===userId),models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>Number(x.sisaYard)>0&&(x.statusPemakaian!=='selesai'||x.financialCompletionVersion===2)).map(x=>({id:x.id,financeComplete:x.statusPemakaian==='selesai',kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).map(l=>({...l,sourceMissing:!sourceIds.has(l.sourceId),sourceClosed:closedSources.has(l.sourceId)})).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
     }
     if(action==='report'){
         const from=workDay(input.from,now),to=workDay(input.to,now);
@@ -233,7 +244,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','reconcileFabric','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -481,6 +492,26 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,finishedDate,closedMs:now.getTime()});
                 result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
             }
+        }else if(action==='reconcileFabric'){
+            if(input.confirmPhysical!==true)fail(400,'Konfirmasi saldo fisik kain terlebih dahulu.');
+            const rows=input.rows;
+            if(!Array.isArray(rows)||!rows.length||rows.length>100)fail(400,'Pilih 1–100 sumber kain.');
+            const ids=rows.map(r=>id(r?.fabricId));
+            if(new Set(ids).size!==ids.length)fail(400,'Daftar sumber duplikat.');
+            const snaps=await Promise.all(ids.map(v=>tx.get(db.collection('fabric_stock').doc(v))));
+            const plans=snaps.map((snap,i)=>{
+                const stock=owned(snap,userId,'Sumber kain tidak tersedia.');
+                if(!legacyClosed(stock))fail(409,'Status kain berubah. Muat ulang daftar.');
+                const old=yard(stock.sisaYard),initial=yard(stock.jumlahBeliYard),next=yard(rows[i].actualYard);
+                if(yard(rows[i].expectedYard)!==old||initial<=0||next>initial)fail(409,'Saldo kain berubah atau melebihi pembelian. Periksa kembali.');
+                return {snap,stock,old,next};
+            });
+            for(const {snap,stock,old,next} of plans){
+                const auditRef=root.collection('fabric_reconciliations').doc();
+                tx.set(auditRef,{userId,fabricId:stock.id,sourceCode:stock.kodeKain||stock.id,previousYard:old,actualYard:next,financeRecordId:stock.financeRecordId||'',reason:'Verifikasi fisik kain yang ditutup sistem lama',operationId:opId,createdMs:now.getTime()});
+                tx.update(snap.ref,{sisaYard:next,financialCompletionVersion:2,physicalReconciledMs:now.getTime(),physicalReconciliationId:auditRef.id});
+            }
+            result={changed:'fabric',reconciled:plans.length};
         }else if(action==='deleteCuts'){
             requireDeleteConfirmation(input);
             if(input.confirmUncut!==true)fail(400,'Pastikan semua catatan yang dipilih memang salah input dan bukan potongan fisik.');
