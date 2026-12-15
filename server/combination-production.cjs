@@ -12,7 +12,10 @@ function yard(value){return Math.round(number(value,0,1000000)*1000000)/1000000}
 
 function recipe(input){return {pattern:label(input.pattern,80),mainFabric:label(input.mainFabric),panelName:label(input.panelName,80),panelFabric:label(input.panelFabric),panelColor:label(input.panelColor,80),panelYard:number(input.panelYard,0.000001,1000)}}
 
-function componentKey(model,role){const r=recipe(model.combinationRecipe||{});return JSON.stringify(role==='main'?['main',model.id,norm(model.namaModel),norm(model.ukuran),norm(model.warna),norm(r.pattern),norm(r.mainFabric)]:['panel',norm(model.namaModel),norm(model.ukuran),norm(r.pattern),norm(r.panelName),norm(r.panelFabric),norm(r.panelColor)])}
+function isCombination(model){return norm(model?.namaModel)!=='syira'&&!!model?.combinationRecipe;}
+function workDay(value,now=new Date()){const d=value==null?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).filter(p=>['year','month','day'].includes(p.type)):null;const v=value==null?['year','month','day'].map(k=>d.find(p=>p.type===k).value).join('-'):String(value);if(!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)fail(400,'Tanggal kerja tidak valid.');return v;}
+function workMeta(input,now,kind){const name=input.worker==null?'':label(input.worker,120),location=input.location==null?'':label(input.location,120);return {worker:name,location,workDate:workDay(input.workDate,now),workerRole:kind};}
+function componentKey(model,role){if(!isCombination(model)){if(role!=='main')fail(400,'Model bahan tunggal tidak memiliki panel.');return JSON.stringify(['single-main',model.id,norm(model.namaModel),norm(model.ukuran),norm(model.warna)]);}const r=recipe(model.combinationRecipe||{});return JSON.stringify(role==='main'?['main',model.id,norm(model.namaModel),norm(model.ukuran),norm(model.warna),norm(r.pattern),norm(r.mainFabric)]:['panel',norm(model.namaModel),norm(model.ukuran),norm(r.pattern),norm(r.panelName),norm(r.panelFabric),norm(r.panelColor)])}
 
 function allocateLots(lots,qty){
     let left=number(qty,1,1000000,true);const allocations=[];
@@ -98,10 +101,12 @@ function planMassCuts(rows,models,stocks) {
     if(!Array.isArray(rows)||!rows.length||rows.length>60)fail(400,'Masukkan 1–60 baris pemotongan per sesi.');
     const remaining=new Map(), seen=new Set(), planned=[],basisByStock=new Map();
     for(let i=0;i<rows.length;i++){
-        const row=rows[i]||{},m=getModel(models,row.modelId),r=recipe(m.combinationRecipe||{});
+        const row=rows[i]||{},m=getModel(models,row.modelId),combo=isCombination(m);
+        if(!combo&&row.role!=='main')fail(400,'Model bahan tunggal tidak memiliki panel.');
         if(!['main','panel'].includes(row.role))fail(400,'Baris '+(i+1)+': jenis potongan tidak valid.');
         const stock=stocks.get(id(row.fabricId));
         if(!stock)fail(404,'Baris '+(i+1)+': sumber kain tidak ditemukan.');
+        const r=combo?recipe(m.combinationRecipe):{pattern:'SINGLE',mainFabric:label(stock.namaKain),panelName:'',panelFabric:'',panelColor:'',single:true};
         const role=row.role,expectedFabric=role==='main'?r.mainFabric:r.panelFabric,expectedColor=role==='main'?m.warna:r.panelColor;
         if(norm(stock.namaKain)!==norm(expectedFabric)||norm(stock.warna)!==norm(expectedColor))fail(409,'Baris '+(i+1)+': bahan atau warna tidak cocok.');
         if(stock.statusPemakaian==='selesai')fail(409,'Baris '+(i+1)+': kain sudah selesai.');
@@ -201,6 +206,19 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const sourceIds=new Set(fabric.docs.map(s=>s.id));
         return {models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>x.statusPemakaian!=='selesai'&&Number(x.sisaYard)>0).map(x=>({id:x.id,kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).map(l=>({...l,sourceMissing:!sourceIds.has(l.sourceId)})).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
     }
+    if(action==='report'){
+        const from=workDay(input.from,now),to=workDay(input.to,now);
+        if(from>to||Date.parse(to)-Date.parse(from)>366*86400000)fail(400,'Pilih rentang laporan maksimal 367 hari.');
+        const start=Date.parse(from+'T00:00:00+07:00'),end=Date.parse(to+'T00:00:00+07:00')+86400000;
+        const cap=2001, queries=[lots.where('workDate','>=',from).where('workDate','<=',to),lots.where('createdMs','>=',start).where('createdMs','<',end),batches.where('workDate','>=',from).where('workDate','<=',to),batches.where('createdMs','>=',start).where('createdMs','<',end),batches.where('finishedDate','>=',from).where('finishedDate','<=',to),batches.where('closedMs','>=',start).where('closedMs','<',end)];
+        const snaps=await Promise.all(queries.map(q=>q.limit(cap).get()));
+        const merge=list=>[...new Map(list.flatMap(s=>s.docs.map(d=>[d.id,present(d)]))).values()];
+        const inPeriod=d=>d>=from&&d<=to;
+        const fallback=ms=>ms?workDay(null,new Date(ms)):'';
+        const cuts=merge(snaps.slice(0,2)).filter(l=>!l.voided&&inPeriod(l.workDate||fallback(l.createdMs))).map(l=>({id:l.id,date:l.workDate||fallback(l.createdMs),worker:l.worker||'',location:l.location||'',model:l.model,color:l.color,size:l.size,role:l.role,component:l.component,qty:l.qty,cutRate:l.cutRate??null,sourceCode:l.sourceCode}));
+        const sewing=merge(snaps.slice(2)).filter(b=>b.status!=='cancelled').map(b=>({id:b.id,workDate:b.workDate||fallback(b.createdMs),finishedDate:b.status==='finished'?(b.finishedDate||fallback(b.closedMs)):'',worker:b.worker||'',location:b.location||'',serviceType:b.serviceType,model:b.model,color:b.color,size:b.size,qty:b.qty,good:b.good??null,reject:b.reject??null,status:b.status,labor:b.labor??null,suggestedLaborRate:b.suggestedLaborRate??null,archived:!!b.archived})).filter(b=>inPeriod(b.workDate)||inPeriod(b.finishedDate));
+        return {cuts,sewing,truncated:snaps.some(s=>s.size>=cap)};
+    }
     if(action==='products'){
         const m=getModel((await settingsRef.get()).data()?.modelProduk||[],input.modelId);
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
@@ -224,6 +242,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const snapshot=await tx.get(settingsRef);
             if(!snapshot.exists)fail(409,'Pengaturan model belum tersedia.');
             const rows=snapshot.data().modelProduk||[],m=getModel(rows,input.modelId),raw=input.recipe||{};
+            if(norm(m.namaModel)==='syira')fail(400,'SYIRA adalah model bahan tunggal.');
             const hasCm=raw.panelCm!==undefined||input.mainCm!==undefined;
             let mainCm=null,panelCm=null;
             if(hasCm){
@@ -243,6 +262,12 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const [settings,...snapshots]=await Promise.all([tx.get(settingsRef),...ids.map(fid=>tx.get(db.collection('fabric_stock').doc(fid)))]);
             const stocks=new Map(snapshots.map(s=>[s.id,owned(s,userId,'Sumber kain tidak ditemukan atau bukan milik akun ini.')]));
             const {planned,remaining}=planMassCuts(rows,settings.data()?.modelProduk||[],stocks);
+            const meta=workMeta(input,now,'tukang potong');
+            // One active fabric type per single-material variant, to prevent accidental mixing.
+            const singleGroups=new Map();
+            for(const p of planned.filter(p=>p.r.single)){if(!singleGroups.has(p.key))singleGroups.set(p.key,new Set());singleGroups.get(p.key).add(norm(p.expectedFabric));}
+            const activeSingle=await Promise.all([...singleGroups.keys()].map(key=>tx.get(lots.where('key','==',key).where('active','==',true))));
+            [...singleGroups.entries()].forEach(([key,types],i)=>{for(const d of activeSingle[i].docs)types.add(norm(d.data().fabric));if(types.size!==1)fail(409,'Bahan berbeda untuk varian yang sama. Selesaikan stok potongan bahan lama sebelum memakai bahan lain.');});
             const lotIds=[];
             for(const [i,p] of planned.entries()){
                 const {m,r,role,key,stock,expectedFabric,expectedColor,used,qty,cost,measurement}=p;
@@ -250,7 +275,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 const sourceCode=stock.kodeKain||stock.id;
                 lotIds.push(lotRef.id);
                 tx.set(movementRef,{userId,fabricId:stock.id,purchaseId:stock.purchaseId||stock.id,kodeKain:sourceCode,namaKain:stock.namaKain,warna:stock.warna,tanggalPotong:now,yardPotong:used,nilaiDialihkan:cost,tujuanProduksi:m.namaModel+' '+m.ukuran+' '+role,catatan:'Sesi potong '+opId+' baris '+(i+1),source:'combination_production',combinationLotId:lotRef.id,cutSessionId:opId,dibuatPada:now});
-                tx.set(lotRef,{userId,key,role,modelId:m.id,model:m.namaModel,size:m.ukuran,color:expectedColor,fabric:expectedFabric,pattern:r.pattern,component:role==='main'?'Badan utama':r.panelName,sourceId:stock.id,sourceCode,sourcePurchaseId:stock.purchaseId||stock.id,sourceMovementId:movementRef.id,yard:used,qty,remaining:qty,cost,costRemaining:cost,active:true,createdMs:now.getTime(),cutSessionId:opId,cutSessionRow:i+1,measurement});
+                tx.set(lotRef,{userId,key,role,modelId:m.id,model:m.namaModel,size:m.ukuran,color:expectedColor,fabric:expectedFabric,pattern:r.pattern,component:role==='main'?'Badan utama':r.panelName,sourceId:stock.id,sourceCode,sourcePurchaseId:stock.purchaseId||stock.id,sourceMovementId:movementRef.id,yard:used,qty,remaining:qty,cost,costRemaining:cost,active:true,createdMs:now.getTime(),cutSessionId:opId,cutSessionRow:i+1,measurement,...meta,cutRate:role==='main'&&m.hargaCutting!=null?number(m.hargaCutting,0,1000000000,true):null});
             }
             snapshots.forEach(s=>tx.update(s.ref,{sisaYard:remaining.get(s.id)}));
             result={changed:'fabric',sessionId:opId,lotIds,rows:planned.length,sources:ids.length};
@@ -275,16 +300,16 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         }else if(action==='reserveMany'){
             const rows=input.rows;
             if(!Array.isArray(rows)||!rows.length||rows.length>30)fail(400,'Masukkan 1–30 varian batch jahit.');
-            const worker=label(input.worker,120);
+            const worker=label(input.worker,120),meta=workMeta(input,now,input.serviceType);
             if(!['penjahit','pemaklun'].includes(input.serviceType))fail(400,'Jenis jasa tidak valid.');
             const serviceType=input.serviceType;
             const settings=await tx.get(settingsRef);
             const models=settings.data()?.modelProduk||[],seen=new Set();
             const prepared=rows.map((row,i)=>{
-                const m=getModel(models,row?.modelId),r=recipe(m.combinationRecipe||{}),productId=id(row?.productId),qty=number(row.qty,1,1000000,true);
+                const m=getModel(models,row?.modelId),r=isCombination(m)?recipe(m.combinationRecipe):null,productId=id(row?.productId),qty=number(row.qty,1,1000000,true);
                 if(seen.has(productId))fail(400,'Baris '+(i+1)+': produk sama sudah dipilih. Gabungkan jumlahnya.');
                 seen.add(productId);
-                return {m,r,productId,qty,keys:[componentKey(m,'main'),componentKey(m,'panel')]};
+                return {m,r,productId,qty,keys:r?[componentKey(m,'main'),componentKey(m,'panel')]:[componentKey(m,'main')]};
             });
             const keys=[...new Set(prepared.flatMap(p=>p.keys))];
             const [productSnaps,lotSnaps]=await Promise.all([
@@ -309,7 +334,10 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 }
                 if(allocations.length>400)fail(409,'Terlalu banyak lot pada satu batch. Pecah jumlah produksi.');
                 const materialCost=number(allocations.reduce((s,a)=>s+a.cost,0),0,1000000000000,true);
-                batchRows.push({userId,modelId:p.m.id,model:p.m.namaModel,color:p.m.warna,size:p.m.ukuran,recipe:p.r,productId:product.id,sku:product.sku,qty:p.qty,allocations,materialCost,...configuredProcessCosts(p.m,p.qty),worker,serviceType,suggestedLaborRate:Number(serviceType==='penjahit'?p.m.hargaJahit:p.m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime(),batchSessionId:opId,batchSessionRow:i+1});
+                const sourceFabrics=new Set(allocations.filter(a=>a.role==='main').map(a=>working.get(p.keys[0]).find(l=>l.id===a.lotId)?.fabric));
+                if(!p.r&&sourceFabrics.size!==1)fail(409,'Jenis kain potongan utama berbeda. Periksa stok terlebih dahulu.');
+                const batchRecipe=p.r||{single:true,pattern:'SINGLE',mainFabric:label([...sourceFabrics][0]),panelName:'',panelFabric:'',panelColor:''};
+                batchRows.push({userId,modelId:p.m.id,model:p.m.namaModel,color:p.m.warna,size:p.m.ukuran,recipe:batchRecipe,productId:product.id,sku:product.sku,qty:p.qty,allocations,materialCost,...configuredProcessCosts(p.m,p.qty),...meta,worker,serviceType,suggestedLaborRate:Number(serviceType==='penjahit'?p.m.hargaJahit:p.m.hargaMaklun)||0,status:'reserved',createdMs:now.getTime(),batchSessionId:opId,batchSessionRow:i+1});
             }
             if(updates.size+batchRows.length>440)fail(409,'Jumlah lot terlalu banyak untuk satu transaksi. Pecah sesi batch.');
             const batchIds=[];
@@ -340,7 +368,8 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             if(b.status!=='reserved')fail(409,'Batch sudah selesai atau dibatalkan.');
             if(!['main','panel'].includes(input.role)||!['warehouse','ownScrap','bag'].includes(input.source))fail(400,'Pilih bagian dan sumber kain pengganti.');
             const part=label(input.part,80),reason=label(input.reason,300),affected=number(input.affected,1,b.qty,true);
-            const r=recipe(b.recipe||{}),expectedFabric=input.role==='main'?r.mainFabric:r.panelFabric,expectedColor=input.role==='main'?b.color:r.panelColor;
+            const r=b.recipe?.single?b.recipe:recipe(b.recipe||{});if(r.single&&input.role!=='main')fail(400,'Model bahan tunggal tidak memiliki panel.');
+            const expectedFabric=input.role==='main'?r.mainFabric:r.panelFabric,expectedColor=input.role==='main'?b.color:r.panelColor;
             const prior=Array.isArray(b.repairs)?b.repairs:[];
             if(prior.length>=100)fail(409,'Batas 100 catatan perbaikan per batch tercapai.');
             let record={id:opId,role:input.role,part,reason,affected,source:input.source,fabric:expectedFabric,color:expectedColor,createdMs:now.getTime(),cost:0,yard:0};
@@ -422,7 +451,8 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 const stock=number(product.physical_stock??0,-1000000000,1000000000,true);
                 const final=qcCost(b.materialCost,labor,accessories,good);
                 if(good)tx.update(pRef,{physical_stock:stock+good});
-                tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,closedMs:now.getTime()});
+                const finishedDate=workDay(input.finishedDate,now);if(b.workDate&&finishedDate<b.workDate)fail(400,'Tanggal setoran tidak boleh sebelum tanggal penyerahan.');
+                tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,finishedDate,closedMs:now.getTime()});
                 result={changed:'products',batchId:b.id,stockAfter:{[product.id]:stock+good}};
             }
         }else if(action==='correctCut'||action==='deleteCut'){
