@@ -212,12 +212,26 @@ const singleColorGroups=computed(()=>{
 const singleFabricOptions=computed(()=>[...new Set(singleColorGroups.value.flatMap(g=>g.choices))].sort((a,b)=>a.localeCompare(b,'id')));
 function resolvedSingleFabric(m){
     const choices=fabricChoices(m),explicit=singleTypes.value[singleColorKey(m)];
-    return choices.find(f=>normalize(f)===normalize(explicit))||choices.find(f=>normalize(f)===normalize(bulkSingleFabric.value))||(choices.length===1?choices[0]:'');
+    if(explicit)return choices.find(f=>normalize(f)===normalize(explicit))||'';
+    if(bulkSingleFabric.value)return choices.find(f=>normalize(f)===normalize(bulkSingleFabric.value))||'';
+    return choices.length===1?choices[0]:'';
 }
 function chooseSingleFabric(fabric){
     bulkSingleFabric.value=fabric;
-    for(const g of singleColorGroups.value)if(g.choices.some(f=>normalize(f)===normalize(fabric)))singleTypes.value[g.id]=fabric;
+    singleTypes.value={};
 }
+function chooseColorFabric(group,fabric){
+    if(fabric&&!group.choices.includes(fabric))return;
+    if(fabric)singleTypes.value[group.id]=fabric;
+    else delete singleTypes.value[group.id];
+}
+const singleResolvedCount=computed(()=>singleColorGroups.value.filter(g=>resolvedSingleFabric(g.models[0])).length);
+const singleUniformFabric=computed(()=>{
+    const groups=singleColorGroups.value;
+    if(!groups.length)return '';
+    const resolved=groups.map(g=>resolvedSingleFabric(g.models[0]));
+    return resolved.every(f=>f&&normalize(f)===normalize(resolved[0]))?resolved[0]:'';
+});
 const singleMissingGroups=computed(()=>singleColorGroups.value.filter(g=>!g.choices.length));
 const singleNeedsChoice=computed(()=>singleColorGroups.value.filter(g=>g.choices.length&&!resolvedSingleFabric(g.models[0])));
 function selectAllMatchingSources(){
@@ -728,7 +742,21 @@ function finish(){
             <div v-if="tab==='cut'&&bulkSelected.length" class="bulk-step space-y-3">
                 <div><p class="workspace-kicker">LANGKAH 02</p><h4 class="font-bold">Pilih komponen dan gulungan kain</h4><p class="text-sm text-slate-500">Gulungan dikelompokkan menurut bahan dan warna. Panel yang identik hanya ditambahkan sekali per ukuran dan pola.</p></div>
                 
-                <div v-if="singleSelected.length&&bulkPart!=='panel'" class="bg-slate-50 rounded-lg p-3 space-y-3"><div><strong class="text-sm">Bahan utama · semua ukuran</strong><p class="text-xs text-slate-500">Sisa gulungan dari produksi model lain tetap bisa digunakan. Bahan dipilih sekali per warna; jika hanya ada satu jenis yang cocok, langsung dipilih otomatis.</p></div><label v-if="singleFabricOptions.length" class="block text-sm font-semibold">Terapkan jenis kain ke semua warna yang cocok<select :value="bulkSingleFabric" @change="chooseSingleFabric($event.target.value)" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Otomatis sesuai stok</option><option v-for="f in singleFabricOptions" :key="f">{{f}}</option></select></label><div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2"><div v-for="g in singleColorGroups" :key="g.id" class="border rounded-lg bg-white p-3 text-xs space-y-1"><strong>{{g.model}} · {{g.color}}</strong><p class="text-slate-500">{{g.models.map(m=>m.ukuran).join(', ')}}</p><p v-if="!g.choices.length" class="text-amber-700">Tidak ada saldo fisik yang cocok. Dilewati sementara.</p><p v-else-if="g.choices.length===1" class="text-emerald-700 font-semibold">{{g.choices[0]}} · otomatis</p><select v-else :value="resolvedSingleFabric(g.models[0])" @change="singleTypes[g.id]=$event.target.value" :disabled="!canWrite" class="w-full border rounded p-2"><option value="">Pilih bahan</option><option v-for="f in g.choices" :key="f">{{f}}</option></select></div></div><p v-if="singleMissingGroups.length||singleNeedsChoice.length" class="text-xs text-amber-700">{{singleMissingGroups.length}} kelompok warna tanpa stok · {{singleNeedsChoice.length}} belum memilih bahan. Warna lainnya tetap bisa diproses.</p></div>
+                <div v-if="singleSelected.length&&bulkPart!=='panel'" class="bg-slate-50 rounded-lg p-3 space-y-3">
+                    <div><strong class="text-sm">Bahan utama · semua ukuran</strong><p class="text-xs text-slate-500">Pilih jenis kain sekali untuk semua warna. Sisa gulungan dari model lain tetap tersedia selama jenis kain, warna dan saldo cocok.</p></div>
+                    <label v-if="singleFabricOptions.length" class="block text-sm font-semibold">Jenis kain utama<select :value="bulkSingleFabric" @change="chooseSingleFabric($event.target.value)" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Otomatis sesuai stok</option><option v-for="f in singleFabricOptions" :key="f">{{f}}</option></select></label>
+                    <div v-if="singleUniformFabric" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800"><strong>✓ {{singleUniformFabric}} diterapkan ke seluruh {{singleColorGroups.length}} kelompok warna</strong><p class="text-xs mt-1">Semua ukuran sudah memakai bahan yang sama. Langsung pilih sumber kain di bawah.</p></div>
+                    <p v-else class="text-xs font-medium text-slate-600">{{singleResolvedCount}} dari {{singleColorGroups.length}} kelompok warna sudah memiliki bahan.</p>
+                    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      <div v-for="g in singleColorGroups" :key="g.id" class="border rounded-lg bg-white p-3 text-xs space-y-1">
+                        <strong>{{g.model}} · {{g.color}}</strong><p class="text-slate-500">{{g.models.map(m=>m.ukuran).join(', ')}}</p>
+                        <p v-if="!g.choices.length" class="text-amber-700">Tidak ada saldo fisik yang cocok. Dilewati sementara.</p>
+                        <template v-else-if="resolvedSingleFabric(g.models[0])"><p class="text-emerald-700 font-semibold">✓ {{resolvedSingleFabric(g.models[0])}} · Siap pilih kain</p><details v-if="g.choices.length>1" class="text-slate-500"><summary class="cursor-pointer">Ganti bahan (opsional)</summary><select :value="resolvedSingleFabric(g.models[0])" @change="chooseColorFabric(g,$event.target.value)" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option v-for="f in g.choices" :key="f">{{f}}</option></select><button v-if="singleTypes[g.id]" type="button" @click="chooseColorFabric(g,'')" :disabled="!canWrite" class="text-indigo-700 mt-1">Ikuti pilihan utama</button></details></template>
+                        <template v-else><p class="text-amber-700">{{bulkSingleFabric?'Bahan utama '+bulkSingleFabric+' tidak tersedia untuk warna ini.':'Ada beberapa jenis kain; pilih bahan yang akan digunakan.'}}</p><select :value="''" @change="chooseColorFabric(g,$event.target.value)" :disabled="!canWrite" class="w-full border rounded p-2"><option value="">Pilih bahan</option><option v-for="f in g.choices" :key="f">{{f}}</option></select></template>
+                      </div>
+                    </div>
+                    <p v-if="singleMissingGroups.length||singleNeedsChoice.length" class="text-xs text-amber-700">{{singleMissingGroups.length}} kelompok warna tanpa stok · {{singleNeedsChoice.length}} belum memilih bahan. Warna lainnya tetap bisa diproses.</p>
+                </div>
                 <div v-if="bulkGroups.length" class="flex flex-wrap justify-between items-center gap-2"><strong class="text-sm">Sumber kain tersedia</strong><button type="button" :disabled="!canWrite" @click="selectAllMatchingSources" class="text-indigo-700 text-xs font-semibold">Centang semua sumber yang cocok</button></div><div v-for="g in bulkGroups" :key="g.id+'-'+g.components[0].key" class="bulk-source-card"><div class="flex flex-wrap justify-between gap-2"><strong>{{ g.fabric }} — {{ g.color }}</strong><span class="bulk-count">{{ g.components.length }} komponen</span></div><p class="text-xs text-slate-500 mt-1">{{ g.components.map(c=>c.label).join(' · ') }}</p><p v-if="!bulkSourcesFor(g).length" class="text-sm text-amber-700 mt-2">Tidak ada saldo kain yang cocok.</p><div v-else class="bulk-roll-list"><label v-for="f in bulkSourcesFor(g)" :key="f.id"><input type="checkbox" :checked="(bulkSources[g.id]||[]).includes(f.id)" :disabled="!canWrite" @change="bulkSources[g.id]=$event.target.checked?[...new Set([...(bulkSources[g.id]||[]),f.id])]:(bulkSources[g.id]||[]).filter(id=>id!==f.id)"><span><strong>{{ f.kodeKain }}</strong><small>{{ f.jumlahRoll }} roll · <strong>{{ basisLabel(sourceAvailable(f)) }} yard tersedia</strong> · {{f.balanceKind==='used'?'Sisa gulungan (pernah terpakai)':'Gulungan utuh'}}<span v-if="f.balanceKind==='used'&&f.jumlahBeliYard"> · awal {{basisLabel(f.jumlahBeliYard)}} yard</span></small></span></label></div></div>
                 <p class="text-xs text-slate-500">Kain yang pernah dipakai untuk model lain dapat dipilih selama saldo dan warna cocok. Hanya sumber yang dicentang dimasukkan ke daftar pemotongan. Saldo berkurang saat disimpan, bukan saat memilih.</p><p v-if="uncoveredBulkCount" class="text-xs text-amber-700">{{uncoveredBulkCount}} varian belum memiliki sumber baru yang dicentang; tidak ikut ditambahkan dan tetap terpilih untuk dilanjutkan.</p>
                 <button type="button" :disabled="!canWrite||!bulkGroupsReady||!bulkCandidates.length||cutRows.length+bulkCandidates.length>60" @click="addBulkCuts" class="workspace-primary">+ Tambahkan {{ bulkCandidates.length }} baris pemotongan</button><p v-if="cutRows.length+bulkCandidates.length>60" class="text-sm text-amber-700">Maksimal 60 baris per sesi. Kurangi pilihan.</p>
