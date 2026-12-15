@@ -1,6 +1,6 @@
 <script setup>
 /* eslint-disable no-unused-vars -- Legacy POS handlers remain for historical transaction screens. */
-import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import Chart from 'chart.js/auto';
 import { reportDate, reportTransactions, reportIsActive, reportFinancePeriod } from './reporting.js';
 import 'chartjs-adapter-date-fns';
@@ -149,7 +149,9 @@ const isSavingSettings = ref(false); // Untuk tombol simpan di halaman Pengatura
 // Hapus baris 'const isSubscribing = ref(false);' yang lama
 const isSubscribingMonthly = ref(false); // <-- TAMBAHKAN INI
 const isSubscribingYearly = ref(false);  // <-- TAMBAHKAN INI
-const currentUser = ref(null);
+// Firebase User is an SDK object; do not wrap it in a deep Vue proxy.
+const currentUser = shallowRef(null);
+const authenticatedUid = ref('');
 const loginLampOn = ref(false);
 const loginLampPulling = ref(false);
 const loginLampPullDistance = ref(0);
@@ -1876,9 +1878,12 @@ const dashboardPinError = ref('');
 const ADMIN_UID = '6m4bgRlZMDhL8niVyD4lZmGuarF3'; 
 const hasLoadedInitialData = ref(false);
 // Properti ini akan otomatis bernilai 'true' jika yang login adalah Anda (Admin)
-const isAdmin = computed(() => {
-  return currentUser.value && currentUser.value.uid === ADMIN_UID;
-});
+const isAdmin = computed(() => authenticatedUid.value === ADMIN_UID && currentUser.value?.uid === ADMIN_UID);
+function openAdminSettings() {
+    if (!isAdmin.value || auth.currentUser?.uid !== ADMIN_UID) return;
+    uiState.pengaturanTab = 'admin';
+}
+
 
 const parsePercentageInput = (value) => {
     if (typeof value !== 'string') return value;
@@ -14838,16 +14843,13 @@ watch(() => uiState.notesData.type, () => {
     uiState.notesData.voucherType = '';
 });
 
+watch([() => uiState.pengaturanTab, isAdmin, activePage], ([tab, admin, page]) => {
+    if (page !== 'pengaturan' || tab !== 'admin' || !admin || auth.currentUser?.uid !== ADMIN_UID) return;
+    fetchAllUsers();
+    fetchCommissionPayouts();
+    fetchActivationCodes();
+});
 watch(() => uiState.pengaturanTab, (newTab) => {
-    // 1. Logika Lama (Untuk Tab Admin)
-    if (newTab === 'admin' && isAdmin.value) {
-        if (uiState.allUsers.length === 0) {
-            fetchAllUsers();
-        }
-        fetchCommissionPayouts();
-        fetchActivationCodes();
-    }
-
     // 2. TAMBAHAN BARU (Untuk Tab Rekening Bank)
     // Ini akan memastikan data bank diambil saat Anda klik tab "Rekening Bank"
     if (newTab === 'rekening' && currentUser.value) {
@@ -19939,6 +19941,12 @@ onMounted(() => {
     }, 60000); 
 
     onAuthStateChanged(auth, async (user) => {
+    // Resolve the role only from the authenticated account, before profile/cache loading.
+    authenticatedUid.value = user?.uid || '';
+    if (!authenticatedUid.value || authenticatedUid.value !== ADMIN_UID) {
+        if (uiState.pengaturanTab === 'admin') uiState.pengaturanTab = 'umum';
+        uiState.allUsers = [];
+    }
     isLoading.value = true;
     hasLoadedInitialData.value = false;
 
@@ -22176,6 +22184,7 @@ SKU-BAJU-PUTIH-S"
         <div class="mb-8 animate-fade-in-up">
             <h2 class="text-3xl font-bold text-slate-800">Pengaturan Aplikasi</h2>
             <p class="text-slate-500 mt-1">Kelola semua konfigurasi inti untuk bisnis Anda di sini.</p>
+            <div v-if="isAdmin" class="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-white p-3"><span class="text-sm font-semibold text-indigo-800">Akun administrator aktif</span><button type="button" @click="openAdminSettings" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-semibold">Buka Panel Admin</button></div>
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-4 gap-8 items-start">
@@ -22203,6 +22212,8 @@ SKU-BAJU-PUTIH-S"
                     </li>
                     <li>
                         <button @click="uiState.pengaturanTab = 'production-workers'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow':uiState.pengaturanTab==='production-workers','hover:bg-slate-100 text-slate-700':uiState.pengaturanTab!=='production-workers'}">Daftar Pekerja Produksi</button>
+                    </li>
+                    <li>
                          <button @click="uiState.pengaturanTab = 'kategori-kain'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow': uiState.pengaturanTab === 'kategori-kain', 'hover:bg-slate-100 text-slate-700': uiState.pengaturanTab !== 'kategori-kain'}">
                             <span class="text-lg">🧵</span>
                             Kategori Kain
@@ -22215,7 +22226,7 @@ SKU-BAJU-PUTIH-S"
                         </button>
                     </li>
                     <li v-if="isAdmin">
-                        <button @click="uiState.pengaturanTab = 'admin'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow': uiState.pengaturanTab === 'admin', 'hover:bg-slate-100 text-slate-700': uiState.pengaturanTab !== 'admin'}">
+                        <button type="button" @click="openAdminSettings" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow': uiState.pengaturanTab === 'admin', 'hover:bg-slate-100 text-slate-700': uiState.pengaturanTab !== 'admin'}">
                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-6-3a2 2 0 11-4 0 2 2 0 014 0zm-2 4a5 5 0 00-4.545 2.917A5.996 5.996 0 0010 18a5.996 5.996 0 004.545-2.083A5 5 0 0012 11z" clip-rule="evenodd" /></svg>
                             Admin
                         </button>
