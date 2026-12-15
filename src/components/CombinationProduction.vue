@@ -5,7 +5,7 @@ import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
 import { bulkCutGroups, bulkCutCandidates } from '../production-bulk.js';
 import { previewFifo, cmToYard, verifiedAmpar, lotStandardCost, legacyAmpar, processCost, cutOutput } from '../production-form.js';
-import { modelScope, scopedRecipeTarget, scopedRecipePending } from '../model-management.js';
+import { modelScope, scopedRecipeTarget, scopedRecipePending, hasCombinationRecipe, allowsAdditionalComponents, activeModel } from '../model-management.js';
 import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLabel } from '../combination-pattern.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]},settingsModelName:{type:String,default:''}});
 const emit=defineEmits(['changed','close','busy-change']);
@@ -14,6 +14,9 @@ const shown=ref(props.mode==='settings'&&!!props.settingsModelName),info=ref(fal
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),batchQty=ref(''),worker=ref(''),serviceType=ref('pemaklun');
 const cutRows=ref([]),pickedSources=ref([]),batchRows=ref([]);
 const cutSessionInfo=ref(false);
+const today=()=>new Date(Date.now()+7*3600000).toISOString().slice(0,10);
+const cutter=ref(''),cutLocation=ref(''),cutDate=ref(today()),sewLocation=ref(''),sewDate=ref(today()),singleFabric=ref('');
+const singleTypes=ref({});
 const entryMode=ref('bulk'),bulkQuery=ref(''),bulkFamily=ref(''),bulkSize=ref(''),bulkColor=ref(''),bulkIds=ref([]),bulkPart=ref('main'),bulkSources=ref({});
 const bulkProducts=ref({}),bulkProductChoice=ref({}),bulkLoading=ref(false),bulkError=ref(''),bulkPrepared=ref(false);
 let bulkRequestVersion=0;
@@ -25,7 +28,7 @@ const rowFabric=row=>data.value.fabric.find(f=>f.id===row.fabricId);
 const rowTitle=row=>{const m=rowModel(row);return m?[m.namaModel,m.warna,m.ukuran].join(' — '):'Model tidak tersedia';};
 const rowComponent=row=>{const m=rowModel(row),r=m?.combinationRecipe;return row.role==='main'?'Badan utama — '+(m?.warna||''):((r?.panelName||'Kombinasi')+' — '+(r?.panelColor||''));};
 const rowYard=r=>{const q=Number(r.qty),len=Number(r.lengthCm),measured=r.yard!==''&&r.yard!=null;if(!Number.isSafeInteger(q)||q<1||!(len>0))return 0;return Math.round((measured?Number(r.yard):q*len/90)*1000000)/1000000;};
-const rowKey=row=>{const m=rowModel(row);return m?.combinationRecipe?keyFor(m,row.role):'';};
+const rowKey=row=>{const m=rowModel(row);return m?keyFor(m,row.role):'';};
 const yardUsedBy=(fid,except='')=>cutRows.value.filter(r=>r.fabricId===fid&&r.rowId!==except).reduce((n,r)=>n+rowYard(r),0);
 const leftFor=row=>Math.max(0,Math.round(((Number(rowFabric(row)?.sisaYard)||0)-cutRows.value.slice(0,cutRows.value.indexOf(row)).filter(r=>r.fabricId===row.fabricId).reduce((n,r)=>n+rowYard(r),0))*1000000)/1000000);
 const outputFor=row=>cutOutput(row.lengthCm,row.qty,leftFor(row),row.yard);
@@ -44,17 +47,18 @@ const settingsRecipeEnabled=ref(false);
 const pendingInScope=computed(()=>!scopedSettings.value||scopedRecipePending(allModels.value,props.settingsModelName,pending.value));
 watch(busy,v=>emit('busy-change',v),{flush:'sync'});
 const selected=computed(()=>scopedSettings.value?scopedRecipeTarget(allModels.value,props.settingsModelName,modelId.value):allModels.value.find(m=>m.id===modelId.value));
-const hasSizeRecipe=computed(()=>!!selected.value&&allModels.value.some(m=>normalize(m.namaModel)===normalize(selected.value.namaModel)&&normalize(m.ukuran)===normalize(selected.value.ukuran)&&m.combinationRecipe));
-const settingsFormVisible=computed(()=>!!selected.value&&(hasSizeRecipe.value||settingsRecipeEnabled.value));
-const ready=computed(()=>!!selected.value?.combinationRecipe);
+const hasSizeRecipe=computed(()=>!!selected.value&&allModels.value.some(m=>normalize(m.namaModel)===normalize(selected.value.namaModel)&&normalize(m.ukuran)===normalize(selected.value.ukuran)&&hasCombinationRecipe(m)));
+const settingsFormVisible=computed(()=>!!selected.value&&allowsAdditionalComponents(selected.value)&&(hasSizeRecipe.value||settingsRecipeEnabled.value));
+const ready=computed(()=>!!selected.value);
+const selectedCombo=computed(()=>hasCombinationRecipe(selected.value));
 const normalize=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('id-ID');
-const selectableModels=computed(()=>allModels.value.filter(x=>x.namaModel&&x.warna&&x.ukuran&&(props.mode==='settings'||x.combinationRecipe)));
+const selectableModels=computed(()=>allModels.value.filter(x=>activeModel(x)&&x.warna&&x.ukuran));
 const matchingFabric=computed(()=>{
-    const m=selected.value,r=m?.combinationRecipe;if(!r)return [];
+    const m=selected.value,r=m?.combinationRecipe;if(!m)return [];if(!hasCombinationRecipe(m))return data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)&&normalize(f.namaKain)===normalize(singleFabric.value));
     return data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(role.value==='main'?r.mainFabric:r.panelFabric)&&normalize(f.warna)===normalize(role.value==='main'?m.warna:r.panelColor));
 });
-const keyFor=(m,part)=>{const r=m.combinationRecipe;return JSON.stringify(part==='main'?['main',m.id,normalize(m.namaModel),normalize(m.ukuran),normalize(m.warna),normalize(r.pattern),normalize(r.mainFabric)]:['panel',normalize(m.namaModel),normalize(m.ukuran),normalize(r.pattern),normalize(r.panelName),normalize(r.panelFabric),normalize(r.panelColor)])};
-const bulkVariants=computed(()=>selectableModels.value.filter(m=>m.combinationRecipe).sort((a,b)=>[a.namaModel,a.warna,a.ukuran].join(' ').localeCompare([b.namaModel,b.warna,b.ukuran].join(' '),'id',{numeric:true})));
+const keyFor=(m,part)=>{if(!hasCombinationRecipe(m))return part==='main'?JSON.stringify(['single-main',m.id,normalize(m.namaModel),normalize(m.ukuran),normalize(m.warna)]):'';const r=m.combinationRecipe;return JSON.stringify(part==='main'?['main',m.id,normalize(m.namaModel),normalize(m.ukuran),normalize(m.warna),normalize(r.pattern),normalize(r.mainFabric)]:['panel',normalize(m.namaModel),normalize(m.ukuran),normalize(r.pattern),normalize(r.panelName),normalize(r.panelFabric),normalize(r.panelColor)])};
+const bulkVariants=computed(()=>[...selectableModels.value].sort((a,b)=>[a.namaModel,a.warna,a.ukuran].join(' ').localeCompare([b.namaModel,b.warna,b.ukuran].join(' '),'id',{numeric:true})));
 const uniqueValues=(models,field)=>[...new Set(models.map(m=>m[field]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'id',{numeric:true}));
 const bulkFamilies=computed(()=>uniqueValues(bulkVariants.value,'namaModel'));
 const familyVariants=computed(()=>bulkVariants.value.filter(m=>!bulkFamily.value||m.namaModel===bulkFamily.value));
@@ -63,10 +67,14 @@ const bulkColors=computed(()=>uniqueValues(familyVariants.value,'warna'));
 const bulkVisible=computed(()=>familyVariants.value.filter(m=>(!bulkSize.value||m.ukuran===bulkSize.value)&&(!bulkColor.value||m.warna===bulkColor.value)&&normalize(bulkQuery.value).split(' ').every(q=>normalize([m.namaModel,m.warna,m.ukuran].join(' ')).includes(q))));
 const bulkSelected=computed(()=>bulkVariants.value.filter(m=>bulkIds.value.includes(m.id)));
 const bulkLimit=computed(()=>tab.value==='reserve'?30:60);
-const bulkGroups=computed(()=>bulkCutGroups(bulkSelected.value,bulkPart.value==='both'?['main','panel']:[bulkPart.value],keyFor,normalize));
+const comboSelected=computed(()=>bulkSelected.value.some(hasCombinationRecipe));
+const singleSelected=computed(()=>bulkSelected.value.filter(m=>!hasCombinationRecipe(m)));
+const fabricChoices=m=>uniqueValues(data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)),'namaKain');
+const bulkGroups=computed(()=>bulkCutGroups(bulkSelected.value.filter(hasCombinationRecipe),bulkPart.value==='both'?['main','panel']:[bulkPart.value],keyFor,normalize).concat(bulkPart.value==='panel'?[]:bulkCutGroups(singleSelected.value.filter(m=>singleTypes.value[m.id]).map(m=>({...m,combinationRecipe:{mainFabric:singleTypes.value[m.id]}})),['main'],(m)=>keyFor({...m,combinationRecipe:null},'main'),normalize))));
+watch(comboSelected,v=>{if(!v)bulkPart.value='main';});
 const bulkSourcesFor=g=>data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(g.fabric)&&normalize(f.warna)===normalize(g.color)&&sourceAvailable(f)>0);
 const bulkCandidates=computed(()=>bulkCutCandidates(bulkGroups.value,bulkSources.value,data.value.fabric,cutRows.value,sourceAvailable,rowKey,normalize));
-const bulkGroupsReady=computed(()=>bulkGroups.value.length>0&&bulkGroups.value.every(g=>bulkSourcesFor(g).some(f=>(bulkSources.value[g.id]||[]).includes(f.id))));
+const bulkGroupsReady=computed(()=>(bulkPart.value==='panel'||singleSelected.value.every(m=>singleTypes.value[m.id]))&&bulkGroups.value.length>0&&bulkGroups.value.every(g=>bulkSourcesFor(g).some(f=>(bulkSources.value[g.id]||[]).includes(f.id))));
 const bulkBatchReady=computed(()=>bulkPrepared.value&&bulkSelected.value.length>0&&bulkSelected.value.every(m=>bulkProducts.value[m.id]?.some(p=>p.id===bulkProductChoice.value[m.id])));
 function resetBulkProducts(){
     bulkRequestVersion++;bulkLoading.value=false;bulkPrepared.value=false;bulkProducts.value={};bulkProductChoice.value={};bulkError.value='';
@@ -123,7 +131,7 @@ function addBulkBatches(){
 }
 const balance=part=>ready.value?data.value.lots.filter(l=>l.key===keyFor(selected.value,part)).reduce((sum,l)=>sum+Number(l.remaining),0):0;
 const mainBalance=computed(()=>balance('main')),panelBalance=computed(()=>balance('panel'));
-const complete=computed(()=>Math.min(mainBalance.value,panelBalance.value));
+const complete=computed(()=>selectedCombo.value?Math.min(mainBalance.value,panelBalance.value):mainBalance.value);
 function standardCm(m,part){return part==='main'?verifiedAmpar(m?.amparCm,m?.yardPerModel):verifiedAmpar(m?.combinationRecipe?.panelCm,m?.combinationRecipe?.panelYard);}
 const mainCm=computed(()=>standardCm(selected.value,'main')),panelCm=computed(()=>standardCm(selected.value,'panel'));
 const selectedCutCm=computed(()=>standardCm(selected.value,role.value));
@@ -223,8 +231,8 @@ function saveCorrection(){
     write({action:'correctCut',...f},'Simpan koreksi berdasarkan hasil fisik sebenarnya? Jumlah potongan, saldo yard dan modal akan disesuaikan. Riwayat sebelum dan sesudah disimpan.');
 }
 const mainPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'main')),batchQty.value):null);
-const panelPreview=computed(()=>ready.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'panel')),batchQty.value):null);
-const materialPreview=computed(()=>mainPreview.value&&panelPreview.value&&!mainPreview.value.missing&&!panelPreview.value.missing?mainPreview.value.cost+panelPreview.value.cost:null);
+const panelPreview=computed(()=>selectedCombo.value?previewFifo(data.value.lots.filter(l=>l.key===keyFor(selected.value,'panel')),batchQty.value):null);
+const materialPreview=computed(()=>mainPreview.value&&!mainPreview.value.missing&&(!selectedCombo.value||(panelPreview.value&&!panelPreview.value.missing))?mainPreview.value.cost+(panelPreview.value?.cost||0):null);
 const mainStandard=computed(()=>lotStandardCost(data.value.lots,mainPreview.value,mainCm.value));
 const panelStandard=computed(()=>lotStandardCost(data.value.lots,panelPreview.value,panelCm.value));
 const standardMaterial=computed(()=>mainStandard.value&&panelStandard.value?mainStandard.value.cost+panelStandard.value.cost:null);
@@ -238,8 +246,8 @@ const queuePreview=computed(()=>{
     const rows=[];
     for(const b of batchRows.value){
         const m=rowModel(b),qty=Number(b.qty);
-        if(!m?.combinationRecipe||!Number.isSafeInteger(qty)||qty<=0){rows.push({rowId:b.rowId,valid:false,material:null,missingMain:null,missingPanel:null});continue;}
-        const plans=['main','panel'].map(part=>previewFifo(working.filter(l=>l.key===keyFor(m,part)),qty));
+        if(!m||!Number.isSafeInteger(qty)||qty<=0){rows.push({rowId:b.rowId,valid:false,material:null,missingMain:null,missingPanel:null,emptyQty:true});continue;}
+        const plans=(hasCombinationRecipe(m)?['main','panel']:['main']).map(part=>previewFifo(working.filter(l=>l.key===keyFor(m,part)),qty));
         const extra=safeProcessPreview(m,qty);
         const valid=plans.every(p=>p&&!p.missing)&&!!extra?.configured;
         // Even incomplete rows reserve their preview shares, exposing the total shortage across the queue.
@@ -281,7 +289,7 @@ async function load(){
     if(props.mode==='settings')return;
     data.value=await request({action:'list'});
     if(!data.value.models.some(m=>m.id===modelId.value))modelId.value='';
-    const validIds=bulkIds.value.filter(id=>data.value.models.some(m=>m.id===id&&m.combinationRecipe));
+    const validIds=bulkIds.value.filter(id=>data.value.models.some(m=>m.id===id&&activeModel(m)));
     if(validIds.length!==bulkIds.value.length)bulkIds.value=validIds;
 }
 async function reload(){
@@ -300,8 +308,8 @@ async function openForModel(mid){
     tab.value='cut';
     if(busy.value)return;
     await reload();
-    if(!data.value.models.some(m=>m.id===mid&&m.combinationRecipe)){
-        error.value='Spesifikasi kombinasi belum tersedia. Periksa Pengaturan dan muat ulang.';
+    if(!data.value.models.some(m=>m.id===mid&&activeModel(m))){
+        error.value='Model belum tersedia. Periksa Pengaturan dan muat ulang.';
         return;
     }
     modelId.value=mid;
@@ -315,7 +323,7 @@ async function loadProducts(mid){
     if(modelId.value===mid){products.value=result.products;if(!products.value.some(p=>p.id===productId.value))productId.value='';}
 }
 watch(modelId,async mid=>{
-    settingsRecipeEnabled.value=false;
+    settingsRecipeEnabled.value=false;role.value='main';singleFabric.value='';
     correctionPart.value='';correctionForm.value=null;
     patternAdvanced.value=false;
     patternConflict.value='';
@@ -334,7 +342,7 @@ watch(modelId,async mid=>{
 watch(allModels,()=>{if(scopedSettings.value&&modelId.value&&!selected.value)modelId.value='';});
 watch(role,()=>{pickedSources.value=[]});
 watch(tab,()=>{resetBulkProducts();});
-watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
+watch(()=>props.userId,()=>{shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';cutter.value='';cutLocation.value='';sewLocation.value='';cutDate.value=today();sewDate.value=today();singleTypes.value={};singleFabric.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -402,9 +410,9 @@ function addCutSources(){
     pickedSources.value=[];
 }
 function saveCut(){
-    if(!cutValid.value)return;
+    if(!cutValid.value||!cutter.value.trim()||!cutLocation.value.trim()||!cutDate.value)return;
     const rows=cutRows.value.map(r=>({modelId:r.modelId,role:r.role,fabricId:r.fabricId,method:'output',qty:Number(r.qty),lengthCm:Number(r.lengthCm),...(r.yard!==''&&r.yard!=null?{measuredYard:Number(r.yard)}:{})}));
-    write({action:'cutMany',rows},'Simpan '+rows.length+' baris pemotongan dari '+cutTotals.value.sources+' sumber? Seluruh baris harus valid. Yard berkurang dan hasil potong menjadi stok komponen.');
+    write({action:'cutMany',rows,worker:cutter.value,location:cutLocation.value,workDate:cutDate.value},'Simpan '+rows.length+' baris pemotongan dari '+cutTotals.value.sources+' sumber? Seluruh baris harus valid. Yard berkurang dan hasil potong menjadi stok komponen.');
 }
 function addBatchRow(){
     if(!canWrite.value||!ready.value||!products.value.some(p=>p.id===productId.value)||!Number.isSafeInteger(Number(batchQty.value))||Number(batchQty.value)<=0)return;
@@ -414,13 +422,13 @@ function addBatchRow(){
     batchQty.value='';
 }
 function reserve(){
-    if(!batchValid.value||!String(worker.value).trim())return;
+    if(!batchValid.value||!String(worker.value).trim()||!sewLocation.value.trim()||!sewDate.value)return;
     const rows=batchRows.value.map(({modelId,productId,qty})=>({modelId,productId,qty:Number(qty)}));
-    write({action:'reserveMany',rows,worker:worker.value,serviceType:serviceType.value},'Alokasikan '+rows.length+' varian / '+batchTotalQty.value+' pcs kepada '+worker.value+'? Semua saldo diperiksa bersama dan seluruh sesi disimpan atomik.');
+    write({action:'reserveMany',rows,worker:worker.value,serviceType:serviceType.value,location:sewLocation.value,workDate:sewDate.value},'Alokasikan '+rows.length+' varian / '+batchTotalQty.value+' pcs kepada '+worker.value+'? Semua saldo diperiksa bersama dan seluruh sesi disimpan atomik.');
 }
-function openQc(b){repairForm.value=null;qc.value={batchId:b.id,qty:b.qty,materialCost:b.materialCost,good:'',labor:Math.round(b.qty*b.suggestedLaborRate),accessories:0,processCostVersion:b.processCostVersion||0,cuttingCost:b.cuttingCost||0,otherProcessCost:b.otherProcessCost||0,repairCostUnverified:unverifiedRepair(b)};}
+function openQc(b){repairForm.value=null;qc.value={batchId:b.id,finishedDate:today(),qty:b.qty,materialCost:b.materialCost,good:'',labor:Math.round(b.qty*b.suggestedLaborRate),accessories:0,processCostVersion:b.processCostVersion||0,cuttingCost:b.cuttingCost||0,otherProcessCost:b.otherProcessCost||0,repairCostUnverified:unverifiedRepair(b)};}
 function finish(){
-    write({action:'finish',batchId:qc.value.batchId,good:qc.value.good,labor:qc.value.labor,accessories:qc.value.accessories},'Pastikan penjahitan dan QC selesai. Produk lolos QC akan masuk inventaris satu kali; sisanya dicatat tidak lolos. Modal seluruh batch dihitung ke produk lolos QC.');
+    write({action:'finish',batchId:qc.value.batchId,good:qc.value.good,labor:qc.value.labor,accessories:qc.value.accessories,finishedDate:qc.value.finishedDate},'Pastikan penjahitan dan QC selesai. Produk lolos QC akan masuk inventaris satu kali; sisanya dicatat tidak lolos. Modal seluruh batch dihitung ke produk lolos QC.');
 }
 </script>
 
@@ -457,7 +465,7 @@ function finish(){
         </div>
         <div v-if="mode==='production'&&(tab==='cut'||tab==='reserve')" class="space-y-4">
             <div class="workspace-metrics">
-                <div><span>Varian kombinasi</span><strong>{{ bulkVariants.length }}</strong></div>
+                <div><span>Varian produksi</span><strong>{{ bulkVariants.length }}</strong></div>
                 <div><span>Baris pemotongan</span><strong>{{ cutRows.length }}</strong></div>
                 <div><span>Daftar jahit</span><strong>{{ batchTotalQty }} <small>pcs</small></strong></div>
                 <div><span>Batch dalam proses</span><strong>{{ activeBatches.length }}</strong></div>
@@ -478,13 +486,14 @@ function finish(){
             <div class="flex flex-wrap justify-between gap-2 items-center text-sm"><span class="text-slate-500">{{ bulkVisible.length }} varian sesuai filter</span><div class="flex gap-3"><button type="button" :disabled="!canWrite||!bulkVisible.length" @click="selectVisibleVariants" class="text-indigo-700 font-semibold disabled:opacity-50">Pilih semua hasil filter</button><button type="button" :disabled="!canWrite" @click="clearBulk" class="text-slate-500">Kosongkan</button></div></div>
             <div class="bulk-model-list">
                 <p v-if="!bulkVisible.length" class="p-4 text-sm text-slate-500">Tidak ada varian sesuai filter.</p>
-                <label v-for="m in bulkVisible" :key="m.id" class="bulk-model-row" :class="bulkIds.includes(m.id)?'is-selected':''"><input type="checkbox" :checked="bulkIds.includes(m.id)" :disabled="!canWrite||(!bulkIds.includes(m.id)&&bulkIds.length>=bulkLimit)" @change="toggleBulkVariant(m.id,$event.target.checked)"><span><strong>{{ m.namaModel }}</strong><small>{{ m.warna }} · {{ m.ukuran }}</small></span><span class="bulk-size">{{ m.ukuran }}</span></label>
+                <label v-for="m in bulkVisible" :key="m.id" class="bulk-model-row" :class="bulkIds.includes(m.id)?'is-selected':''"><input type="checkbox" :checked="bulkIds.includes(m.id)" :disabled="!canWrite||(!bulkIds.includes(m.id)&&bulkIds.length>=bulkLimit)" @change="toggleBulkVariant(m.id,$event.target.checked)"><span><strong>{{ m.namaModel }}</strong><small>{{ m.warna }} · {{ m.ukuran }} · {{hasCombinationRecipe(m)?'Kombinasi':'Bahan tunggal'}}</small></span><span class="bulk-size">{{ m.ukuran }}</span></label>
             </div>
             <details v-if="bulkSelected.length" class="text-xs text-slate-600"><summary class="cursor-pointer">Lihat semua {{ bulkSelected.length }} varian terpilih</summary><div class="flex flex-wrap gap-2 mt-2"><button v-for="m in bulkSelected" :key="m.id" type="button" class="bulk-count" :disabled="!canWrite" @click="toggleBulkVariant(m.id,false)">{{ m.namaModel }} · {{ m.warna }} · {{ m.ukuran }} ×</button></div></details>
             <div v-if="tab==='cut'&&bulkSelected.length" class="bulk-step space-y-3">
                 <div><p class="workspace-kicker">LANGKAH 02</p><h4 class="font-bold">Pilih komponen dan gulungan kain</h4><p class="text-sm text-slate-500">Gulungan dikelompokkan menurut bahan dan warna. Panel yang identik hanya ditambahkan sekali per ukuran dan pola.</p></div>
-                <div class="workspace-mode"><button v-for="p in [{id:'main',name:'Badan utama'},{id:'panel',name:'Panel kombinasi'},{id:'both',name:'Keduanya'}]" :key="p.id" type="button" :disabled="!canWrite" :class="bulkPart===p.id?'is-active':''" @click="bulkPart=p.id">{{ p.name }}</button></div>
-                <div v-for="g in bulkGroups" :key="g.id" class="bulk-source-card"><div class="flex flex-wrap justify-between gap-2"><strong>{{ g.fabric }} — {{ g.color }}</strong><span class="bulk-count">{{ g.components.length }} komponen</span></div><p class="text-xs text-slate-500 mt-1">{{ g.components.map(c=>c.label).join(' · ') }}</p><p v-if="!bulkSourcesFor(g).length" class="text-sm text-amber-700 mt-2">Tidak ada saldo kain yang cocok.</p><div v-else class="bulk-roll-list"><label v-for="f in bulkSourcesFor(g)" :key="f.id"><input type="checkbox" :checked="(bulkSources[g.id]||[]).includes(f.id)" :disabled="!canWrite" @change="bulkSources[g.id]=$event.target.checked?[...new Set([...(bulkSources[g.id]||[]),f.id])]:(bulkSources[g.id]||[]).filter(id=>id!==f.id)"><span><strong>{{ f.kodeKain }}</strong><small>{{ f.jumlahRoll }} roll · {{ basisLabel(sourceAvailable(f)) }} yard tersedia</small></span></label></div></div>
+                <div v-if="comboSelected" class="workspace-mode"><button v-for="p in [{id:'main',name:'Badan utama'},{id:'panel',name:'Panel kombinasi'},{id:'both',name:'Keduanya'}]" :key="p.id" type="button" :disabled="!canWrite" :class="bulkPart===p.id?'is-active':''" @click="bulkPart=p.id">{{ p.name }}</button></div>
+                <div v-if="singleSelected.length&&bulkPart!=='panel'" class="bg-slate-50 rounded p-3 space-y-2"><strong class="text-sm">Bahan utama untuk model tanpa kombinasi</strong><p class="text-xs text-slate-500">Pilih jenis kain sesuai warna fisik. Tidak ada panel tambahan.</p><label v-for="m in singleSelected" :key="m.id" class="block text-xs">{{m.namaModel}} · {{m.warna}} · {{m.ukuran}}<select v-model="singleTypes[m.id]" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Pilih bahan</option><option v-for="f in fabricChoices(m)" :key="f">{{f}}</option></select></label></div>
+                <div v-for="g in bulkGroups" :key="g.id+'-'+g.components[0].key" class="bulk-source-card"><div class="flex flex-wrap justify-between gap-2"><strong>{{ g.fabric }} — {{ g.color }}</strong><span class="bulk-count">{{ g.components.length }} komponen</span></div><p class="text-xs text-slate-500 mt-1">{{ g.components.map(c=>c.label).join(' · ') }}</p><p v-if="!bulkSourcesFor(g).length" class="text-sm text-amber-700 mt-2">Tidak ada saldo kain yang cocok.</p><div v-else class="bulk-roll-list"><label v-for="f in bulkSourcesFor(g)" :key="f.id"><input type="checkbox" :checked="(bulkSources[g.id]||[]).includes(f.id)" :disabled="!canWrite" @change="bulkSources[g.id]=$event.target.checked?[...new Set([...(bulkSources[g.id]||[]),f.id])]:(bulkSources[g.id]||[]).filter(id=>id!==f.id)"><span><strong>{{ f.kodeKain }}</strong><small>{{ f.jumlahRoll }} roll · {{ basisLabel(sourceAvailable(f)) }} yard tersedia</small></span></label></div></div>
                 <p class="text-xs text-slate-500">Setiap komponen dibuat untuk setiap gulungan terpilih yang cocok. Hapus baris yang tidak digunakan sebelum menyimpan. Saldo satu gulungan tidak dihitung ganda.</p>
                 <button type="button" :disabled="!canWrite||!bulkGroupsReady||!bulkCandidates.length||cutRows.length+bulkCandidates.length>60" @click="addBulkCuts" class="workspace-primary">+ Tambahkan {{ bulkCandidates.length }} baris pemotongan</button><p v-if="cutRows.length+bulkCandidates.length>60" class="text-sm text-amber-700">Maksimal 60 baris per sesi. Kurangi pilihan.</p>
             </div>
@@ -497,9 +506,9 @@ function finish(){
         </div>
         <div v-if="mode==='settings'||(entryMode==='single'&&(tab==='cut'||tab==='reserve'))">
             <label v-if="scopedSettings" class="block text-sm font-medium">Varian {{settingsLabel}}<select v-model="modelId" :disabled="busy||!!pending" class="mt-1 w-full border rounded-md p-2 text-sm bg-white"><option value="">Pilih warna dan ukuran</option><option v-for="m in selectableModels" :key="m.id" :value="m.id">{{m.namaModel}} — {{m.warna}} — {{m.ukuran}}</option></select></label><ProductionModelPicker v-else v-model="modelId" :models="selectableModels" :disabled="busy||!!pending" />
-            <p v-if="mode==='production'&&!allModels.some(m=>m.combinationRecipe)" class="mt-2 text-sm text-slate-500">Belum ada model kombinasi. Atur spesifikasi melalui Pengaturan → Daftar Model Produk.</p>
+            <p v-if="mode==='production'&&!selectableModels.length" class="mt-2 text-sm text-slate-500">Belum ada model produk. Tambahkan model di Pengaturan.</p>
         </div>
-        <div v-if="scopedSettings&&selected&&!settingsFormVisible" class="border rounded-lg p-3 space-y-2 text-sm"><strong>{{selected.namaModel}} — {{selected.warna}} — {{selected.ukuran}}</strong><p>Model bahan tunggal. Ampar utama: {{verifiedAmpar(selected.amparCm,selected.yardPerModel)??legacyAmpar(selected.amparCm,selected.yardPerModel)??'Belum diatur'}} cm.</p><p class="text-slate-500">Untuk mengubah ampar utama atau biaya, gunakan Edit pada daftar varian. Panel tambahan tidak wajib.</p><button type="button" :disabled="!canWrite" class="text-indigo-600 font-semibold" @click="settingsRecipeEnabled=true">+ Atur komponen kain tambahan</button></div>
+        <div v-if="scopedSettings&&selected&&!settingsFormVisible" class="border rounded-lg p-3 space-y-2 text-sm"><strong>{{selected.namaModel}} — {{selected.warna}} — {{selected.ukuran}}</strong><p>Model bahan tunggal. Ampar utama: {{verifiedAmpar(selected.amparCm,selected.yardPerModel)??legacyAmpar(selected.amparCm,selected.yardPerModel)??'Belum diatur'}} cm.</p><p class="text-slate-500">Untuk mengubah ampar utama atau biaya, gunakan Edit pada daftar varian. Panel tambahan tidak wajib.</p><button type="button" :disabled="!canWrite" class="text-indigo-600 font-semibold" v-if="allowsAdditionalComponents(selected)" @click="settingsRecipeEnabled=true">+ Atur komponen kain tambahan</button></div>
         <form v-if="mode==='settings'&&selected&&(!scopedSettings||settingsFormVisible)" @submit.prevent="saveRecipe" class="space-y-3">
             <p class="text-sm font-semibold">Target: {{selected.namaModel}} — ukuran {{selected.ukuran}} (seluruh warna)</p><p class="text-xs text-slate-500">Pengaturan diterapkan pada seluruh warna dari nama model dan ukuran yang dipilih, tanpa mengganti ID. Untuk ukuran lain, pilih variannya lagi.</p>
             <div class="border rounded-lg p-3 bg-slate-50 space-y-2 text-sm">
@@ -522,9 +531,9 @@ function finish(){
             <button type="submit" :disabled="!canWrite" class="bg-indigo-600 text-white rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Simpan Spesifikasi</button>
         </form>
         <div v-if="mode==='production'&&entryMode==='single'&&ready&&(tab==='cut'||tab==='reserve')" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
-            <p class="col-span-2 sm:col-span-3 text-xs font-semibold text-indigo-700">Identitas potongan: {{ patternSizeLabel(selected.combinationRecipe.pattern,selected.ukuran) }} · Ukuran {{ selected.ukuran }}. Stok ukuran lain tidak digunakan.</p>
+            <p class="col-span-2 sm:col-span-3 text-xs font-semibold text-indigo-700">Identitas potongan: {{ selectedCombo?patternSizeLabel(selected.combinationRecipe.pattern,selected.ukuran):'Bahan tunggal' }} · Ukuran {{ selected.ukuran }}. Stok ukuran lain tidak digunakan.</p>
             <div class="rounded-lg bg-slate-50 p-3">Potongan utama tersedia <strong class="block text-xl">{{ mainBalance }} set</strong><button type="button" :disabled="busy" @click="openCorrection('main')" class="text-xs font-semibold text-indigo-600 mt-2">Lihat / koreksi potongan</button></div>
-            <div class="rounded-lg bg-slate-50 p-3">{{ selected.combinationRecipe.panelName }} {{ selected.combinationRecipe.panelColor }} tersedia <strong class="block text-xl">{{ panelBalance }} set</strong><button type="button" :disabled="busy" @click="openCorrection('panel')" class="text-xs font-semibold text-indigo-600 mt-2">Lihat / koreksi potongan</button></div>
+            <div v-if="selectedCombo" class="rounded-lg bg-slate-50 p-3">{{ selected.combinationRecipe.panelName }} {{ selected.combinationRecipe.panelColor }} tersedia <strong class="block text-xl">{{ panelBalance }} set</strong><button type="button" :disabled="busy" @click="openCorrection('panel')" class="text-xs font-semibold text-indigo-600 mt-2">Lihat / koreksi potongan</button></div>
             <div class="rounded-lg bg-emerald-50 p-3">Komponen lengkap <strong class="block text-xl">{{ complete }} pcs</strong><button type="button" :disabled="busy" @click="openCorrection('both')" class="text-xs font-semibold text-indigo-600 mt-2">Periksa komponen</button></div>
         </div>
         <section v-if="mode==='production'&&entryMode==='single'&&ready&&correctionPart&&(tab==='cut'||tab==='reserve')" class="border border-indigo-200 rounded-lg p-3 space-y-3">
@@ -556,7 +565,8 @@ function finish(){
             <div class="bulk-panel space-y-3" v-if="entryMode==='single'&&ready">
                 <h4 class="font-bold">1. Catat laporan tukang potong</h4>
                 <p class="text-sm text-slate-500">Pencatatan penggunaan kain produksi</p>
-                <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
+                <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option v-if="selectedCombo" value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
+                <label v-if="!selectedCombo" class="block text-sm">Jenis kain<select v-model="singleFabric" @change="pickedSources=[]" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Pilih bahan utama</option><option v-for="f in fabricChoices(selected)" :key="f">{{f}}</option></select></label>
                 <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih gulungan kain, isi panjang ampar dan hasil potong aktual.</p>
                 <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Produksi. Pencatatan aktual tetap dapat dilakukan.</p>
                 <div class="flex flex-wrap gap-3 text-sm">
@@ -575,7 +585,8 @@ function finish(){
             </div>
             <form @submit.prevent="saveCut" class="bulk-panel space-y-4">
                 <div class="flex flex-wrap justify-between gap-2"><div><p class="workspace-kicker">LANGKAH 03 · LAPORAN TUKANG POTONG</p><h4 class="font-bold text-base">Daftar pemotongan ({{ cutRows.length }}/60)</h4></div><button type="button" @click="cutSessionInfo=!cutSessionInfo" class="text-indigo-600 text-sm font-semibold">ⓘ Informasi</button></div>
-                <p v-if="cutSessionInfo" class="text-sm bg-slate-50 rounded p-3">Pilih banyak varian dan komponen, centang gulungan yang sesuai, lalu tambahkan sekaligus. Pilihan baru tidak menghilangkan daftar sebelumnya. Satu sumber boleh dibagi ke beberapa ukuran; total yard dibatasi saldo sumber. Jika satu kode gudang mencakup beberapa roll, sistem memakai saldo gabungan kode tersebut; jangan anggap sebagai roll terpisah. Isi hasil aktual, bukan hasil perkiraan. Semua baris tersimpan bersama atau tidak sama sekali.</p>
+                <div class="grid sm:grid-cols-3 gap-3 bg-slate-50 rounded-lg p-3"><label class="text-sm font-medium">Nama tukang potong<input v-model.trim="cutter" required maxlength="120" :disabled="!canWrite" class="w-full border rounded p-2 mt-1" placeholder="Contoh: Tukang potong A"></label><label class="text-sm font-medium">Lokasi / tempat kerja<input v-model.trim="cutLocation" required maxlength="120" :disabled="!canWrite" class="w-full border rounded p-2 mt-1" placeholder="Contoh: Workshop A"></label><label class="text-sm font-medium">Tanggal hasil potong<input type="date" v-model="cutDate" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label><p class="sm:col-span-3 text-xs text-slate-500">Satu sesi untuk satu pekerja, lokasi dan tanggal. Simpan sesi sebelum mencatat pekerja lain.</p></div>
+                 <p v-if="cutSessionInfo" class="text-sm bg-slate-50 rounded p-3">Pilih banyak varian dan komponen, centang gulungan yang sesuai, lalu tambahkan sekaligus. Pilihan baru tidak menghilangkan daftar sebelumnya. Satu sumber boleh dibagi ke beberapa ukuran; total yard dibatasi saldo sumber. Jika satu kode gudang mencakup beberapa roll, sistem memakai saldo gabungan kode tersebut; jangan anggap sebagai roll terpisah. Isi hasil aktual, bukan hasil perkiraan. Semua baris tersimpan bersama atau tidak sama sekali.</p>
                 <p v-if="!cutRows.length" class="text-sm text-slate-500">Daftar kosong. Pilih model dan sumber kain di atas.</p>
                 <div class="cut-card-grid"><div v-for="(r,i) in cutRows" :key="r.rowId" class="production-entry-card space-y-3">
                     <div class="flex justify-between gap-2"><div><strong class="text-sm">{{ i+1 }}. {{ rowTitle(r) }}</strong><p class="text-xs text-slate-600">{{ rowComponent(r) }} · {{ rowFabric(r)?.kodeKain || 'Sumber tidak tersedia' }}</p></div><button type="button" :disabled="!canWrite" @click="cutRows.splice(i,1)" class="text-red-600 text-xs">Hapus</button></div>
@@ -604,7 +615,7 @@ function finish(){
                 </div>
                 </div><div class="bg-slate-50 rounded p-3 text-sm grid grid-cols-2 sm:grid-cols-4 gap-2"><span>Sumber kain <strong class="block">{{ cutTotals.sources }}</strong></span><span>Kain terpakai (dasar {{ cutBasis }} cm/yard) <strong class="block">{{ basisLabel(cutTotals.yard*cutBasis) }} cm</strong></span><span>Potongan utama <strong class="block">{{ cutTotals.main }} set</strong></span><span>Potongan kombinasi <strong class="block">{{ cutTotals.panel }} set</strong></span></div>
                 <p class="text-xs text-slate-500">Jumlah set lintas ukuran hanya ringkasan, bukan jumlah baju jadi. Modal dan saldo dicatat per sumber dan komponen.</p>
-                <button type="submit" :disabled="!canWrite||!cutValid" class="bg-emerald-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Simpan Semua {{ cutRows.length }} Baris Pemotongan</button>
+                <button type="submit" :disabled="!canWrite||!cutValid||!cutter.trim()||!cutLocation.trim()||!cutDate" class="bg-emerald-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Simpan Semua {{ cutRows.length }} Baris Pemotongan</button>
                 <button v-if="!cutRows.length&&ready&&complete>0" type="button" :disabled="!canWrite" @click="tab='reserve';batchQty=complete;if(products.length===1)productId=products[0].id" class="ml-2 text-indigo-600 font-semibold text-sm">2. Lanjut serahkan {{ complete }} set ke penjahit →</button>
             </form>
         </section>
@@ -618,13 +629,13 @@ function finish(){
             <div class="text-sm bg-slate-50 rounded p-3">Kurang badan utama: <strong>{{ Math.max(0,(Number(batchQty)||0)-mainBalance) }} set</strong> · Kurang panel: <strong>{{ Math.max(0,(Number(batchQty)||0)-panelBalance) }} set</strong>. Sisa potongan tetap di stok.</div>
             <section class="border rounded-lg p-3 text-sm space-y-2">
                 <h4 class="font-bold">Ringkasan Biaya Baris Ini — estimasi FIFO</h4>
-                <p>Komponen otomatis: {{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }} — {{ selected.ukuran }}</p>
+                <p v-if="selectedCombo">Komponen otomatis: {{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }} — {{ selected.ukuran }}</p>
                 <div class="grid sm:grid-cols-2 gap-2">
                     <div class="bg-slate-50 rounded p-2"><strong>Bahan utama</strong><p>Tersedia {{ mainBalance }} set · digunakan {{ mainPreview ? mainPreview.rows.reduce((n,a)=>n+a.qty,0):0 }} set</p><p>Modal tersedia {{ money(data.lots.filter(l=>l.key===keyFor(selected,'main')).reduce((n,l)=>n+Number(l.costRemaining),0)) }}</p><p>Modal sisa {{ money(data.lots.filter(l=>l.key===keyFor(selected,'main')).reduce((n,l)=>n+Number(l.costRemaining),0)-(mainPreview?.cost||0)) }}</p><p>Ampar standar {{ cmLabel(mainCm) }} · aktual {{ cmLabel(mainStandard?.actualCm??null) }}/set</p></div>
-                    <div class="bg-slate-50 rounded p-2"><strong>Panel kombinasi</strong><p>Tersedia {{ panelBalance }} set · digunakan {{ panelPreview ? panelPreview.rows.reduce((n,a)=>n+a.qty,0):0 }} set</p><p>Modal tersedia {{ money(data.lots.filter(l=>l.key===keyFor(selected,'panel')).reduce((n,l)=>n+Number(l.costRemaining),0)) }}</p><p>Modal sisa {{ money(data.lots.filter(l=>l.key===keyFor(selected,'panel')).reduce((n,l)=>n+Number(l.costRemaining),0)-(panelPreview?.cost||0)) }}</p><p>Ampar standar {{ cmLabel(panelCm) }} · aktual {{ cmLabel(panelStandard?.actualCm??null) }}/set</p></div>
+                    <div v-if="selectedCombo" class="bg-slate-50 rounded p-2"><strong>Panel kombinasi</strong><p>Tersedia {{ panelBalance }} set · digunakan {{ panelPreview ? panelPreview.rows.reduce((n,a)=>n+a.qty,0):0 }} set</p><p>Modal tersedia {{ money(data.lots.filter(l=>l.key===keyFor(selected,'panel')).reduce((n,l)=>n+Number(l.costRemaining),0)) }}</p><p>Modal sisa {{ money(data.lots.filter(l=>l.key===keyFor(selected,'panel')).reduce((n,l)=>n+Number(l.costRemaining),0)-(panelPreview?.cost||0)) }}</p><p>Ampar standar {{ cmLabel(panelCm) }} · aktual {{ cmLabel(panelStandard?.actualCm??null) }}/set</p></div>
                 </div>
                 <div class="flex justify-between"><span>Modal potongan utama yang digunakan</span><strong>{{ mainPreview ? money(mainPreview.cost) : '—' }}</strong></div>
-                <div class="flex justify-between"><span>Modal potongan kombinasi yang digunakan</span><strong>{{ panelPreview ? money(panelPreview.cost) : '—' }}</strong></div>
+                <div v-if="selectedCombo" class="flex justify-between"><span>Modal potongan kombinasi yang digunakan</span><strong>{{ panelPreview ? money(panelPreview.cost) : '—' }}</strong></div>
                 <details v-if="mainPreview || panelPreview"><summary class="text-indigo-600 cursor-pointer">Rincian lot yang diperkirakan dipakai</summary><p v-for="a in [...(mainPreview?.rows||[]),...(panelPreview?.rows||[])]" :key="a.id">{{ a.source }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
                 <p v-if="materialPreview===null" class="text-amber-700">Isi jumlah dan lengkapi semua potongan sebelum total biaya dapat dihitung.</p>
                 <template v-else>
@@ -657,24 +668,24 @@ function finish(){
             <p class="text-xs text-slate-500">Tambahkan beberapa warna/ukuran untuk pemaklun yang sama. Saldo panel bersama dihitung berdasarkan urutan seluruh daftar, bukan terpisah per baris.</p>
             <div class="grid sm:grid-cols-2 gap-2">
                 <label class="text-sm font-medium">Jenis jasa<select v-model="serviceType" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="pemaklun">Pemaklun</option><option value="penjahit">Penjahit</option></select></label>
-                <label class="text-sm font-medium">Nama pemaklun / penjahit<input v-model="worker" maxlength="120" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label>
+                <label class="text-sm font-medium">Nama pemaklun / penjahit<input v-model.trim="worker" maxlength="120" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label><label class="text-sm font-medium">Lokasi jahit<input v-model.trim="sewLocation" maxlength="120" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label><label class="text-sm font-medium">Tanggal penyerahan<input type="date" v-model="sewDate" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label>
             </div>
             <p v-if="!batchRows.length" class="text-sm text-slate-500">Belum ada varian dalam daftar. Tambahkan varian di atas.</p>
             <div class="cut-card-grid"><div v-for="(r,i) in batchRows" :key="r.rowId" class="production-entry-card space-y-2">
-                <div class="flex justify-between gap-2"><strong class="text-sm">{{ i+1 }}. {{ rowTitle(r) }}</strong><button type="button" :disabled="!canWrite" @click="batchRows.splice(i,1)" class="text-xs text-red-600">Hapus</button></div>
+                <div class="flex justify-between gap-2"><strong class="text-sm">{{ i+1 }}. {{ rowTitle(r) }} <small class="font-normal text-slate-500">· {{hasCombinationRecipe(rowModel(r))?'Kombinasi':'Bahan tunggal'}}</small></strong><button type="button" :disabled="!canWrite" @click="batchRows.splice(i,1)" class="text-xs text-red-600">Hapus</button></div>
                 <label class="block text-xs">Jumlah jahit (pcs)<input v-model.number="r.qty" type="number" min="1" max="1000000" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
-                <p v-if="!queuePreview[i]?.valid" class="text-xs text-red-600">Kurang utama: {{ queuePreview[i]?.missingMain ?? '—' }} set · kurang panel: {{ queuePreview[i]?.missingPanel ?? '—' }} set<span v-if="!queuePreview[i]?.ratesConfigured"> · Tarif proses belum diatur.</span></p>
+                <p v-if="queuePreview[i]?.emptyQty" class="text-xs text-slate-500">Isi jumlah jahit untuk memeriksa stok dan biaya.</p><p v-else-if="!queuePreview[i]?.valid" class="text-xs text-red-600">Kurang utama: {{ queuePreview[i]?.missingMain ?? '—' }} set<span v-if="hasCombinationRecipe(rowModel(r))"> · kurang panel: {{ queuePreview[i]?.missingPanel ?? '—' }} set</span><span v-if="!queuePreview[i]?.ratesConfigured"> · Tarif proses belum diatur.</span></p>
                 <p v-else class="text-xs text-slate-600">Modal bahan {{ money(queuePreview[i].material) }} · jasa {{ money(queuePreview[i].labor) }} · cutting {{ money(queuePreview[i].cutting) }} · proses lainnya {{ money(queuePreview[i].other) }}</p>
             </div>
             </div><div class="rounded p-3 bg-slate-50 text-sm">Total {{ batchTotalQty }} pcs · modal bahan {{ batchMaterial===null?'Belum lengkap':money(batchMaterial) }} · estimasi jasa {{ batchLabor===null?'—':money(batchLabor) }} · cutting {{ batchCutting===null?'—':money(batchCutting) }} · proses lain {{ batchOther===null?'—':money(batchOther) }}<p v-if="batchValid" class="font-semibold mt-1">Estimasi total sesi {{ money(batchMaterial+batchLabor+batchCutting+batchOther) }}</p></div>
-            <button type="submit" :disabled="!canWrite||!batchValid||!worker.trim()" class="bg-emerald-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Simpan Semua {{ batchRows.length }} Batch Jahit</button>
+            <button type="submit" :disabled="!canWrite||!batchValid||!worker.trim()||!sewLocation.trim()||!sewDate" class="bg-emerald-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Simpan Semua {{ batchRows.length }} Batch Jahit</button>
         </form>
         <div v-if="mode==='production'&&tab==='stock'" class="space-y-2">
             <div class="font-semibold">Saldo potongan aktif: {{ data.lots.reduce((n,l)=>n+l.remaining,0) }} set · {{ money(lotValue) }}</div>
             <p class="text-xs text-slate-500">Setiap lot membawa biaya dan sumber gulungan sendiri. Lot dengan saldo nol disembunyikan.</p>
             <div v-if="!data.lots.length" class="text-sm text-slate-500">Belum ada stok potongan.</div>
             <div v-for="l in data.lots" :key="l.id" class="production-entry-card text-sm flex flex-wrap justify-between gap-2">
-                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p v-if="l.sourceMissing" class="text-xs text-amber-700 mt-1">Sumber kain tidak ditemukan. Hapus hanya jika catatan salah; yard dan modal tidak dapat dikembalikan.</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
+                <div><strong>{{ l.model }} — {{ l.component }} — {{ l.color }} — {{ l.size }}</strong><p class="text-xs text-slate-500">{{ l.fabric }} · {{ patternSizeLabel(l.pattern,l.size) }} · Gulungan {{ l.sourceCode }} · {{ l.yard }} yard</p><p class="text-xs text-slate-500">{{l.worker||'Tukang potong belum tercatat'}} · {{l.location||'Lokasi belum tercatat'}} · {{l.workDate||new Date(l.createdMs).toLocaleDateString('id-ID')}}</p><p v-if="l.sourceMissing" class="text-xs text-amber-700 mt-1">Sumber kain tidak ditemukan. Hapus hanya jika catatan salah; yard dan modal tidak dapat dikembalikan.</p><p v-if="l.measurement?.method==='output'&&!l.lastCorrection" class="text-xs text-slate-500">Ampar {{ l.measurement.lengthCm }} cm · perkiraan {{ l.measurement.estimatedQty }} pcs · aktual {{ l.qty }} pcs · selisih {{ l.measurement.delta }} pcs</p><p v-else-if="l.measurement?.method==='ampar'&&!l.lastCorrection" class="text-xs text-slate-500">Catatan lama: {{ l.measurement.cm }} cm (estimasi)</p></div>
                 <div class="text-right"><strong>{{ l.remaining }} / {{ l.qty }} set</strong><p>{{ money(l.costRemaining) }}</p><button type="button" :disabled="!canWrite||!correctionAllowed(l)" class="text-xs text-indigo-600 font-semibold disabled:text-slate-400" @click="editCutLot(l)">{{ correctionAllowed(l)?'Koreksi salah input':'Sudah terpakai / dialokasikan' }}</button><button type="button" :disabled="!canWrite||!correctionAllowed(l)" :title="correctionAllowed(l)?'Hapus catatan salah input':'Potongan sudah digunakan atau dialokasikan'" class="ml-3 text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteCutLot(l)">Hapus</button><p v-if="l.lastCorrection" class="text-xs text-slate-500">Pernah dikoreksi: {{ l.lastCorrection.before.qty }} → {{ l.lastCorrection.after.qty }} set</p></div>
             </div>
         </div>
@@ -682,7 +693,7 @@ function finish(){
             <div class="grid grid-cols-2 gap-2"><div class="bg-slate-50 p-3 rounded text-sm">Dalam proses <strong class="block">{{ activeBatches.reduce((n,b)=>n+b.qty,0) }} pcs</strong></div><div class="bg-slate-50 p-3 rounded text-sm">Modal bahan dalam proses <strong class="block">{{ money(activeBatches.reduce((n,b)=>n+b.materialCost,0)) }}</strong></div></div>
             <div class="flex flex-wrap justify-between items-center gap-2"><h4 class="font-bold">3. Menunggu setoran penjahit / pemaklun ({{ activeBatches.length }} batch)</h4><input v-model="batchSearch" type="search" placeholder="Cari model, warna, ukuran, penjahit…" class="border rounded-lg p-2 text-sm w-full sm:w-80"></div><p v-if="!activeBatches.length" class="text-sm text-slate-500">Belum ada batch aktif.</p><p v-else-if="!filteredActiveBatches.length" class="text-sm text-slate-500">Tidak ada batch sesuai pencarian.</p>
             <article v-for="b in filteredActiveBatches" :key="b.id" class="border p-3 rounded-lg text-sm space-y-2">
-                <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ b.qty }} pcs · {{ b.worker }} · {{ money(b.materialCost) }} modal bahan · diserahkan {{ new Date(b.createdMs).toLocaleDateString('id-ID') }}</p>
+                <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ b.qty }} pcs · {{ b.worker }} · {{ money(b.materialCost) }} modal bahan · diserahkan {{ b.workDate||new Date(b.createdMs).toLocaleDateString('id-ID') }} · {{b.location||'Lokasi belum tercatat'}}</p>
                 <p v-if="b.repairs?.length" class="text-xs text-amber-700">{{ b.repairs.length }} catatan perbaikan · tambahan modal tercatat {{ money(b.repairCost) }}</p><p v-if="unverifiedRepair(b)" class="text-xs text-amber-800 font-semibold">Ada kain karung dengan modal belum terverifikasi.</p>
                 <details v-if="b.repairs?.length"><summary class="text-indigo-600 cursor-pointer">Riwayat kain pengganti</summary><p v-for="r in b.repairs" :key="r.id">{{ r.part }} · {{ r.affected }} pcs terdampak · {{ repairSourceLabel(r) }} · {{ r.totalCm!=null?r.totalCm+' cm':'Panjang tidak dicatat' }} · {{ r.costUnverified?'Modal belum terverifikasi':money(r.cost) }} — {{ r.reason }}</p></details>
                 <details><summary class="text-indigo-600 cursor-pointer">Sumber potongan</summary><p v-for="a in b.allocations" :key="a.lotId">{{ a.role==='main'?'Utama':'Kombinasi' }} · {{ a.sourceCode }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
@@ -690,7 +701,7 @@ function finish(){
             <form v-if="repairForm&&repairBatch&&repairForm.batchId===b.id" @submit.prevent="saveRepair" class="border border-indigo-200 rounded-xl p-3 sm:p-4 space-y-4 bg-white">
                 <div class="flex justify-between items-start gap-2"><div><h4 class="font-bold text-base">Catat kain pengganti</h4><p class="text-xs text-slate-500">Batch {{ b.model }} · {{ b.color }} · {{ b.size }} · {{ b.worker }}</p></div><button type="button" :disabled="busy||!!pending" @click="repairForm=null" class="text-slate-500">Tutup</button></div>
                 <div class="grid sm:grid-cols-3 gap-2">
-                    <label class="text-sm">Komponen<select v-model="repairForm.role" @change="repairForm.fabricId='';repairForm.confirmBagCharged=false;repairForm.confirmBagUnknown=false" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Bahan utama</option><option value="panel">Panel kombinasi</option></select></label>
+                    <label class="text-sm">Komponen<select v-model="repairForm.role" @change="repairForm.fabricId='';repairForm.confirmBagCharged=false;repairForm.confirmBagUnknown=false" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Bahan utama</option><option v-if="!repairBatch?.recipe?.single" value="panel">Panel kombinasi</option></select></label>
                     <label class="text-sm">Bagian diganti<input v-model="repairForm.part" list="repairPartChoices" maxlength="80" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><datalist id="repairPartChoices"><option value="Lengan"/><option value="Badan depan"/><option value="Badan belakang"/><option value="Manset"/><option value="Panel tengah"/><option value="Kerah"/></datalist></label>
                     <label class="text-sm">Baju terdampak (pcs)<input v-model.number="repairForm.affected" type="number" min="1" :max="repairBatch.qty" step="1" required :disabled="!canWrite" class="w-full border p-2 rounded mt-1"></label>
                 </div>
@@ -720,7 +731,7 @@ function finish(){
                 <div class="flex items-center flex-wrap gap-3 border-t pt-3"><button type="submit" :disabled="!canWrite||!repairReady" class="bg-indigo-600 text-white rounded-lg px-4 py-2 font-semibold disabled:opacity-50">Simpan kain pengganti</button><button type="button" :disabled="!canWrite" @click="repairForm=null" class="text-slate-600">Batal</button><span class="text-xs text-slate-500">Jumlah baju tetap {{ b.qty }} pcs.</span></div>
             </form>
             <form v-if="qc&&qc.batchId===b.id" @submit.prevent="finish" class="border border-indigo-200 rounded-lg p-3 space-y-3">
-                <h4 class="font-bold">Penerimaan hasil QC — {{ qc.qty }} pcs dialokasikan</h4>
+                <h4 class="font-bold">Penerimaan hasil QC — {{ qc.qty }} pcs dialokasikan</h4><label class="block text-sm">Tanggal setoran / QC<input type="date" v-model="qc.finishedDate" :min="b.workDate" required :disabled="!canWrite" class="w-full border rounded p-2 mt-1"></label>
                 <label class="block text-sm">Lolos QC (pcs)<input v-model.number="qc.good" type="number" min="0" :max="qc.qty" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
                 <p class="text-sm">Dikirim {{ qc.qty }} pcs · diterima lolos QC {{ qc.good===''?'belum diisi':qc.good }} · selisih {{ qc.good===''?'—':qc.qty-Number(qc.good) }} pcs. Konfirmasi hanya jika seluruh batch sudah disetor dan diperiksa. Jika masih menunggu sebagian setoran, jangan tutup batch.</p>
                 <label class="block text-sm">Total biaya jasa aktual (Rp)<input v-model.number="qc.labor" type="number" min="0" step="1" required :disabled="!canWrite" class="w-full border rounded p-2"></label>
@@ -739,7 +750,7 @@ function finish(){
             <p v-if="!visibleHistory.length" class="text-sm text-slate-500">{{ showArchivedBatches?'Belum ada arsip.':'Belum ada riwayat.' }}</p>
             <article v-for="b in visibleHistory" :key="b.id" class="production-entry-card text-sm space-y-1">
                 <div class="flex justify-end"><button v-if="!b.archived" type="button" :disabled="!canWrite" class="text-xs font-semibold text-red-600 disabled:text-slate-400" @click="deleteBatch(b)">Hapus</button><button v-else type="button" :disabled="!canWrite" class="text-xs font-semibold text-indigo-600 disabled:text-slate-400" @click="restoreBatchHistory(b)">Tampilkan kembali</button></div>
-                <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ new Date(b.createdMs).toLocaleDateString('id-ID') }} · {{ b.status==='finished'?'Selesai':'Dibatalkan' }}</p>
+                <strong>{{ b.model }} — {{ b.color }} — {{ b.size }}</strong><p>{{ b.workDate||new Date(b.createdMs).toLocaleDateString('id-ID') }} · {{b.worker}} · {{b.location||'Lokasi belum tercatat'}} · {{ b.status==='finished'?'Selesai':'Dibatalkan' }}</p>
                 <template v-if="b.status==='finished'"><p>Lolos {{ b.good }} pcs · tidak lolos {{ b.reject }} pcs · Total modal {{ money(b.totalCost) }}</p><p v-if="b.repairs?.length">Perbaikan {{ b.repairs.length }} catatan · tambahan modal kain {{ money(b.repairCost) }}</p><p v-if="b.processCostVersion===1">Jasa {{ money(b.labor) }} · cutting {{ money(b.cuttingCost) }} · proses lainnya {{ money(b.otherProcessCost) }}</p><p class="font-bold">{{ unverifiedRepair(b)?'HPP tercatat (biaya belum terverifikasi)':'HPP aktual' }}: {{ b.hpp===null?'Tidak ada produk lolos QC':money(b.hpp)+'/pcs' }}</p></template>
                 <details v-if="b.repairs?.length"><summary class="text-indigo-600 cursor-pointer">Riwayat kain pengganti</summary><p v-for="r in b.repairs" :key="r.id">{{ r.part }} · {{ r.affected }} pcs · {{ repairSourceLabel(r) }} · {{ r.costUnverified?'Modal belum terverifikasi':money(r.cost) }} — {{ r.reason }}</p></details>
                 <details><summary class="text-indigo-600 cursor-pointer">Rincian potongan</summary><p v-for="a in b.allocations" :key="a.lotId">{{ a.role==='main'?'Utama':'Kombinasi' }} · {{ a.sourceCode }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
