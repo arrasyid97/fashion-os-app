@@ -83,10 +83,10 @@ const familyHasPanel=computed(()=>familyVariants.value.some(hasCombinationRecipe
 const panelVariants=computed(()=>[...new Map(familyVariants.value.filter(hasCombinationRecipe).map(m=>[keyFor(m,'panel'),m])).values()]);
 const panelVisible=computed(()=>panelVariants.value.filter(m=>(!bulkSize.value||m.ukuran===bulkSize.value)&&normalize(bulkQuery.value).split(' ').every(q=>normalize([m.namaModel,m.ukuran,m.combinationRecipe.panelName,m.combinationRecipe.panelColor,m.combinationRecipe.panelFabric,m.combinationRecipe.pattern].join(' ')).includes(q))));
 const displayVariants=computed(()=>panelMode.value?panelVisible.value:bulkVisible.value);
-function panelCompatible(m){return bulkVariants.value.filter(x=>hasCombinationRecipe(x)&&keyFor(x,'panel')===keyFor(m,'panel'));}
+function panelCompatible(m){return m&&hasCombinationRecipe(m)?bulkVariants.value.filter(x=>hasCombinationRecipe(x)&&keyFor(x,'panel')===keyFor(m,'panel')):[];}
 function panelColors(m){return uniqueValues(panelCompatible(m),'warna');}
 function changePart(part){if(bulkPart.value===part)return;clearBulk();bulkPart.value=part;bulkColor.value='';bulkQuery.value='';}
-const showPanelTotals=computed(()=>cutRows.value.some(r=>r.role==='panel')||(entryMode.value==='bulk'?comboSelected.value||familyHasPanel.value&&!!bulkFamily.value:selectedCombo.value));
+const showPanelTotals=computed(()=>cutRows.value.some(r=>r.role==='panel')||(entryMode.value==='bulk'?panelMode.value||comboSelected.value:selectedCombo.value));
 const panelCutGroups=computed(()=>{const groups=new Map();for(const r of visibleCutRows.value.filter(r=>r.role==='panel')){if(!groups.has(r.fabricId))groups.set(r.fabricId,{id:r.fabricId,fabric:rowFabric(r),rows:[]});groups.get(r.fabricId).rows.push(r);}return [...groups.values()];});
 const mainCutRows=computed(()=>visibleCutRows.value.filter(r=>r.role!=='panel'));
 const panelStockGroups=computed(()=>{const groups=new Map();for(const l of data.value.lots.filter(l=>l.role==='panel'&&l.remaining>0)){if(!groups.has(l.key))groups.set(l.key,{key:l.key,model:l.model,size:l.size,component:l.component,color:l.color,fabric:l.fabric,pattern:l.pattern,qty:0,colors:[]});groups.get(l.key).qty+=Number(l.remaining)||0;}for(const g of groups.values())g.colors=uniqueValues(bulkVariants.value.filter(m=>hasCombinationRecipe(m)&&keyFor(m,'panel')===g.key),'warna');return [...groups.values()];});
