@@ -100,7 +100,7 @@ watch([sewers,()=>batchRows.value.length],()=>{if(sewers.value.length===1)for(co
 
 function selectRows(kind){const checked=kind==='cut'?cutChecked:sewChecked;checked.value=(kind==='cut'?visibleCutRows.value:visibleSewRows.value).map(r=>r.rowId);}
 function setFilter(kind){if(kind==='cut')cutChecked.value=[];else sewChecked.value=[];}
-const singleTypes=ref({});
+const singleTypes=ref({}),bulkSingleFabric=ref('');
 const entryMode=ref('bulk'),bulkQuery=ref(''),bulkFamily=ref(''),bulkSize=ref(''),bulkColor=ref(''),bulkIds=ref([]),bulkPart=ref('main'),bulkSources=ref({});
 const bulkProducts=ref({}),bulkProductChoice=ref({}),bulkLoading=ref(false),bulkError=ref(''),bulkPrepared=ref(false);
 let bulkRequestVersion=0;
@@ -157,7 +157,7 @@ const selectedCombo=computed(()=>hasCombinationRecipe(selected.value));
 const normalize=v=>String(v??'').trim().replace(/\s+/g,' ').toLocaleLowerCase('id-ID');
 const selectableModels=computed(()=>allModels.value.filter(x=>activeModel(x)&&x.warna&&x.ukuran));
 const matchingFabric=computed(()=>{
-    const m=selected.value,r=m?.combinationRecipe;if(!m)return [];if(!hasCombinationRecipe(m))return data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)&&normalize(f.namaKain)===normalize(singleFabric.value));
+    const m=selected.value,r=m?.combinationRecipe;if(!m)return [];if(!hasCombinationRecipe(m)){const choices=fabricChoices(m),chosen=choices.find(f=>normalize(f)===normalize(singleFabric.value))||(choices.length===1?choices[0]:'');return data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)&&normalize(f.namaKain)===normalize(chosen)&&sourceAvailable(f)>0).sort(preferRemnants);}
     return data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(role.value==='main'?r.mainFabric:r.panelFabric)&&normalize(f.warna)===normalize(role.value==='main'?m.warna:r.panelColor));
 });
 const keyFor=(m,part)=>{if(!hasCombinationRecipe(m))return part==='main'?JSON.stringify(['single-main',m.id,normalize(m.namaModel),normalize(m.ukuran),normalize(m.warna)]):'';const r=m.combinationRecipe;return JSON.stringify(part==='main'?['main',m.id,normalize(m.namaModel),normalize(m.ukuran),normalize(m.warna),normalize(r.pattern),normalize(r.mainFabric)]:['panel',normalize(m.namaModel),normalize(m.ukuran),normalize(r.pattern),normalize(r.panelName),normalize(r.panelFabric),normalize(r.panelColor)])};
@@ -200,11 +200,39 @@ const panelStockGroups=computed(()=>{const groups=new Map();for(const l of data.
 const bulkLimit=computed(()=>tab.value==='reserve'?30:60);
 const comboSelected=computed(()=>bulkSelected.value.some(hasCombinationRecipe));
 const singleSelected=computed(()=>bulkSelected.value.filter(m=>!hasCombinationRecipe(m)));
-const fabricChoices=m=>uniqueValues(data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)),'namaKain');
+// Fabric belongs to the warehouse, not to the model that previously consumed it.
+const fabricChoices=m=>uniqueValues(data.value.fabric.filter(f=>normalize(f.warna)===normalize(m?.warna)&&sourceAvailable(f)>0),'namaKain');
+function preferRemnants(a,b){return Number(b.balanceKind==='used')-Number(a.balanceKind==='used')||sourceAvailable(a)-sourceAvailable(b);}
+const singleColorKey=m=>JSON.stringify([normalize(m.namaModel),normalize(m.warna)]);
+const singleColorGroups=computed(()=>{
+    const groups=new Map();
+    for(const m of singleSelected.value){const id=singleColorKey(m);if(!groups.has(id))groups.set(id,{id,model:m.namaModel,color:m.warna,models:[],choices:fabricChoices(m)});groups.get(id).models.push(m);}
+    return [...groups.values()];
+});
+const singleFabricOptions=computed(()=>[...new Set(singleColorGroups.value.flatMap(g=>g.choices))].sort((a,b)=>a.localeCompare(b,'id')));
+function resolvedSingleFabric(m){
+    const choices=fabricChoices(m),explicit=singleTypes.value[singleColorKey(m)];
+    return choices.find(f=>normalize(f)===normalize(explicit))||choices.find(f=>normalize(f)===normalize(bulkSingleFabric.value))||(choices.length===1?choices[0]:'');
+}
+function chooseSingleFabric(fabric){
+    bulkSingleFabric.value=fabric;
+    for(const g of singleColorGroups.value)if(g.choices.some(f=>normalize(f)===normalize(fabric)))singleTypes.value[g.id]=fabric;
+}
+const singleMissingGroups=computed(()=>singleColorGroups.value.filter(g=>!g.choices.length));
+const singleNeedsChoice=computed(()=>singleColorGroups.value.filter(g=>g.choices.length&&!resolvedSingleFabric(g.models[0])));
+function selectAllMatchingSources(){
+    if(!canWrite.value)return;
+    const next={...bulkSources.value};
+    for(const g of bulkGroups.value)next[g.id]=bulkSourcesFor(g).map(f=>f.id);
+    bulkSources.value=next;
+}
+const coveredBulkIds=computed(()=>new Set(bulkCandidates.value.map(r=>r.modelId)));
+const uncoveredBulkCount=computed(()=>bulkSelected.value.filter(m=>!coveredBulkIds.value.has(m.id)).length);
+
 const bulkGroups=computed(()=>{
     const groups=bulkCutGroups(bulkSelected.value.filter(hasCombinationRecipe),bulkPart.value==='both'?['main','panel']:[bulkPart.value],keyFor,normalize);
     if(bulkPart.value!=='panel')for(const m of singleSelected.value){
-        const fabric=singleTypes.value[m.id];if(!fabric)continue;
+        const fabric=resolvedSingleFabric(m);if(!fabric)continue;
         const id=JSON.stringify([normalize(fabric),normalize(m.warna)]);
         let g=groups.find(x=>x.id===id);if(!g){g={id,fabric,color:m.warna,components:[]};groups.push(g);}
         g.components.push({modelId:m.id,role:'main',key:keyFor(m,'main'),label:[m.namaModel,m.warna,m.ukuran].join(' — ')});
@@ -213,9 +241,9 @@ const bulkGroups=computed(()=>{
 });
 watch(bulkFamily,()=>{if(panelMode.value){clearBulk();if(!familyHasPanel.value)bulkPart.value='main';}});
 watch(tab,()=>{clearBulk();bulkPart.value='main';});
-const bulkSourcesFor=g=>data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(g.fabric)&&normalize(f.warna)===normalize(g.color)&&sourceAvailable(f)>0);
+const bulkSourcesFor=g=>data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(g.fabric)&&normalize(f.warna)===normalize(g.color)&&sourceAvailable(f)>0).sort(preferRemnants);
 const bulkCandidates=computed(()=>bulkCutCandidates(bulkGroups.value,bulkSources.value,data.value.fabric,cutRows.value,sourceAvailable,rowKey,normalize));
-const bulkGroupsReady=computed(()=>(bulkPart.value==='panel'||singleSelected.value.every(m=>singleTypes.value[m.id]))&&bulkGroups.value.length>0&&bulkGroups.value.every(g=>bulkSourcesFor(g).some(f=>(bulkSources.value[g.id]||[]).includes(f.id))));
+const bulkGroupsReady=computed(()=>bulkCandidates.value.length>0);
 const bulkBatchReady=computed(()=>bulkPrepared.value&&bulkSelected.value.length>0&&bulkSelected.value.every(m=>bulkProducts.value[m.id]?.some(p=>p.id===bulkProductChoice.value[m.id])));
 function resetBulkProducts(){
     bulkRequestVersion++;bulkLoading.value=false;bulkPrepared.value=false;bulkProducts.value={};bulkProductChoice.value={};bulkError.value='';
@@ -237,11 +265,14 @@ function clearBulk(){bulkIds.value=[];bulkSources.value={};resetBulkProducts();}
 function addBulkCuts(){
     if(!canWrite.value||!bulkGroupsReady.value||!bulkCandidates.value.length)return;
     if(cutRows.value.length+bulkCandidates.value.length>60){bulkError.value='Daftar pemotongan maksimal 60 baris.';return;}
-    for(const c of bulkCandidates.value){
+    const candidates=[...bulkCandidates.value];
+    for(const c of candidates){
         const m=data.value.models.find(m=>m.id===c.modelId);
         cutRows.value.push({rowId:newId(),modelId:c.modelId,role:c.role,fabricId:c.fabricId,lengthCm:standardCm(m,c.role)??'',yard:'',qty:'',workerId:defaultWorker('cut')});
     }
-    clearBulk();
+    // Retain variants for which no fabric was picked so the user can continue later.
+    const added=new Set(candidates.map(c=>c.modelId));
+    bulkIds.value=bulkIds.value.filter(id=>!added.has(id));bulkSources.value={};
 }
 async function prepareBulkBatch(){
     if(!canWrite.value||bulkLoading.value||!bulkSelected.value.length||bulkSelected.value.length>30)return;
@@ -513,7 +544,7 @@ watch(modelId,async mid=>{
 watch(allModels,()=>{if(scopedSettings.value&&modelId.value&&!selected.value)modelId.value='';});
 watch(role,()=>{pickedSources.value=[]});
 watch(tab,()=>{resetBulkProducts();});
-watch(()=>props.userId,()=>{splitForm.value=null;splitError.value='';fabricChecked.value=[];fabricActual.value={};fabricReconcileOpen.value=false;fabricStatusSearch.value='';fabricStatusFilter.value='all';stockChecked.value=[];shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';cutter.value='';cutChecked.value=[];sewChecked.value=[];cutFilter.value='';sewFilter.value='';cutDate.value=today();sewDate.value=today();singleTypes.value={};singleFabric.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
+watch(()=>props.userId,()=>{splitForm.value=null;splitError.value='';fabricChecked.value=[];fabricActual.value={};fabricReconcileOpen.value=false;fabricStatusSearch.value='';fabricStatusFilter.value='all';stockChecked.value=[];shown.value=false;data.value={models:[],fabric:[],lots:[],batches:[]};modelId.value='';pending.value=null;qc.value=null;repairForm.value=null;batchSearch.value='';correctionPart.value='';correctionForm.value=null;cutRows.value=[];batchRows.value=[];pickedSources.value=[];worker.value='';cutter.value='';cutChecked.value=[];sewChecked.value=[];cutFilter.value='';sewFilter.value='';cutDate.value=today();sewDate.value=today();singleTypes.value={};bulkSingleFabric.value='';singleFabric.value='';batchQty.value='';clearBulk();bulkQuery.value='';bulkFamily.value='';bulkSize.value='';bulkColor.value='';entryMode.value='bulk';showArchivedBatches.value=false;});
 function newId(){return crypto.randomUUID();}
 function pendingKey(){return 'fashion-os-combination-pending-'+props.userId;}
 function remember(body){pending.value=body;try{localStorage.setItem(pendingKey(),JSON.stringify(body));}catch(_){/* retry stays in memory */}}
@@ -697,9 +728,9 @@ function finish(){
             <div v-if="tab==='cut'&&bulkSelected.length" class="bulk-step space-y-3">
                 <div><p class="workspace-kicker">LANGKAH 02</p><h4 class="font-bold">Pilih komponen dan gulungan kain</h4><p class="text-sm text-slate-500">Gulungan dikelompokkan menurut bahan dan warna. Panel yang identik hanya ditambahkan sekali per ukuran dan pola.</p></div>
                 
-                <div v-if="singleSelected.length&&bulkPart!=='panel'" class="bg-slate-50 rounded p-3 space-y-2"><strong class="text-sm">Bahan utama untuk model tanpa kombinasi</strong><p class="text-xs text-slate-500">Pilih jenis kain sesuai warna fisik. Tidak ada panel tambahan.</p><label v-for="m in singleSelected" :key="m.id" class="block text-xs">{{m.namaModel}} · {{m.warna}} · {{m.ukuran}}<select v-model="singleTypes[m.id]" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Pilih bahan</option><option v-for="f in fabricChoices(m)" :key="f">{{f}}</option></select></label></div>
-                <div v-for="g in bulkGroups" :key="g.id+'-'+g.components[0].key" class="bulk-source-card"><div class="flex flex-wrap justify-between gap-2"><strong>{{ g.fabric }} — {{ g.color }}</strong><span class="bulk-count">{{ g.components.length }} komponen</span></div><p class="text-xs text-slate-500 mt-1">{{ g.components.map(c=>c.label).join(' · ') }}</p><p v-if="!bulkSourcesFor(g).length" class="text-sm text-amber-700 mt-2">Tidak ada saldo kain yang cocok.</p><div v-else class="bulk-roll-list"><label v-for="f in bulkSourcesFor(g)" :key="f.id"><input type="checkbox" :checked="(bulkSources[g.id]||[]).includes(f.id)" :disabled="!canWrite" @change="bulkSources[g.id]=$event.target.checked?[...new Set([...(bulkSources[g.id]||[]),f.id])]:(bulkSources[g.id]||[]).filter(id=>id!==f.id)"><span><strong>{{ f.kodeKain }}</strong><small>{{ f.jumlahRoll }} roll · {{ basisLabel(sourceAvailable(f)) }} yard tersedia</small></span></label></div></div>
-                <p class="text-xs text-slate-500">Satu jenis panel per ukuran/pola hanya dicatat sekali per kode kain. Jika satu roll dipotong menjadi beberapa ukuran, isi jumlah aktual tiap ukuran di satu kartu sumber. Hapus baris yang tidak digunakan.</p>
+                <div v-if="singleSelected.length&&bulkPart!=='panel'" class="bg-slate-50 rounded-lg p-3 space-y-3"><div><strong class="text-sm">Bahan utama · semua ukuran</strong><p class="text-xs text-slate-500">Sisa gulungan dari produksi model lain tetap bisa digunakan. Bahan dipilih sekali per warna; jika hanya ada satu jenis yang cocok, langsung dipilih otomatis.</p></div><label v-if="singleFabricOptions.length" class="block text-sm font-semibold">Terapkan jenis kain ke semua warna yang cocok<select :value="bulkSingleFabric" @change="chooseSingleFabric($event.target.value)" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Otomatis sesuai stok</option><option v-for="f in singleFabricOptions" :key="f">{{f}}</option></select></label><div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2"><div v-for="g in singleColorGroups" :key="g.id" class="border rounded-lg bg-white p-3 text-xs space-y-1"><strong>{{g.model}} · {{g.color}}</strong><p class="text-slate-500">{{g.models.map(m=>m.ukuran).join(', ')}}</p><p v-if="!g.choices.length" class="text-amber-700">Tidak ada saldo fisik yang cocok. Dilewati sementara.</p><p v-else-if="g.choices.length===1" class="text-emerald-700 font-semibold">{{g.choices[0]}} · otomatis</p><select v-else :value="resolvedSingleFabric(g.models[0])" @change="singleTypes[g.id]=$event.target.value" :disabled="!canWrite" class="w-full border rounded p-2"><option value="">Pilih bahan</option><option v-for="f in g.choices" :key="f">{{f}}</option></select></div></div><p v-if="singleMissingGroups.length||singleNeedsChoice.length" class="text-xs text-amber-700">{{singleMissingGroups.length}} kelompok warna tanpa stok · {{singleNeedsChoice.length}} belum memilih bahan. Warna lainnya tetap bisa diproses.</p></div>
+                <div v-if="bulkGroups.length" class="flex flex-wrap justify-between items-center gap-2"><strong class="text-sm">Sumber kain tersedia</strong><button type="button" :disabled="!canWrite" @click="selectAllMatchingSources" class="text-indigo-700 text-xs font-semibold">Centang semua sumber yang cocok</button></div><div v-for="g in bulkGroups" :key="g.id+'-'+g.components[0].key" class="bulk-source-card"><div class="flex flex-wrap justify-between gap-2"><strong>{{ g.fabric }} — {{ g.color }}</strong><span class="bulk-count">{{ g.components.length }} komponen</span></div><p class="text-xs text-slate-500 mt-1">{{ g.components.map(c=>c.label).join(' · ') }}</p><p v-if="!bulkSourcesFor(g).length" class="text-sm text-amber-700 mt-2">Tidak ada saldo kain yang cocok.</p><div v-else class="bulk-roll-list"><label v-for="f in bulkSourcesFor(g)" :key="f.id"><input type="checkbox" :checked="(bulkSources[g.id]||[]).includes(f.id)" :disabled="!canWrite" @change="bulkSources[g.id]=$event.target.checked?[...new Set([...(bulkSources[g.id]||[]),f.id])]:(bulkSources[g.id]||[]).filter(id=>id!==f.id)"><span><strong>{{ f.kodeKain }}</strong><small>{{ f.jumlahRoll }} roll · <strong>{{ basisLabel(sourceAvailable(f)) }} yard tersedia</strong> · {{f.balanceKind==='used'?'Sisa gulungan (pernah terpakai)':'Gulungan utuh'}}<span v-if="f.balanceKind==='used'&&f.jumlahBeliYard"> · awal {{basisLabel(f.jumlahBeliYard)}} yard</span></small></span></label></div></div>
+                <p class="text-xs text-slate-500">Kain yang pernah dipakai untuk model lain dapat dipilih selama saldo dan warna cocok. Hanya sumber yang dicentang dimasukkan ke daftar pemotongan. Saldo berkurang saat disimpan, bukan saat memilih.</p><p v-if="uncoveredBulkCount" class="text-xs text-amber-700">{{uncoveredBulkCount}} varian belum memiliki sumber baru yang dicentang; tidak ikut ditambahkan dan tetap terpilih untuk dilanjutkan.</p>
                 <button type="button" :disabled="!canWrite||!bulkGroupsReady||!bulkCandidates.length||cutRows.length+bulkCandidates.length>60" @click="addBulkCuts" class="workspace-primary">+ Tambahkan {{ bulkCandidates.length }} baris pemotongan</button><p v-if="cutRows.length+bulkCandidates.length>60" class="text-sm text-amber-700">Maksimal 60 baris per sesi. Kurangi pilihan.</p>
             </div>
             </template>
@@ -772,7 +803,7 @@ function finish(){
                 <h4 class="font-bold">1. Catat laporan tukang potong</h4>
                 <p class="text-sm text-slate-500">Pencatatan penggunaan kain produksi</p>
                 <label class="block text-sm font-medium">Jenis potongan<select v-model="role" :disabled="!canWrite" class="w-full border p-2 rounded mt-1"><option value="main">Badan utama — {{ selected.warna }}</option><option v-if="selectedCombo" value="panel">{{ selected.combinationRecipe.panelName }} — {{ selected.combinationRecipe.panelColor }}</option></select></label>
-                <label v-if="!selectedCombo" class="block text-sm">Jenis kain<select v-model="singleFabric" @change="pickedSources=[]" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Pilih bahan utama</option><option v-for="f in fabricChoices(selected)" :key="f">{{f}}</option></select></label>
+                <label v-if="!selectedCombo" class="block text-sm">Jenis kain<select v-model="singleFabric" @change="pickedSources=[]" :disabled="!canWrite" class="w-full border rounded p-2 mt-1"><option value="">Pilih bahan utama</option><option v-for="f in fabricChoices(selected)" :key="f">{{f}}</option></select><small v-if="fabricChoices(selected).length===1" class="block text-emerald-700">Satu bahan cocok: {{fabricChoices(selected)[0]}} (otomatis)</small></label>
                 <p class="text-xs text-slate-600">Ampar standar: <strong>{{ cmLabel(selectedCutCm) }}</strong> / set. Pilih gulungan kain, isi panjang ampar dan hasil potong aktual.</p>
                 <p v-if="selectedCutCm===null" class="text-xs text-amber-700">Standar lama belum dikonfirmasi. Atur ampar cm di Pengaturan → Spesifikasi Produksi. Pencatatan aktual tetap dapat dilakukan.</p>
                 <div class="flex flex-wrap gap-3 text-sm">
