@@ -119,7 +119,7 @@ export async function completeFabricStock({ db, doc, collection, runTransaction,
     const keys = new Set(selected.map(row => row.purchaseId || row.id));
     const related = rows.filter(row => keys.has(row.purchaseId || row.id));
     const expenseRef = doc(collection(db, 'keuangan'));
-    const movementRefs = new Map(selected.map(row => [row.id, doc(collection(db, 'fabric_movements'))]));
+    // Completing a purchase records cash outflow only; physical cutting has its own ledger.
     const completedAt = new Date();
     return runTransaction(db, async transaction => {
         const snapshots = await Promise.all(related.map(row => transaction.get(doc(db, 'fabric_stock', row.id))));
@@ -151,7 +151,7 @@ export async function completeFabricStock({ db, doc, collection, runTransaction,
             expense = {
                 id: expenseRef.id, userId, jenis: 'pengeluaran', tipeBiaya: 'produksi', kategori: 'Pemakaian Kain', kategoriId: '',
                 jumlahPokok: principal, adminFee: admin, jumlah: principal + admin, tanggal: date,
-                catatan: 'Penyelesaian kain: ' + newRows.map(row => (row.kodeKain || 'K' + row.id.slice(0, 6).toUpperCase()) + ' ' + row.namaKain + ' ' + row.warna).join(', ') + (purpose ? '. ' + purpose : ''),
+                catatan: 'Pencatatan pengeluaran pembelian kain: ' + newRows.map(row => (row.kodeKain || 'K' + row.id.slice(0, 6).toUpperCase()) + ' ' + row.namaKain + ' ' + row.warna).join(', ') + (purpose ? '. ' + purpose : ''),
                 source: 'fabric_completion', fabricStockIds: newRows.map(row => row.id), fabricPurchaseIds: [...new Set(newRows.map(row => row.purchaseId || row.id))], dibuatPada: completedAt
             };
             const record = { ...expense };
@@ -159,16 +159,10 @@ export async function completeFabricStock({ db, doc, collection, runTransaction,
             transaction.set(expenseRef, record);
         }
         const updated = active.map(row => {
-            const remaining = Math.max(0, Number(row.sisaYard) || 0);
             const financeRecordId = row.financeRecordId || (mode === 'existing' ? existingExpenseId : expenseRef.id);
             const code = row.kodeKain || 'K' + row.id.slice(0, 6).toUpperCase();
-            const fields = { statusPemakaian: 'selesai', sisaYard: 0, tanggalSelesai: date, selesaiPada: completedAt, financeRecordId, biayaAdminBatch: shares.get(row.id), kodeKain: code };
+            const fields = { statusPemakaian: 'selesai', financialCompletionVersion: 2, tanggalSelesai: date, selesaiPada: completedAt, financeRecordId, biayaAdminBatch: shares.get(row.id), kodeKain: code };
             transaction.update(doc(db, 'fabric_stock', row.id), fields);
-            if (remaining > 0) transaction.set(movementRefs.get(row.id), {
-                userId, fabricId: row.id, purchaseId: row.purchaseId || row.id, kodeKain: code, namaKain: row.namaKain, warna: row.warna,
-                tanggalPotong: date, yardPotong: remaining, nilaiDialihkan: remaining * (Number(row.hargaBeliPerYard) || 0),
-                tujuanProduksi: purpose || 'Penyelesaian pemakaian kain', catatan: 'Sisa kain ditandai habis melalui tombol Selesai.', movementType: 'completion', dibuatPada: completedAt
-            });
             return { ...row, ...fields, tanggalBeli: asFabricDate(row.tanggalBeli) };
         });
         return { rows: [...updated, ...completed], expense, alreadyComplete: false };
