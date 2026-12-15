@@ -212,7 +212,8 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         ]);
         const batchRows=[...new Map([...reserved.docs,...recent.docs].map(s=>[s.id,present(s)])).values()].sort((a,b)=>b.createdMs-a.createdMs);
         const sourceIds=new Set(fabric.docs.map(s=>s.id));
-        return {workers:workerSnap.docs.map(present).filter(w=>w.userId===userId),models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>Number(x.sisaYard)>0&&(x.statusPemakaian!=='selesai'||x.financialCompletionVersion===2)).map(x=>({id:x.id,financeComplete:x.statusPemakaian==='selesai',kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).map(l=>({...l,sourceMissing:!sourceIds.has(l.sourceId)})).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
+        const closedSources=new Set(fabric.docs.filter(s=>s.data().statusPemakaian==='selesai'&&s.data().financialCompletionVersion!==2).map(s=>s.id));
+        return {workers:workerSnap.docs.map(present).filter(w=>w.userId===userId),models:settings.data()?.modelProduk||[],fabric:fabric.docs.map(present).filter(x=>Number(x.sisaYard)>0&&(x.statusPemakaian!=='selesai'||x.financialCompletionVersion===2)).map(x=>({id:x.id,financeComplete:x.statusPemakaian==='selesai',kodeKain:x.kodeKain||x.id,namaKain:x.namaKain||'',warna:x.warna||'',sisaYard:x.sisaYard,hargaBeliPerYard:x.hargaBeliPerYard||0,jumlahRoll:x.jumlahRoll||1,jumlahBeliYard:x.jumlahBeliYard??null,balanceKind:rollBalanceKind(x),effectiveRate:Number(x.hargaBeliPerYard)>0&&Number(x.jumlahBeliYard)>0?Number(x.hargaBeliPerYard)+Number(x.biayaAdminBatch||0)/Number(x.jumlahBeliYard):null})),lots:active.docs.map(present).map(l=>({...l,sourceMissing:!sourceIds.has(l.sourceId),sourceClosed:closedSources.has(l.sourceId)})).sort((a,b)=>a.createdMs-b.createdMs),batches:batchRows};
     }
     if(action==='report'){
         const from=workDay(input.from,now),to=workDay(input.to,now);
@@ -497,15 +498,18 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 }else{
                     stock=owned(stockSnap,userId,'Sumber kain tidak ditemukan.');
                     if(action==='deleteCut'&&input.confirmMissingSource===true)fail(409,'Gulungan asal tersedia kembali. Muat ulang dan gunakan penghapusan normal.');
+                    if(action==='deleteCut'&&input.confirmClosedSource===true&&!(stock.statusPemakaian==='selesai'&&stock.financialCompletionVersion!==2))fail(409,'Gulungan tidak lagi ditutup. Muat ulang sebelum menghapus.');
                 }
             }
-            if(action==='deleteCut'&&stockSnap&&!stockSnap.exists){
-                const p=planMissingSourceDeletion(lot,correctionInput);
-                const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:'missing-source-void',before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:0,yard:lot.yard,cost:lot.cost},unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost,warehouseRestored:false,createdMs:now.getTime()};
+            if(action==='deleteCut'&&stockSnap&&(!stockSnap.exists||(stock?.statusPemakaian==='selesai'&&stock?.financialCompletionVersion!==2))){
+                const closed=stockSnap.exists;
+                if(closed&&input.confirmClosedSource!==true)fail(409,'Gulungan lama sudah ditutup. Muat ulang lalu hapus catatan tanpa mengembalikan yard.');
+                const p=planMissingSourceDeletion(lot,{...correctionInput,confirmMissingSource:closed?true:correctionInput.confirmMissingSource});
+                const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:closed?'closed-source-void':'missing-source-void',before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:0,yard:lot.yard,cost:lot.cost},unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost,warehouseRestored:false,createdMs:now.getTime()};
                 tx.set(root.collection('corrections').doc(opId),audit);
                 // Preserve original quantity, yard and cost for audit. No fake warehouse movement or restored roll.
-                tx.update(ref,{remaining:0,costRemaining:0,active:false,voided:true,sourceMissingAtDeletion:true,warehouseRestored:false,unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost,closedMs:now.getTime(),correctionVersion:Number(lot.correctionVersion||0)+1,lastCorrection:{id:opId,reason:p.reason,before:audit.before,after:audit.after,createdMs:audit.createdMs}});
-                result={changed:'fabric',lotId:lot.id,correctionId:opId,warehouseRestored:false,unreconciledCost:p.unreconciledCost};
+                tx.update(ref,{remaining:0,costRemaining:0,active:false,voided:true,sourceMissingAtDeletion:!closed,sourceClosedAtDeletion:closed,warehouseRestored:false,unreconciledYard:p.unreconciledYard,unreconciledCost:p.unreconciledCost,closedMs:now.getTime(),correctionVersion:Number(lot.correctionVersion||0)+1,lastCorrection:{id:opId,reason:p.reason,before:audit.before,after:audit.after,createdMs:audit.createdMs}});
+                result={changed:'fabric',lotId:lot.id,correctionId:opId,warehouseRestored:false,sourceClosed:closed,unreconciledCost:p.unreconciledCost};
             }else{
             const p=planCutCorrection(lot,stock,correctionInput);
             const audit={userId,lotId:lot.id,sourceId:lot.sourceId,sourceCode:lot.sourceCode||'',model:lot.model,color:lot.color,size:lot.size,component:lot.component,reason:p.reason,mode:correctionInput.mode,before:{qty:lot.qty,yard:lot.yard,cost:lot.cost},after:{qty:p.nextQty,yard:p.nextYard,cost:p.nextCost},createdMs:now.getTime()};
