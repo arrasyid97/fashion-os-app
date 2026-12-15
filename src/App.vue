@@ -7893,7 +7893,7 @@ const filteredGudangKainGroups = computed(() => {
     const result = [...groups.values()].map(group => {
         const allRows = group.rows;
         const activeRows = allRows.filter(row => !isFabricComplete(row));
-        const visible = fabricWarehouseView.value === 'history' ? allRows : activeRows;
+        const visible = fabricWarehouseView.value === 'history' ? allRows : allRows.filter(row => !isFabricComplete(row)||Number(row.sisaYard)>0);
         const names = [...new Set(allRows.map(row => row.namaKain || 'Kain'))];
         const stores = [...new Set(allRows.map(row => row.toko).filter(Boolean))];
         const receipt = allRows.find(row => row.notaReceiptId || row.notaUrl) || {};
@@ -10742,7 +10742,7 @@ async function submitFabricCut() {
         await runTransaction(db, async transaction => {
             const stockSnap = await transaction.get(stockRef);
             if (!stockSnap.exists()) throw new Error('Data batch kain tidak ditemukan.');
-            if (isFabricComplete(stockSnap.data())) throw new Error('Kain sudah ditandai selesai.');
+            if (isFabricComplete(stockSnap.data()) && stockSnap.data().financialCompletionVersion!==2) throw new Error('Stok lama sudah ditutup; periksa saldo fisik.');
             const currentYard = Number(stockSnap.data().sisaYard) || 0;
             if (yard > currentYard) throw new Error('Stok batch berubah. Muat ulang lalu coba lagi.');
             newRemainingYard = Math.max(0, currentYard - yard);
@@ -10784,7 +10784,7 @@ async function completeFabricImmediately(rows) {
         if (result.expense) state.keuangan = [result.expense, ...(state.keuangan || []).filter(row => row.id !== result.expense.id)];
         await persistFabricInventoryCache();
         fabricCompletionNotice.value = result.alreadyComplete ? 'Kain ini sudah selesai dan tidak dicatat ulang.' :
-            result.rows.length + ' batch selesai. ' + (result.expense ? 'Pengeluaran produksi sudah tercatat.' : 'Catatan pengeluaran yang sudah ada digunakan.');
+            result.rows.length + ' batch dicatat keuangan. Saldo fisik tetap tersedia. ' + (result.expense ? 'Pengeluaran produksi sudah tercatat.' : 'Catatan pengeluaran yang sudah ada digunakan.');
     } catch (error) {
         if (currentUser.value?.uid === userId) {
             fabricCompletionError.value = true;
@@ -21241,7 +21241,7 @@ SKU-BAJU-PUTIH-S"
                                     <td class="px-4 py-4 whitespace-nowrap">{{ asFabricDate(group.tanggalBeli)?.toLocaleDateString('id-ID') || '-' }}</td>
                                     <td class="px-4 py-4">
                                         <p class="font-semibold text-slate-800">{{ group.namaRingkas }}</p>
-                                        <p class="mt-1 text-xs text-slate-500">{{ group.jumlahWarna }} warna · {{ group.rows.length }} batch</p><p v-if="group.completedCount" class="mt-1 text-xs font-semibold text-emerald-700">Selesai {{ group.completedCount }}/{{ group.allRows.length }} batch</p>
+                                        <p class="mt-1 text-xs text-slate-500">{{ group.jumlahWarna }} warna · {{ group.rows.length }} batch</p><p v-if="group.completedCount" class="mt-1 text-xs font-semibold text-emerald-700">Pengeluaran tercatat {{ group.completedCount }}/{{ group.allRows.length }} batch</p>
                                     </td>
                                     <td class="px-4 py-4">{{ group.tokoRingkas }}</td>
                                     <td class="px-4 py-4" @click.stop>
@@ -21258,8 +21258,8 @@ SKU-BAJU-PUTIH-S"
                                     <td class="px-4 py-4 text-right font-semibold text-indigo-700">{{ formatCurrency(fabricWarehouseView === 'history' ? group.totalPembayaran : group.nilaiSisa) }}</td>
                                     <td class="px-4 py-4 text-center whitespace-nowrap" @click.stop>
                                         <button @click="toggleFabricPurchaseGroup(group.key)" :aria-expanded="isFabricPurchaseGroupExpanded(group.key)" class="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">{{ isFabricPurchaseGroupExpanded(group.key) ? 'Tutup rincian ▲' : 'Lihat rincian ▼' }}</button>
-                                        <button v-if="group.activeRows.length" @click="completeFabricImmediately(group.activeRows)" :disabled="!isSubscriptionActive || isSavingFabric" class="mt-2 block w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ group.activeRows.some(row => fabricCompletionBusyIds.includes(row.id)) ? 'Menyelesaikan…' : 'Selesai grup' }}</button>
-                                        <button v-else disabled class="mt-2 block w-full cursor-default rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">Selesai</button>
+                                        <button v-if="group.activeRows.length" @click="completeFabricImmediately(group.activeRows)" :disabled="!isSubscriptionActive || isSavingFabric" class="mt-2 block w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ group.activeRows.some(row => fabricCompletionBusyIds.includes(row.id)) ? 'Menyelesaikan…' : 'Catat pengeluaran grup' }}</button>
+                                        <button v-else disabled class="mt-2 block w-full cursor-default rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">Pengeluaran tercatat</button>
                                         <button type="button" @click="deleteFabricPurchaseGroup(group)" :disabled="!isSubscriptionActive || isSavingFabric || Boolean(fabricReceiptUploads[group.purchaseId])" class="mt-2 block w-full rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50">{{ group.allRows.some(row => fabricDeletionBusyIds.includes(row.id)) ? 'Menghapus…' : 'Hapus grup' }}</button>
                                     </td>
                                 </tr>
@@ -21272,14 +21272,14 @@ SKU-BAJU-PUTIH-S"
                                                 <tbody class="divide-y divide-slate-100">
                                                     <tr v-for="kain in group.rows" :key="kain.id">
                                                         <td class="p-3"><span class="select-all rounded bg-indigo-50 px-2 py-1 font-mono font-bold tracking-wide text-indigo-800">{{ kain.kodeKain }}</span></td>
-                                                        <td class="p-3"><p class="font-semibold text-slate-800">{{ kain.warna }}</p><p class="mt-1 text-slate-500">{{ kain.namaKain }}</p><p v-if="isFabricComplete(kain)" class="mt-1 font-semibold text-emerald-700">Selesai {{ asFabricDate(kain.tanggalSelesai)?.toLocaleDateString('id-ID') || '' }}</p></td>
+                                                        <td class="p-3"><p class="font-semibold text-slate-800">{{ kain.warna }}</p><p class="mt-1 text-slate-500">{{ kain.namaKain }}</p><p v-if="isFabricComplete(kain)" class="mt-1 font-semibold text-emerald-700">Pengeluaran tercatat {{ asFabricDate(kain.tanggalSelesai)?.toLocaleDateString('id-ID') || '' }}</p></td>
                                                         <td class="p-3 text-slate-600">{{ kain.jumlahRoll || 1 }} roll<span v-if="kain.jumlahBeliYard"> · {{ Number(kain.jumlahBeliYard).toLocaleString('id-ID', { maximumFractionDigits: 2 }) }} yard</span></td>
                                                         <td class="p-3 text-right font-bold">{{ Number(kain.sisaYard || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 }) }} yard</td>
                                                         <td class="p-3 text-right">{{ formatCurrency(kain.hargaBeliPerYard) }}</td>
                                                         <td class="p-3 text-right font-semibold text-indigo-700">{{ formatCurrency(Math.max(0, Number(kain.sisaYard) || 0) * Math.max(0, Number(kain.hargaBeliPerYard) || 0)) }}</td>
                                                         <td class="p-3 text-center whitespace-nowrap">
-                                                            <button v-if="!isFabricComplete(kain)" @click="openFabricCutModal(kain)" class="rounded bg-indigo-50 px-2 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100" :disabled="!isSubscriptionActive || isSavingFabric || Number(kain.sisaYard) <= 0">Catat potong</button>
-                                                            <button v-if="!isFabricComplete(kain)" @click="completeFabricImmediately([kain])" :disabled="!isSubscriptionActive || isSavingFabric" class="ml-1 rounded bg-emerald-600 px-2 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ fabricCompletionBusyIds.includes(kain.id) ? 'Menyelesaikan…' : 'Selesai' }}</button>
+                                                            <button v-if="Number(kain.sisaYard)>0" @click="openFabricCutModal(kain)" class="rounded bg-indigo-50 px-2 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100" :disabled="!isSubscriptionActive || isSavingFabric || Number(kain.sisaYard) <= 0">Catat potong</button>
+                                                            <button v-if="!isFabricComplete(kain)" @click="completeFabricImmediately([kain])" :disabled="!isSubscriptionActive || isSavingFabric" class="ml-1 rounded bg-emerald-600 px-2 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ fabricCompletionBusyIds.includes(kain.id) ? 'Menyelesaikan…' : 'Catat pengeluaran' }}</button>
                                                             <button v-else disabled class="cursor-default rounded bg-emerald-50 px-2 py-1.5 font-bold text-emerald-700">Selesai</button>
                                                             <button v-if="!isFabricComplete(kain)" @click="showModal('editKain', { ...kain, tanggalBeli: new Date(kain.tanggalBeli).toISOString().split('T')[0] })" class="ml-1 rounded bg-slate-100 px-2 py-1.5 font-bold hover:bg-slate-200" :disabled="!isSubscriptionActive || isSavingFabric">Edit</button>
                                                             <button type="button" @click="deleteKain(kain.id)" class="ml-1 px-1 font-bold text-red-600 hover:underline disabled:opacity-50" :disabled="!isSubscriptionActive || isSavingFabric || Boolean(fabricReceiptUploads[group.purchaseId])">{{ fabricDeletionBusyIds.includes(kain.id) ? 'Menghapus…' : 'Hapus' }}</button>
