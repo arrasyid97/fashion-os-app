@@ -494,15 +494,29 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const productIds=[...new Set(selected.map(b=>id(b.productId)))];
             const products=await Promise.all(productIds.map(v=>tx.get(db.collection('products').doc(v))));
             const stockMap=new Map(products.map(s=>{const p=owned(s,userId,'Produk inventaris tidak tersedia.');return [p.id,{p,ref:s.ref,stock:number(p.physical_stock??0,-1000000000,1000000000,true),added:0}];}));
+            const latestModels=rows.some(r=>r.useCurrentProcessRates===true)?(await tx.get(settingsRef)).data()?.modelProduk||[]:[];
             const plans=selected.map((b,i)=>{
                 const row=rows[i];if(b.status!=='reserved'||b.archived||row.expectedQty!==b.qty||row.expectedMaterialCost!==b.materialCost)fail(409,'Batch '+b.model+' '+b.color+' '+b.size+' berubah. Muat ulang sebelum QC.');
                 const good=number(row.good,0,b.qty,true),labor=number(row.labor,0,1000000000000,true);
-                const accessories=b.processCostVersion===1?number(b.cuttingCost+b.otherProcessCost,0,1000000000000,true):number(row.accessories,0,1000000000000,true);
+                let processUpdate={};
+                let effective=b;
+                if(row.useCurrentProcessRates===true){
+                    if(b.processCostVersion!==1)fail(409,'Batch lama tanpa rincian tarif harus diperiksa terpisah.');
+                    const m=getModel(latestModels,b.modelId);
+                    if(norm(m.namaModel)!==norm(b.model)||norm(m.warna)!==norm(b.color)||norm(m.ukuran)!==norm(b.size))fail(409,'Identitas varian berubah. Periksa pengaturan model.');
+                    const rates=configuredProcessCosts(m,b.qty);
+                    if(row.expectedCuttingCost!==rates.cuttingCost||row.expectedOtherProcessCost!==rates.otherProcessCost)fail(409,'Tarif master berubah sejak QC dibuka. Muat ulang dan periksa tarif.');
+                    processUpdate={...rates,processCostAdjustment:{previousCuttingRate:b.cuttingRate??null,previousOtherProcessRate:b.otherProcessRate??null,previousCuttingCost:b.cuttingCost,previousOtherProcessCost:b.otherProcessCost,source:'current_model_at_qc',operationId:opId,updatedMs:now.getTime()}};
+                    effective={...b,...rates};
+                }else if(b.processCostVersion===1&&(row.expectedCuttingCost!=null||row.expectedOtherProcessCost!=null)&&(row.expectedCuttingCost!==b.cuttingCost||row.expectedOtherProcessCost!==b.otherProcessCost)){
+                    fail(409,'Biaya batch berubah. Muat ulang QC.');
+                }
+                const accessories=effective.processCostVersion===1?number(effective.cuttingCost+effective.otherProcessCost,0,1000000000000,true):number(row.accessories,0,1000000000000,true);
                 const target=stockMap.get(b.productId),p=target.p;
                 if(p.model_id!==b.modelId||p.sku!==b.sku||norm(p.color)!==norm(b.color)||norm(p.variant)!==norm(b.size))fail(409,'Identitas produk berubah sejak batch dibuat.');
                 const finishedDate=workDay(input.finishedDate,now);if(b.workDate&&finishedDate<b.workDate)fail(400,'Tanggal setoran sebelum tanggal penyerahan.');
                 target.added+=good;
-                return {ref:snaps[i].ref,fields:{status:'finished',good,reject:b.qty-good,labor,accessories,...qcCost(b.materialCost,labor,accessories,good),finishedDate,closedMs:now.getTime(),qcOperationId:opId}};
+                return {ref:snaps[i].ref,fields:{...processUpdate,status:'finished',good,reject:b.qty-good,labor,accessories,...qcCost(b.materialCost,labor,accessories,good),finishedDate,closedMs:now.getTime(),qcOperationId:opId}};
             });
             const stockAfter={};for(const [pid,t] of stockMap){const next=number(t.stock+t.added,-1000000000,1000000000,true);stockAfter[pid]=next;if(t.added)tx.update(t.ref,{physical_stock:next});}
             for(const p of plans)tx.update(p.ref,p.fields);
