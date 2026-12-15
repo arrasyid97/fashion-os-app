@@ -23,6 +23,7 @@ import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
 import ProductionWorkReport from './components/ProductionWorkReport.vue';
+import ProductionWorkerSettings from './components/ProductionWorkerSettings.vue';
 import ProductionModelPicker from './components/ProductionModelPicker.vue';
 import { standardCost, cmToYard, verifiedAmpar, legacyAmpar, legacyModelPlan, applyLegacyAmparPlan, productionRate, processCost } from './production-form.js';
 import { resolvePattern, patternSizeLabel } from './combination-pattern.js';
@@ -22157,7 +22158,8 @@ SKU-BAJU-PUTIH-S"
                         </button>
                     </li>
                     <li>
-                        <button @click="uiState.pengaturanTab = 'kategori-kain'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow': uiState.pengaturanTab === 'kategori-kain', 'hover:bg-slate-100 text-slate-700': uiState.pengaturanTab !== 'kategori-kain'}">
+                        <button @click="uiState.pengaturanTab = 'production-workers'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow':uiState.pengaturanTab==='production-workers','hover:bg-slate-100 text-slate-700':uiState.pengaturanTab!=='production-workers'}">Daftar Pekerja Produksi</button>
+                         <button @click="uiState.pengaturanTab = 'kategori-kain'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow': uiState.pengaturanTab === 'kategori-kain', 'hover:bg-slate-100 text-slate-700': uiState.pengaturanTab !== 'kategori-kain'}">
                             <span class="text-lg">🧵</span>
                             Kategori Kain
                         </button>
@@ -22366,7 +22368,8 @@ SKU-BAJU-PUTIH-S"
 </template></ModelManagement>
 </div>
                     
-                    <div v-if="uiState.pengaturanTab === 'kategori-kain'" class="animate-fade-in">
+                    <ProductionWorkerSettings v-if="uiState.pengaturanTab === 'production-workers'" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
+                     <div v-if="uiState.pengaturanTab === 'kategori-kain'" class="animate-fade-in">
                         <div class="mb-5">
                             <h3 class="text-xl font-bold text-slate-800">Kategori Kain</h3>
                             <p class="mt-1 text-sm text-slate-500">Simpan jenis kain, pilihan warna, dan harga standar per yard agar pencatatan pembelian lebih cepat.</p>
