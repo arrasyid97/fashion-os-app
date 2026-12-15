@@ -10766,6 +10766,49 @@ async function submitFabricCut() {
     }
 }
 
+const fabricResetBusy=ref(false);
+const fabricResetPending=ref(null);
+async function fabricResetRequest(body){
+    const u=auth.currentUser;
+    if(!u||u.uid!==currentUser.value?.uid)throw Error('Silakan masuk kembali.');
+    const token=await u.getIdToken();
+    const res=await fetch('/api/combination-production',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
+    const result=await res.json();
+    if(!res.ok){const e=new Error(result.message||'Reset gagal.');e.status=res.status;throw e;}
+    return result;
+}
+async function resetFabricToPurchase(){
+    if(!currentUser.value||!isSubscriptionActive.value||fabricResetBusy.value||isSavingFabric.value)return;
+    const uid=currentUser.value.uid;
+    fabricResetBusy.value=true;fabricCompletionError.value=false;fabricCompletionNotice.value='';
+    try{
+        const key='fashion-os-fabric-reset-'+uid;
+        let body=fabricResetPending.value?.uid===uid?fabricResetPending.value.body:null;
+        if(!body){try{body=JSON.parse(localStorage.getItem(key)||'null');}catch(_){/* ignore invalid cache */}}
+        if(body){if(!confirm('Ada permintaan reset sebelumnya. Kirim ulang ID yang sama untuk memastikan hasilnya?'))return;}
+        else{
+            const p=await fabricResetRequest({action:'fabricResetPreview'});
+            if(currentUser.value?.uid!==uid)return;
+            if(!confirm('Reset '+p.stockCount+' sumber kain ke jumlah pembelian awal?\\n\\nSaldo sekarang: '+p.currentYard.toLocaleString('id-ID')+' yard\\nSaldo setelah reset: '+p.totalYard.toLocaleString('id-ID')+' yard\\nNilai kain: '+formatCurrency(p.totalValue)+'\\nCatatan potong percobaan yang dinonaktifkan: '+p.lotCount+' ('+p.lotQty+' set).\\n\\nPengeluaran pembelian dan data keuangan tidak berubah.'))return;
+            if(!confirm('KONFIRMASI TERAKHIR\\n\\nPastikan seluruh kain memang masih utuh secara fisik dan semua catatan potong yang aktif merupakan percobaan. Reset akan mengembalikan saldo awal dan menonaktifkan catatan tersebut. Lanjutkan?'))return;
+            body={action:'resetFabricToPurchase',operationId:crypto.randomUUID(),expectedVersion:p.version,expectedStockCount:p.stockCount,expectedLotCount:p.lotCount,expectedTotalYard:p.totalYard,expectedCurrentYard:p.currentYard,confirmPhysical:true,confirmReset:true};
+            fabricResetPending.value={uid,body};
+            try{localStorage.setItem(key,JSON.stringify(body));}catch(_){/* retry remains in memory */}
+        }
+        const result=await fabricResetRequest(body);
+        fabricResetPending.value=null;try{localStorage.removeItem(key);}catch(_){/* ignore */}
+        if(currentUser.value?.uid!==uid)return;
+        // Refresh authoritative stock immediately, without relying on a stale page cache.
+        const snap=await getDocsFromServer(query(collection(db,'fabric_stock'),where('userId','==',uid)));
+        if(currentUser.value?.uid!==uid)return;
+        state.gudangKain=snap.docs.map(d=>({id:d.id,...d.data(),tanggalBeli:d.data().tanggalBeli?.toDate?.()||d.data().tanggalBeli}));
+        invalidateModuleCache('production');dataFetched.fabric=false;dataFetched.production=false;
+        fabricCompletionNotice.value='Reset berhasil: '+result.totalYard.toLocaleString('id-ID')+' yard, '+formatCurrency(result.totalValue)+'. '+result.lotCount+' catatan percobaan dinonaktifkan. Keuangan tetap.';
+    }catch(e){
+        if(e.status>=400&&e.status<500&&e.status!==408&&e.status!==429){fabricResetPending.value=null;try{localStorage.removeItem('fashion-os-fabric-reset-'+uid);}catch(_){/* ignore */}}
+        if(currentUser.value?.uid===uid){fabricCompletionError.value=true;fabricCompletionNotice.value=e.message||'Reset belum terkonfirmasi. Muat ulang atau coba lagi.';}
+    }finally{fabricResetBusy.value=false;}
+}
 async function completeFabricImmediately(rows) {
     if (!currentUser.value || isSavingFabric.value) return;
     const active = rows.filter(row => !isFabricComplete(row));
@@ -21171,6 +21214,7 @@ SKU-BAJU-PUTIH-S"
                     </article>
                 </div>
 
+                <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3"><div><p class="text-sm font-semibold text-amber-900">Reset stok fisik ke pembelian awal</p><p class="text-xs text-amber-800">Khusus apabila semua kain masih utuh dan pencatatan produksi sebelumnya hanya percobaan. Keuangan tidak berubah.</p></div><button type="button" @click="resetFabricToPurchase" :disabled="!isSubscriptionActive||fabricResetBusy||isSavingFabric" class="rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-semibold text-amber-900 disabled:opacity-50">{{fabricResetBusy?'Memeriksa / mereset…':'Reset seluruh stok kain'}}</button></div>
                 <p v-if="fabricCompletionNotice" role="status" aria-live="polite" class="mb-4 rounded-lg p-3 text-sm" :class="fabricCompletionError ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'">{{ fabricCompletionNotice }}</p>
                 <div class="mb-5 flex flex-wrap gap-2" role="group" aria-label="Tampilan gudang kain">
                     <button @click="fabricWarehouseView = 'stock'" :aria-pressed="fabricWarehouseView === 'stock'" class="rounded-lg px-4 py-2 text-sm font-bold" :class="fabricWarehouseView === 'stock' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'">Stok aktif</button>
