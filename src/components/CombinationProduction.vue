@@ -70,7 +70,16 @@ const bulkLimit=computed(()=>tab.value==='reserve'?30:60);
 const comboSelected=computed(()=>bulkSelected.value.some(hasCombinationRecipe));
 const singleSelected=computed(()=>bulkSelected.value.filter(m=>!hasCombinationRecipe(m)));
 const fabricChoices=m=>uniqueValues(data.value.fabric.filter(f=>normalize(f.warna)===normalize(m.warna)),'namaKain');
-const bulkGroups=computed(()=>bulkCutGroups(bulkSelected.value.filter(hasCombinationRecipe),bulkPart.value==='both'?['main','panel']:[bulkPart.value],keyFor,normalize).concat(bulkPart.value==='panel'?[]:bulkCutGroups(singleSelected.value.filter(m=>singleTypes.value[m.id]).map(m=>({...m,combinationRecipe:{mainFabric:singleTypes.value[m.id]}})),['main'],(m)=>keyFor({...m,combinationRecipe:null},'main'),normalize))));
+const bulkGroups=computed(()=>{
+    const groups=bulkCutGroups(bulkSelected.value.filter(hasCombinationRecipe),bulkPart.value==='both'?['main','panel']:[bulkPart.value],keyFor,normalize);
+    if(bulkPart.value!=='panel')for(const m of singleSelected.value){
+        const fabric=singleTypes.value[m.id];if(!fabric)continue;
+        const id=JSON.stringify([normalize(fabric),normalize(m.warna)]);
+        let g=groups.find(x=>x.id===id);if(!g){g={id,fabric,color:m.warna,components:[]};groups.push(g);}
+        g.components.push({modelId:m.id,role:'main',key:keyFor(m,'main'),label:[m.namaModel,m.warna,m.ukuran].join(' — ')});
+    }
+    return groups;
+});
 watch(comboSelected,v=>{if(!v)bulkPart.value='main';});
 const bulkSourcesFor=g=>data.value.fabric.filter(f=>normalize(f.namaKain)===normalize(g.fabric)&&normalize(f.warna)===normalize(g.color)&&sourceAvailable(f)>0);
 const bulkCandidates=computed(()=>bulkCutCandidates(bulkGroups.value,bulkSources.value,data.value.fabric,cutRows.value,sourceAvailable,rowKey,normalize));
@@ -235,7 +244,7 @@ const panelPreview=computed(()=>selectedCombo.value?previewFifo(data.value.lots.
 const materialPreview=computed(()=>mainPreview.value&&!mainPreview.value.missing&&(!selectedCombo.value||(panelPreview.value&&!panelPreview.value.missing))?mainPreview.value.cost+(panelPreview.value?.cost||0):null);
 const mainStandard=computed(()=>lotStandardCost(data.value.lots,mainPreview.value,mainCm.value));
 const panelStandard=computed(()=>lotStandardCost(data.value.lots,panelPreview.value,panelCm.value));
-const standardMaterial=computed(()=>mainStandard.value&&panelStandard.value?mainStandard.value.cost+panelStandard.value.cost:null);
+const standardMaterial=computed(()=>mainStandard.value&&(!selectedCombo.value||panelStandard.value)?mainStandard.value.cost+(panelStandard.value?.cost||0):null);
 const laborPreview=computed(()=>materialPreview.value===null?null:Math.round(Number(batchQty.value)*(Number(serviceType.value==='penjahit'?selected.value?.hargaJahit:selected.value?.hargaMaklun)||0)));
 function safeProcessPreview(model,qty){try{return processCost(model,Number(qty)||0);}catch{return null;}}
 const processPreview=computed(()=>selected.value?safeProcessPreview(selected.value,batchQty.value):null);
@@ -651,7 +660,7 @@ function finish(){
                     <div v-if="standardMaterial!==null&&processPreview?.configured" class="border-t pt-2 space-y-1">
                         <p class="font-semibold">Pembanding berdasarkan ampar standar</p>
                         <div class="flex justify-between"><span>Biaya standar bahan utama/pcs</span><strong>{{ money(mainStandard.cost/Number(batchQty)) }}</strong></div>
-                        <div class="flex justify-between"><span>Biaya standar panel/pcs</span><strong>{{ money(panelStandard.cost/Number(batchQty)) }}</strong></div>
+                        <div v-if="selectedCombo" class="flex justify-between"><span>Biaya standar panel/pcs</span><strong>{{ money(panelStandard.cost/Number(batchQty)) }}</strong></div>
                         <div class="flex justify-between"><span>HPP standar termasuk biaya proses</span><strong>{{ money((standardMaterial+laborPreview+processPreview.total)/Number(batchQty)) }}/pcs</strong></div>
                         <div class="flex justify-between"><span>Selisih aktual − standar/pcs</span><strong>{{ money((materialPreview-standardMaterial)/Number(batchQty)) }}</strong></div>
                         <p class="text-xs text-slate-500">Harga efektif per yard mengikuti lot yang diperkirakan dipakai, termasuk biaya kain yang sudah tercatat. Ampar standar tidak mengganti biaya aktual.</p>
