@@ -53,9 +53,25 @@ export function amparPatch(input){
  const out={};for(const k of ['main','panel']){const v=input?.[k];if(v==null||String(v).trim()==='')continue;const n=Number(v);if(typeof v==='boolean'||!Number.isFinite(n)||n<=0||n>90000)throw Error('Panjang ampar harus lebih dari 0 dan maksimal 90.000 cm.');out[k]=n;}return out;
 }
 function panelPoolKey(m){const r=m.combinationRecipe;return JSON.stringify([m.namaModel,m.ukuran,r.pattern,r.panelName,r.panelFabric,r.panelColor].map(modelNorm));}
+// Compare only fields being edited; map field ordering and unrelated recipe/rate edits are irrelevant.
+function sameAmparPair(cm,yard,oldCm,oldYard,target){
+ const eq=(a,b)=>a==null||a===''?b==null||b==='':b!=null&&b!==''&&Number(a)===Number(b);
+ return (eq(cm,oldCm)&&eq(yard,oldYard))||(eq(cm,target)&&eq(yard,target/90));
+}
+export function verifyAmparPatch(rows,targets,bySize){
+ for(const old of targets){
+   const p=amparPatch(bySize[modelNorm(old.ukuran)]);
+   if(!Object.keys(p).length)continue;
+   const hits=rows.filter(m=>m.id===old.id),m=hits[0];
+   if(hits.length!==1||!activeModel(m)||modelKey(m)!==modelKey(old))throw Error('Varian tidak ditemukan saat verifikasi server.');
+   if(p.main!=null&&(Number(m.amparCm)!==p.main||Number(m.yardPerModel)!==p.main/90))throw Error('Ampar utama belum sesuai di server: '+m.warna+' '+m.ukuran+'.');
+   if(p.panel!=null&&(!hasCombinationRecipe(m)||Number(m.combinationRecipe.panelCm)!==p.panel||Number(m.combinationRecipe.panelYard)!==p.panel/90))throw Error('Ampar panel belum sesuai di server: '+m.warna+' '+m.ukuran+'.');
+ }
+ return true;
+}
 export function applyAmparPatch(rows,targets,bySize){
  const ids=new Set(targets.map(m=>m.id));if(!ids.size||ids.size!==targets.length)throw Error('Pilih varian yang valid.');
- const patches=new Map();for(const old of targets){const p=amparPatch(bySize[modelNorm(old.ukuran)]);if(!Object.keys(p).length)continue;const hits=rows.filter(m=>m.id===old.id),m=hits[0];if(hits.length!==1||!activeModel(m)||modelKey(m)!==modelKey(old)||m.amparCm!==old.amparCm||m.yardPerModel!==old.yardPerModel||JSON.stringify(m.combinationRecipe??null)!==JSON.stringify(old.combinationRecipe??null))throw Error('Spesifikasi varian berubah. Muat ulang dan periksa kembali.');if(p.panel!=null&&!hasCombinationRecipe(m))throw Error('Ampar panel hanya untuk model kombinasi.');patches.set(m.id,p);}
+ const patches=new Map();for(const old of targets){const p=amparPatch(bySize[modelNorm(old.ukuran)]);if(!Object.keys(p).length)continue;const hits=rows.filter(m=>m.id===old.id),m=hits[0];if(hits.length!==1||!activeModel(m)||modelKey(m)!==modelKey(old)||(p.main!=null&&!sameAmparPair(m.amparCm,m.yardPerModel,old.amparCm,old.yardPerModel,p.main))||(p.panel!=null&&(!hasCombinationRecipe(m)||!hasCombinationRecipe(old)||panelPoolKey(m)!==panelPoolKey(old)||!sameAmparPair(m.combinationRecipe.panelCm,m.combinationRecipe.panelYard,old.combinationRecipe.panelCm,old.combinationRecipe.panelYard,p.panel))))throw Error('Spesifikasi varian berubah. Muat ulang dan periksa kembali.');if(p.panel!=null&&!hasCombinationRecipe(m))throw Error('Ampar panel hanya untuk model kombinasi.');patches.set(m.id,p);}
  if(!patches.size)throw Error('Isi panjang ampar baru untuk ukuran yang dipilih.');
  // Shared panels must keep one standard length across all compatible body colors.
  for(const m of rows){const p=patches.get(m.id);if(p?.panel==null)continue;for(const peer of rows.filter(x=>activeModel(x)&&hasCombinationRecipe(x)&&panelPoolKey(x)===panelPoolKey(m))){const v=patches.get(peer.id)?.panel??peer.combinationRecipe.panelCm;if(Number(v)!==p.panel)throw Error('Panel bersama '+m.namaModel+' '+m.ukuran+': pilih seluruh warna badan yang memakai pola panel ini agar panjangnya tetap sama.');}}
