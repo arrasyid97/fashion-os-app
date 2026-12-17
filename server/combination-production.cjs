@@ -286,7 +286,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','finishMany','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','reconcileFabric','reconcileAmparOnce','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['renameModel','saveWorker','setWorkerActive','recipe','cut','cutMany','reserve','reserveMany','finish','finishMany','cancel','reverseCut','correctCut','repair','deleteCut','deleteCuts','reconcileFabric','reconcileAmparOnce','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots
@@ -300,7 +300,42 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         }
         if(!profile.exists||!subscribed(profile.data(),now.getTime()))fail(403,'Langganan aktif diperlukan untuk menyimpan produksi.');
         let result;
-        if(action==='saveWorker'||action==='setWorkerActive'){
+        if(action==='renameModel'){
+            const from=norm(input.from),to=label(input.to,100);
+            const snap=await tx.get(settingsRef);
+            const rows=snap.data()?.modelProduk;
+            if(!from||!Array.isArray(rows)||!Array.isArray(input.ids)||!input.ids.length)fail(400,'Pilih model yang terdaftar.');
+            const ids=new Set(input.ids);
+            const active=m=>m?.id&&!m.deleted&&!m.archived&&!m.isDeleted&&!m.deletedAt&&!['deleted','dihapus','arsip','archived'].includes(norm(m.status||m.statusData||m.statusProses));
+            const group=rows.filter(m=>active(m)&&norm(m.namaModel)===from);
+            if(group.length!==ids.size||group.some(m=>!ids.has(m.id))||rows.filter(m=>ids.has(m?.id)).length!==ids.size)fail(409,'Daftar varian berubah. Muat ulang.');
+            if(from!==norm(to)&&rows.some(m=>norm(m?.namaModel)===norm(to)))fail(409,'Nama model sudah digunakan.');
+            const next=rows.map(m=>{
+                if(!ids.has(m?.id))return m;
+                const renamed={...m,namaModel:to};
+                if(isCombination(m)&&norm(to)==='syira')fail(409,'Nama SYIRA khusus untuk model bahan tunggal.');
+                if(from==='syira'&&from!==norm(to))delete renamed.combinationRecipe;
+                if(from!==norm(to))renamed.previousModelNames=[...new Set([...(Array.isArray(m.previousModelNames)?m.previousModelNames:[]),from])];
+                return renamed;
+            });
+            // Retain historical labels. Update lookup keys even on exhausted lots for later cancellations.
+            if(from!==norm(to)){
+                const all=await tx.get(lots);
+                let count=0;
+                for(const lot of all.docs){
+                    const l=lot.data();
+                    if(!ids.has(l.modelId)||l.userId!==userId)continue;
+                    const parts=JSON.parse(l.key);
+                    const index=parts[0]==='panel'?1:2;
+                    if(parts[index]!==from)continue;
+                    if(++count>490)fail(409,'Terlalu banyak lot untuk satu transaksi. Nama belum diubah.');
+                    parts[index]=norm(to);
+                    tx.update(lot.ref,{key:JSON.stringify(parts)});
+                }
+            }
+            tx.update(settingsRef,{modelProduk:next});
+            result={changed:'settings',count:ids.size};
+        }else if(action==='saveWorker'||action==='setWorkerActive'){
             const snap=await tx.get(workers);
             const existing=snap.docs.map(present).filter(w=>w.userId===userId);
             if(action==='saveWorker'){
@@ -523,7 +558,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 if(row.useCurrentProcessRates===true){
                     if(b.processCostVersion!==1)fail(409,'Batch lama tanpa rincian tarif harus diperiksa terpisah.');
                     const m=getModel(latestModels,b.modelId);
-                    if(norm(m.namaModel)!==norm(b.model)||norm(m.warna)!==norm(b.color)||norm(m.ukuran)!==norm(b.size))fail(409,'Identitas varian berubah. Periksa pengaturan model.');
+                    if((norm(m.namaModel)!==norm(b.model)&&!(Array.isArray(m.previousModelNames)&&m.previousModelNames.includes(norm(b.model))))||norm(m.warna)!==norm(b.color)||norm(m.ukuran)!==norm(b.size))fail(409,'Identitas varian berubah. Periksa pengaturan model.');
                     const rates=configuredProcessCosts(m,b.qty);
                     if(row.expectedCuttingCost!==rates.cuttingCost||row.expectedOtherProcessCost!==rates.otherProcessCost)fail(409,'Tarif master berubah sejak QC dibuka. Muat ulang dan periksa tarif.');
                     processUpdate={...rates,processCostAdjustment:{previousCuttingRate:b.cuttingRate??null,previousOtherProcessRate:b.otherProcessRate??null,previousCuttingCost:b.cuttingCost,previousOtherProcessCost:b.otherProcessCost,source:'current_model_at_qc',operationId:opId,updatedMs:now.getTime()}};
