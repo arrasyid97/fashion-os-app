@@ -4,12 +4,14 @@
   <div class="panel">
     <div class="heading"><div><h4>Kelola model terdaftar</h4><p>Pilih model terlebih dahulu untuk menambah varian atau memperbarui biaya produksi.</p></div><span class="sync" :class="ready?'ok':''">{{ready?'Terhubung ke server':error||'Memuat data server…'}}</span></div>
     <div class="model-tabs"><button v-for="g in groups" :key="g.key" type="button" :disabled="busy||specBusy||parentBusy" :class="name===g.key?'chosen':'secondary'" @click="name=g.key">{{g.label}} <small>{{g.count}}</small></button></div>
-    <div v-if="name" class="heading actions"><div><h4>{{label}}</h4><p>{{group.length}} varian · {{colors.length}} warna · {{sizes.length}} ukuran</p></div><div class="buttons"><button class="secondary" type="button" :disabled="!canWrite" @click="renameDraft=label;mode='rename'">Edit nama model</button><button class="primary" type="button" :disabled="!canWrite" @click="openAdd">+ Tambah warna / ukuran</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='cost'?'':'cost'">Ubah biaya massal</button><button class="secondary" type="button" :disabled="!canWrite" @click="openAmpar">Ubah ampar massal</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='spec'?'':'spec'">Atur Spesifikasi</button></div></div>
+    <div v-if="name" class="heading actions"><div><h4>{{label}}</h4><p>{{group.length}} varian · {{colors.length}} warna · {{sizes.length}} ukuran</p></div><div class="buttons"><button class="secondary" type="button" :disabled="!canWrite" @click="renameKind='model';renameDraft=label;mode='rename'">Edit nama model</button>
+<button class="secondary" type="button" :disabled="!canWrite||!colors.length" @click="renameKind='color';oldColor=colors[0];renameDraft=oldColor;mode='rename'">Edit warna</button>
+<button class="secondary" type="button" :disabled="!canWrite" @click="saveRename('sync')">Sinkronkan inventaris</button><button class="primary" type="button" :disabled="!canWrite" @click="openAdd">+ Tambah warna / ukuran</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='cost'?'':'cost'">Ubah biaya massal</button><button class="secondary" type="button" :disabled="!canWrite" @click="openAmpar">Ubah ampar massal</button><button class="secondary" type="button" :disabled="!canWrite" @click="mode=mode==='spec'?'':'spec'">Atur Spesifikasi</button></div></div>
   </div>
   <div v-if="name && mode==='rename'" class="panel">
-    <label class="field-label">Nama baru untuk {{label}}<input v-model="renameDraft" class="field" maxlength="100" :disabled="busy" @keydown.enter.prevent="saveRename" /></label>
-    <p>Berlaku untuk semua {{group.length}} varian. SKU dan nama pada riwayat batch tetap sama.</p>
-    <div class="buttons"><button type="button" class="primary" :disabled="!canWrite||!renameDraft.trim()" @click="saveRename">Simpan nama</button><button type="button" class="secondary" :disabled="busy" @click="mode=''">Batal</button></div>
+    <label class="field-label"><select v-if="renameKind==='color'" aria-label="Warna lama" v-model="oldColor" class="field" :disabled="busy" @change="renameDraft=oldColor"><option v-for="c in colors" :key="c" :value="c">{{c}}</option></select>{{renameKind==='color'?'Warna baru':'Nama baru'}} untuk {{label}}<input v-model="renameDraft" class="field" maxlength="100" :disabled="busy" @keydown.enter.prevent="saveRename()" /></label>
+    <p>Berlaku untuk {{renameRows.length}} varian termasuk inventaris, potongan dan batch berjalan. SKU dan batch selesai tetap sama.</p>
+    <div class="buttons"><button type="button" class="primary" :disabled="!canWrite||!renameDraft.trim()" @click="saveRename()">Simpan perubahan</button><button type="button" class="secondary" :disabled="busy" @click="mode=''">Batal</button></div>
   </div>
   <p v-if="notice" role="status" class="notice" :class="failed?'bad':'ok'">{{notice}}</p>
   <div v-if="mode==='spec' && name" :key="name" class="panel"><CombinationProduction mode="settings" :settings-model-name="name" :user-id="userId" :subscription-active="subscriptionActive && ready && !parentBusy" :models="group" @changed="$emit('recipe-changed',$event)" @busy-change="specBusy=$event" @close="mode=''" /><slot name="legacy" :group="group" :label="label" /></div>
@@ -77,19 +79,25 @@ const costFields=[{key:'hargaMaklun',label:'Maklun'},{key:'hargaJahit',label:'Ja
 const rows=ref([]),ready=ref(false),error=ref(''),busy=ref(false),notice=ref(''),failed=ref(false),name=ref(''),color=ref(''),size=ref(''),search=ref(''),mode=ref(''),selected=ref([]),patch=ref({}),page=ref(1);
 const specBusy=ref(false);
 const renameDraft=ref('');
-async function saveRename(){
- if(!canWrite.value||mode.value!=='rename'||!group.value.length)return;
- const uid=props.userId,from=name.value,to=renameDraft.value.trim().replace(/\s+/g,' '),ids=group.value.map(m=>m.id);
- if(!to||to===label.value){failed.value=true;notice.value='Masukkan nama baru.';return;}
- if(!window.confirm('Ubah nama '+label.value+' menjadi '+to+' untuk semua '+ids.length+' varian?'))return;
+const oldColor=ref(''),renameKind=ref('model');
+const renameRows=computed(()=>group.value.filter(m=>renameKind.value!=='color'||modelNorm(m.warna)===modelNorm(oldColor.value)));
+async function saveRename(kind=renameKind.value){
+ if(!canWrite.value||!group.value.length)return;
+ const uid=props.userId,from=name.value,to=renameDraft.value.trim().replace(/\s+/g,' ');
+ const ids=(kind==='sync'?group.value:renameRows.value).map(m=>m.id);
+ const previous=kind==='color'?oldColor.value:label.value;
+ if(kind!=='sync'&&(!to||to===previous)){failed.value=true;notice.value='Masukkan nama baru.';return;}
+ const summary=kind==='sync'?'Sinkronkan nama dan warna '+label.value:'Ubah '+previous+' menjadi '+to+' pada '+label.value;
+ if(!window.confirm(summary+' untuk '+ids.length+' varian? Nama dan warna inventaris terkait, potongan dan batch berjalan akan mengikuti Pengaturan. SKU dan jumlah stok tetap.'))return;
  busy.value=true;notice.value='';
  try{
-  await amparRequest({action:'renameModel',operationId:crypto.randomUUID(),from,to,ids});
+  const result=await amparRequest({action:'renameModel',operationId:crypto.randomUUID(),from,to,ids,kind,oldColor:oldColor.value});
   const snap=await getDocFromServer(doc(db,'settings',uid));
   if(props.userId!==uid)return;
-  rows.value=snap.data().modelProduk;name.value=modelNorm(to);mode.value='';
-  emit('changed',{changed:'settings',rows:rows.value});
-  failed.value=false;notice.value='Nama '+ids.length+' varian berhasil diubah menjadi '+to+'.';
+  rows.value=snap.data().modelProduk;name.value=kind==='model'?modelNorm(to):from;mode.value='';color.value='';search.value='';
+  emit('changed',{changed:'settings',rows:rows.value,syncedIds:ids});
+  emit('recipe-changed',{changed:'products'});
+  failed.value=false;notice.value=ids.length+' varian diperiksa. Produk inventaris terhubung: '+result.linked+'.';
  }catch(e){if(props.userId===uid){failed.value=true;notice.value=e.message;}}
  finally{busy.value=false;}
 }

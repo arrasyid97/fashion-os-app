@@ -4773,6 +4773,17 @@ function handleFabricShoppingUpdated(payload) {
 function handleModelManagementChanged(payload) {
     if (!currentUser.value || !Array.isArray(payload.rows)) return;
     state.settings.modelProduk = payload.rows;
+    if (payload.syncedIds) {
+        const linked = new Map(payload.rows.filter(m => payload.syncedIds.includes(m.id)).map(m => [m.id,m]));
+        for (const list of [state.produk,state.inventoryPaginated]) {
+            for (const product of list || []) {
+                const model = linked.get(product.model_id);
+                if (model) Object.assign(product,{nama:model.namaModel,product_name:model.namaModel,warna:model.warna,color:model.warna});
+            }
+        }
+        invalidateModuleCache('products');
+        dashboardSummaryV2MemoryCache.clear();
+    }
     invalidateModuleCache('settings');
     dataFetched.settings = false;
 }
@@ -13795,7 +13806,7 @@ async function saveModelProdukEdit() {
             const source = rows.find(m => m.id === edited.id);
             const same = (a,b) => String(a??'').trim().toLocaleLowerCase('id-ID') === String(b??'').trim().toLocaleLowerCase('id-ID');
             const updated = rows.map(m => {
-                if(m.id===edited.id) return {...m, namaModel:edited.namaModel, warna:edited.warna || '', ukuran:edited.ukuran || '', hargaMaklun:Number(edited.hargaMaklun)||0, hargaJahit:Number(edited.hargaJahit)||0, ...extraRates, ...(rawCm!==''&&rawCm!=null?{amparCm:Number(rawCm),yardPerModel:cm}:{})};
+                if(m.id===edited.id) return {...m, ukuran:edited.ukuran || '', hargaMaklun:Number(edited.hargaMaklun)||0, hargaJahit:Number(edited.hargaJahit)||0, ...extraRates, ...(rawCm!==''&&rawCm!=null?{amparCm:Number(rawCm),yardPerModel:cm}:{})};
                 if(processScope!=='one'&&same(m.namaModel,source.namaModel)&&(processScope==='all'||same(m.ukuran,source.ukuran))) return {...m,...extraRates};
                 return m;
             });
@@ -26349,14 +26360,15 @@ BAJU-PUTIH-M</pre>
         <h3 class="text-xl font-bold mb-2">Edit Model Produk</h3>
         <button type="button" @click="addModelProduk(uiState.modalData)" :disabled="isSaving || !isSubscriptionActive" class="text-left text-indigo-600 font-semibold text-sm mb-1">+ Tambah varian massal dari model ini</button>
         <p class="text-xs text-slate-500 mb-4">Form massal hanya menambah kombinasi baru; perubahan pada baris asal tidak ikut disimpan.</p>
-        <form @submit.prevent="saveModelProdukEdit()" class="space-y-4 overflow-y-auto pr-2">
+        <p class="text-xs text-indigo-700">Gunakan Edit nama model atau Edit warna di atas daftar varian untuk menyinkronkan inventaris.</p>
+<form @submit.prevent="saveModelProdukEdit()" class="space-y-4 overflow-y-auto pr-2">
             <div>
                 <label class="block text-sm font-medium text-slate-700">Nama Model</label>
-                <input type="text" v-model="uiState.modalData.namaModel" class="mt-1 w-full p-2 border rounded-md">
+                <input type="text" :value="uiState.modalData.namaModel" readonly class="mt-1 w-full p-2 border rounded-md">
             </div>
             <div>
                 <label class="block text-sm font-medium text-slate-700">Warna</label>
-                <input type="text" v-model="uiState.modalData.warna" class="mt-1 w-full p-2 border rounded-md">
+                <input type="text" :value="uiState.modalData.warna" readonly class="mt-1 w-full p-2 border rounded-md">
             </div>
             <div>
                 <label class="block text-sm font-medium text-slate-700">Ukuran</label>
