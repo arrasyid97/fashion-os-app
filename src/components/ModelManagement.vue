@@ -63,7 +63,7 @@ import {computed,ref,watch,onUnmounted} from 'vue';
 import CombinationProduction from './CombinationProduction.vue';
 import {db,auth} from '../firebase.js';
 import {doc,collection,onSnapshot,runTransaction,getDocFromServer} from 'firebase/firestore';
-import {modelNorm,modelKey,activeModel,modelScope,ratePatch,applyRatePatch,sizeTemplate,buildExistingVariants,hasCombinationRecipe,amparPatch,applyAmparPatch,verifyAmparPatch} from '../model-management.js';
+import {modelNorm,modelKey,activeModel,modelScope,ratePatch,applyRatePatch,sizeTemplate,buildExistingVariants,hasCombinationRecipe,amparPatch,applyAmparPatch} from '../model-management.js';
 import {resolvePattern} from '../combination-pattern.js';
 import {verifiedAmpar,legacyAmpar} from '../production-form.js';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},parentBusy:{type:Boolean,default:false}});
