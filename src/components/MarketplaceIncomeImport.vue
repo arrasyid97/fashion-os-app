@@ -4,33 +4,33 @@
             <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Konfirmasi dana</p>
             <h2 class="mt-1 text-xl font-bold text-slate-900">Konfirmasi Pesanan Berhasil · {{ platform==='shopee'?'Shopee':'TikTok' }}</h2>
             <p class="mt-2 max-w-3xl text-sm text-slate-600">
-                Pilih toko dan periode pencairan, unggah file dua kolom, lalu cocokkan dengan transaksi pesanan terkirim.
+                Pilih toko dan periode pencairan, tempel dua kolom dari Google Sheets, lalu cocokkan dengan transaksi pesanan terkirim.
             </p>
         </div>
 
         <div class="mt-4 grid gap-4 md:grid-cols-2">
             <label class="block"><span class="mb-1 block text-sm font-medium text-slate-700">Marketplace / nama toko</span><select v-model="selectedMarketplaceId" :disabled="settlementBusy" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih marketplace / toko</option><option v-for="marketplace in stores" :key="marketplace.id" :value="marketplace.id">{{ marketplace.name }}</option></select></label>
-            <p class="self-end rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Pesanan di luar file tetap pada status semula. Pencairan periode disimpan satu kali.</p>
+            <p class="self-end rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Pesanan di luar daftar tetap pada status semula. Pencairan periode disimpan satu kali.</p>
         </div>
         <p v-if="!selectedMarketplaceId" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pilih marketplace / nama toko di atas terlebih dahulu agar tombol pemeriksaan dan penyimpanan pencairan aktif.</p>
 
         <div class="mt-5 rounded-xl border border-slate-200 p-4 space-y-4">
-            <h3 class="font-bold text-slate-900">Impor file pelepasan dana</h3>
-            <p class="text-sm text-slate-600">Gunakan template dua kolom: No Pesanan dan Dana Dilepas. Shopee membaca tab Shopee Siap Impor; TikTok membaca tab TikTok. Model, varian, qty dan HPP diambil dari transaksi yang sudah tercatat.</p>
+            <h3 class="font-bold text-slate-900">Tempel data pelepasan dana</h3>
+            <p class="text-sm text-slate-600">Salin No Pesanan dan Dana Dilepas dari Google Sheets lalu tekan Ctrl+V. Judul kolom boleh disertakan. Model, varian, qty dan HPP diambil dari transaksi yang sudah tercatat.</p>
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="block text-sm font-semibold">Periode pencairan mulai<input v-model="payoutPeriodStart" type="date" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2"></label>
               <label class="block text-sm font-semibold">Periode pencairan selesai<input v-model="payoutPeriodEnd" type="date" :max="localDateKey(new Date())" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2"></label>
             </div>
-            <label class="block text-sm font-semibold">File pelepasan dana (.xlsx)<input type="file" accept=".xlsx,.xls" @change="readSettlement" :disabled="settlementBusy||!selectedMarketplaceId" class="mt-1 block w-full rounded-lg border p-2"></label>
-            <p v-if="settlementFile" class="text-sm text-slate-600">{{settlementFile}}</p>
-            <label class="block text-sm font-semibold">Total resmi dana dilepas dari ringkasan marketplace<input v-model.number="officialTotal" type="number" min="0" step="1" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2" placeholder="Cocokkan dengan total file"></label>
-            <p class="text-xs text-slate-500">Gunakan satu file lengkap untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika file sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
-            <button type="button" @click="inspectSettlement" :disabled="settlementBusy||!settlementData||!validSettlementPeriod" class="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:bg-slate-300">{{settlementBusy?'Memproses…':'Periksa pesanan di Fashion OS'}}</button>
+            <label class="block text-sm font-semibold">No Pesanan dan Dana Dilepas<textarea v-model="payoutText" :disabled="settlementBusy" rows="6" wrap="off" spellcheck="false" placeholder="No Pesanan            Dana Dilepas" class="mt-2 block w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-sm font-normal"></textarea></label>
+            <div class="flex flex-wrap items-center justify-between gap-2"><p class="text-sm font-medium text-indigo-700" v-if="settlementData">{{settlementData.orders.length}} pesanan · {{formatCurrency(settlementData.total)}}</p><button type="button" class="rounded-lg border px-3 py-2 text-sm" @click="payoutText=''" :disabled="settlementBusy||!payoutText">Kosongkan teks</button></div>
+            <label class="block text-sm font-semibold">Total resmi dana dilepas dari ringkasan marketplace<input v-model.number="officialTotal" type="number" min="0" step="1" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2" placeholder="Cocokkan dengan total rincian"></label>
+            <p class="text-xs text-slate-500">Tempel seluruh rincian untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika data sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
+            <button type="button" @click="inspectSettlement" :disabled="settlementBusy||!selectedMarketplaceId||!settlementData||!validSettlementPeriod" class="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:bg-slate-300">{{settlementBusy?'Memproses…':'Periksa pesanan di Fashion OS'}}</button>
             <p v-if="settlementError" role="alert" class="whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{settlementError}}</p>
             <p v-if="settlementMessage" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{settlementMessage}}</p>
             <div v-if="settlementData" class="grid grid-cols-2 gap-3 sm:grid-cols-4 text-sm">
                 <div class="rounded-lg bg-slate-50 p-3">Pesanan<br><b>{{settlementData.orders.length}}</b></div>
-                <div class="rounded-lg bg-slate-50 p-3">Dana file<br><b>{{formatCurrency(settlementData.total)}}</b></div>
+                <div class="rounded-lg bg-slate-50 p-3">Dana dari teks<br><b>{{formatCurrency(settlementData.total)}}</b></div>
                 <div class="rounded-lg bg-slate-50 p-3">Pcs cocok<br><b>{{settlementRows.reduce((s,r)=>s+(r.qty||0),0)}}</b></div>
                 <div class="rounded-lg bg-slate-50 p-3">Total HPP cocok<br><b>{{formatCurrency(settlementRows.reduce((s,r)=>s+(r.hpp||0),0))}}</b></div>
             </div>
@@ -74,9 +74,9 @@
 <script setup>
 /* global defineProps, defineEmits */
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
-import * as XLSX from 'xlsx';
+
 import { db, auth } from '../firebase.js';
-import { parseOrderPayoutWorkbook } from '../marketplace-settlement.js';
+
 import {isReturnedOrder} from '../order-return.js';
 import {loadSalesV4,markSharedDirty} from '../shared-read-v4.js';
 import { doc, runTransaction } from 'firebase/firestore';
@@ -119,16 +119,39 @@ async function cancelOrder(tx){
 }
 const selectedMarketplaceId=ref('');
 const payoutPeriodStart=ref(localDateKey(new Date())),payoutPeriodEnd=ref(localDateKey(new Date()));
-const settlementFile=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
+const payoutText=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
 const validSettlementPeriod=computed(()=>!!payoutPeriodStart.value&&!!payoutPeriodEnd.value&&payoutPeriodStart.value<=payoutPeriodEnd.value&&payoutPeriodEnd.value<=localDateKey(new Date()));
 const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&validSettlementPeriod.value&&settlementData.value&&settlementRows.value.length===settlementData.value.orders.length&&!settlementRows.value.some(r=>r.error)&&officialTotal.value!==''&&Number(officialTotal.value)===settlementData.value.total);
-watch([selectedMarketplaceId,()=>props.userId],()=>{settlementData.value=null;settlementRows.value=[];settlementFile.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
-watch([payoutPeriodStart,payoutPeriodEnd],()=>{settlementRows.value=[];settlementMessage.value='';});
-async function readSettlement(event){
- const file=event.target.files?.[0];event.target.value='';if(!file||settlementBusy.value)return;
- settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';settlementBusy.value=true;
- try{if(file.size>30*1024*1024)throw Error('Ukuran file maksimal 30 MB.');const market=stores.value.find(m=>String(m.id)===String(selectedMarketplaceId.value));const book=XLSX.read(await file.arrayBuffer(),{type:'array'});const result=parseOrderPayoutWorkbook(book,XLSX,market?.name);if(result.platform!==props.platform)throw Error('File tidak sesuai dengan halaman marketplace.');if(result.orders.length>400)throw Error('Maksimal 400 pesanan per file. Gunakan periode lebih pendek yang tidak tumpang tindih.');settlementFile.value=file.name;settlementData.value=result;}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+watch([()=>props.userId],()=>{settlementData.value=null;settlementRows.value=[];payoutText.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
+watch([selectedMarketplaceId,payoutPeriodStart,payoutPeriodEnd],()=>{settlementRows.value=[];settlementMessage.value='';officialTotal.value='';});
+function parsePayoutText(source,platform){
+ const orders=[],seen=new Set();let total=0,first=true;
+ for(const [index,line] of source.split(/\r\n?|\n/).entries()){
+  if(!line.trim())continue;
+  const cells=line.split('\t').map(v=>v.trim());
+  while(cells.length&&!cells[cells.length-1])cells.pop();
+  const fields=cells.length===1?cells[0].split(/\s+(.+)/).slice(0,2):cells;
+  const [id='',amount='']=fields;
+  const header=id.toLowerCase().replace(/[^a-z]/g,'');
+  if(first&&fields.length===2&&['nopesanan','idpesanan','orderid','nomorpesanan'].includes(header)&&/^dana\s+dilepas$/i.test(amount)){first=false;continue;}
+  first=false;
+  if(fields.length!==2||!/^[a-z0-9_-]{1,120}$/i.test(id)||/^\d+e[+-]?\d+$/i.test(id))throw Error('Baris '+(index+1)+' perlu nomor pesanan utuh dan dana dalam dua kolom.');
+  const raw=amount.replace(/^Rp\s*/i,'').replace(/,00$/,'');
+  if(!/^(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+)$/.test(raw))throw Error('Periksa dana pada baris '+(index+1)+'. Gunakan rupiah bulat, misalnya 120.000.');
+  const net=Number(raw.replace(/[.,]/g,''));
+  if(!Number.isSafeInteger(total+net))throw Error('Jumlah dana terlalu besar.');
+  if(seen.has(id.toUpperCase()))throw Error('Nomor pesanan ganda pada baris '+(index+1)+' — '+id);
+  seen.add(id.toUpperCase());total+=net;orders.push({orderId:id,net});
+ }
+ if(!orders.length||orders.length>400)throw Error('Tempel 1 sampai 400 pesanan untuk satu periode.');
+ return {orders,total,platform};
 }
+watch(payoutText,value=>{
+ settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';
+ if(!value.trim())return;
+ try{settlementData.value=parsePayoutText(value,props.platform);}
+ catch(error){settlementError.value=error.message;}
+},{flush:'sync'});
 async function settlementRequest(action){
  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
  const token=await user.getIdToken();
