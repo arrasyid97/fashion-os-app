@@ -113,6 +113,7 @@ const sidebarGroupForPage = {
     'impor-pesanan-tiktok': 'penjualan',
     bulk_process_legacy: 'penjualan',
     'konfirmasi-berhasil': 'penjualan',
+    'konfirmasi-berhasil-tiktok': 'penjualan',
     retur: 'penjualan',
     'statistik-penjualan': 'penjualan',
     keuangan: 'keuangan',
@@ -4743,6 +4744,9 @@ function handleMarketplaceOrderDeleted(payload) {
 }
 
 function handleOrderReturnCompleted(payload) {
+    if (!payload?.transaction || (payload.transaction.userId && payload.transaction.userId !== currentUser.value?.uid)) return;
+    dataFetched.transactions = false;
+    dataFetched.allTransactionsLoaded = false;
     handleMarketplaceImportCompleted({ transactions: [payload.transaction], financeUpdate: true });
     state.pendingSettlements = (state.pendingSettlements || []).filter(tx => !isReturnedOrder(tx));
     if (payload.returnRecord) addReturnToLocalStores(payload.returnRecord);
@@ -9097,7 +9101,7 @@ const dashboardSalesStats = computed(() => {
     const selectedModel = uiState.dashboardSalesModelFilter;
     const selectedChannel = uiState.dashboardSalesChannelFilter;
 
-    (state.transaksi || []).forEach(transaksi => {
+    activeDashboardOrders(state.transaksi).forEach(transaksi => {
         const channelName = transaksi.channel || transaksi.channelId || 'Tanpa Channel';
 
         if (selectedChannel !== 'all' && channelName !== selectedChannel) {
@@ -9252,7 +9256,7 @@ const salesPerformanceStats = computed(() => {
     let totalQty = 0;
     let totalHpp = 0;
 
-    (state.transaksi || []).forEach(trx => {
+    activeDashboardOrders(state.transaksi).forEach(trx => {
         const channelName = trx.channel || trx.channelId || 'Tanpa Channel';
         if (selectedChannel !== 'all' && channelName !== selectedChannel) return;
         const trxDate = trx.tanggal;
@@ -10084,6 +10088,7 @@ function changePage(pageName) {
         'impor-pesanan-shopee': 'penjualan',
         'impor-pesanan-tiktok': 'penjualan',
         'konfirmasi-berhasil': 'penjualan',
+    'konfirmasi-berhasil-tiktok': 'penjualan',
         retur: 'penjualan',
         'statistik-penjualan': 'penjualan',
 
@@ -20355,7 +20360,8 @@ async function handleBulkStockAdjusted(payload){
 <div v-show="uiState.sidebarGroups.penjualan" class="ml-4 space-y-1">
     <a href="#" @click.prevent="changePage('impor-pesanan-shopee')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-shopee' }">Impor Pesanan Shopee</a>
     <a href="#" @click.prevent="changePage('impor-pesanan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-tiktok' }">Impor Pesanan TikTok</a>
-    <a href="#" @click.prevent="changePage('konfirmasi-berhasil')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'konfirmasi-berhasil' }">Konfirmasi Pesanan Berhasil</a>
+    <a href="#" @click.prevent="changePage('konfirmasi-berhasil')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'konfirmasi-berhasil' }">Konfirmasi Pesanan Shopee</a>
+<a href="#" @click.prevent="changePage('konfirmasi-berhasil-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'konfirmasi-berhasil-tiktok' }">Konfirmasi Pesanan TikTok</a>
     <a href="#" @click.prevent="changePage('transaksi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'transaksi' }">Riwayat Transaksi</a>
     <a href="#" @click.prevent="changePage('retur')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'retur' }">Penanganan Pesanan</a>
     <a href="#" @click.prevent="changePage('statistik-penjualan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'statistik-penjualan' }">Statistik Penjualan</a>
@@ -20635,9 +20641,12 @@ async function handleBulkStockAdjusted(payload){
     <AdsProfitMonitor :settings-data="state.settings" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
 </div>
 
-<div v-if="activePage === 'konfirmasi-berhasil'">
+<div v-if="['konfirmasi-berhasil','konfirmasi-berhasil-tiktok'].includes(activePage)">
     <div class="mx-auto max-w-7xl space-y-6 p-4 sm:p-8">
-        <MarketplaceIncomeImport
+        <nav class="flex gap-2" aria-label="Konfirmasi per marketplace">
+<button v-for="p in ['Shopee','TikTok']" :key="p" type="button" class="rounded-lg px-4 py-2 text-sm font-semibold" :class="activePage.endsWith('tiktok')===(p==='TikTok')?'bg-indigo-600 text-white':'bg-white text-slate-700 border'" @click="changePage(p==='TikTok'?'konfirmasi-berhasil-tiktok':'konfirmasi-berhasil')">{{p}}</button>
+</nav>
+<MarketplaceIncomeImport :key="activePage" :platform="activePage.endsWith('tiktok')?'tiktok':'shopee'" @cancelled="handleOrderReturnCompleted"
             :marketplaces="state.settings.marketplaces || []"
             :user-id="currentUser?.uid || ''"
             :subscription-active="isSubscriptionActive"

@@ -2,14 +2,14 @@
     <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div>
             <p class="text-sm font-semibold uppercase tracking-wide text-emerald-700">Konfirmasi dana</p>
-            <h2 class="mt-1 text-xl font-bold text-slate-900">Konfirmasi Pesanan Berhasil</h2>
+            <h2 class="mt-1 text-xl font-bold text-slate-900">Konfirmasi Pesanan Berhasil · {{ platform==='shopee'?'Shopee':'TikTok' }}</h2>
             <p class="mt-2 max-w-3xl text-sm text-slate-600">
                 Pilih toko dan periode pencairan, unggah file dua kolom, lalu cocokkan dengan transaksi pesanan terkirim.
             </p>
         </div>
 
         <div class="mt-4 grid gap-4 md:grid-cols-2">
-            <label class="block"><span class="mb-1 block text-sm font-medium text-slate-700">Marketplace / nama toko</span><select v-model="selectedMarketplaceId" :disabled="settlementBusy" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih marketplace / toko</option><option v-for="marketplace in marketplaces" :key="marketplace.id" :value="marketplace.id">{{ marketplace.name }}</option></select></label>
+            <label class="block"><span class="mb-1 block text-sm font-medium text-slate-700">Marketplace / nama toko</span><select v-model="selectedMarketplaceId" :disabled="settlementBusy" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih marketplace / toko</option><option v-for="marketplace in stores" :key="marketplace.id" :value="marketplace.id">{{ marketplace.name }}</option></select></label>
             <p class="self-end rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Pesanan di luar file tetap pada status semula. Pencairan periode disimpan satu kali.</p>
         </div>
         <p v-if="!selectedMarketplaceId" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Pilih marketplace / nama toko di atas terlebih dahulu agar tombol pemeriksaan dan penyimpanan pencairan aktif.</p>
@@ -59,12 +59,13 @@
                 <div v-if="selectedPendingTransactions.length" class="mt-2 divide-y rounded-lg border border-slate-200">
                     <div v-for="tx in selectedPendingTransactions" :key="tx.id" class="flex flex-wrap items-center justify-between gap-3 p-3">
                         <div><p class="font-mono text-sm font-semibold">{{ tx.marketplaceOrderId || 'ID tidak tersedia' }}</p><p class="text-xs text-slate-500">{{ tx.channel || tx.channelId }} · HPP {{ formatCurrency(transactionHpp(tx)) }}</p></div>
-                        <div class="flex gap-2"><button type="button" @click="markLost(tx.marketplaceOrderId, tx.channelId)" class="rounded border border-red-300 px-3 py-1 text-xs font-semibold text-red-700">Konfirmasi hilang</button></div>
+                        <div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-amber-400 px-3 py-1 text-xs font-semibold text-amber-900 disabled:opacity-50" :disabled="!!cancelling||settlementBusy||!subscriptionActive||!tx.marketplaceOrderId" @click="cancelOrder(tx)">{{ cancelling===tx.id?'Memproses…':'Batalkan pesanan' }}</button><button type="button" :disabled="!!cancelling||settlementBusy" @click="markLost(tx.marketplaceOrderId, tx.channelId)" class="rounded border border-red-300 px-3 py-1 text-xs font-semibold text-red-700">Konfirmasi hilang</button></div>
                     </div>
                 </div>
                 <p v-else class="mt-2 text-sm text-slate-500">Tidak ada pesanan tertunda pada tanggal ini.</p>
-                <p v-if="resolutionMessage" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ resolutionMessage }}</p>
-                <p class="mt-3 text-xs text-slate-500">Retur dicatat melalui Penanganan Pesanan. Pesanan yang sudah diretur otomatis keluar dari daftar konfirmasi ini.</p>
+                <p v-if="cancelError" role="alert" class="mt-3 text-sm text-red-700">{{cancelError}}</p>
+<p v-if="resolutionMessage" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ resolutionMessage }}</p>
+                <p class="mt-3 text-xs text-slate-500">Batalkan hanya pesanan yang belum diserahkan ke kurir. Retur dicatat melalui Penanganan Pesanan. Pesanan yang sudah diretur otomatis keluar dari daftar konfirmasi ini.</p>
             </div>
         </div>
     </section>
@@ -81,11 +82,41 @@ import {loadSalesV4,markSharedDirty} from '../shared-read-v4.js';
 import { doc, runTransaction } from 'firebase/firestore';
 
 const props = defineProps({
+    platform: {type:String,required:true},
     userId: { type: String, default: '' },
     marketplaces: { type: Array, default: () => [] },
     subscriptionActive: { type: Boolean, default: true }
 });
-const emit = defineEmits(['completed']);
+const emit = defineEmits(['completed','cancelled']);
+const platformOf=value=>/shopee/i.test(value||'')?'shopee':/tiktok|tokopedia/i.test(value||'')?'tiktok':'';
+const stores=computed(()=>props.marketplaces.filter(m=>(platformOf(m.platform)||platformOf(m.name))===props.platform));
+function matchesPlatform(tx){
+    const market=props.marketplaces.find(m=>String(m.id)===String(tx.channelId));
+    return (platformOf(tx.platform)||platformOf(market?.platform)||platformOf(market?.name)||platformOf(tx.channel))===props.platform;
+}
+const cancelling=ref(''),cancelError=ref('');
+async function cancelOrder(tx){
+    if(cancelling.value||settlementBusy.value||!props.subscriptionActive||!matchesPlatform(tx))return;
+    const uid=props.userId,user=auth.currentUser;
+    if(!user||user.uid!==uid){cancelError.value='Silakan masuk kembali.';return;}
+    const qty=(tx.items||[]).reduce((sum,item)=>sum+Number(item.qty),0);
+    if(!window.confirm('Batalkan '+tx.marketplaceOrderId+' di Fashion OS dan kembalikan '+qty+' pcs ke inventaris?\nPastikan pesanan sudah batal di marketplace dan belum diserahkan ke kurir. Untuk paket yang kembali gunakan Penanganan Pesanan.'))return;
+    cancelling.value=tx.id;cancelError.value='';resolutionMessage.value='';
+    try{
+        const token=await user.getIdToken();
+        const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action:'cancel_before_shipping',transactionId:tx.id,orderId:String(tx.marketplaceOrderId),channelId:String(tx.channelId||''),confirmUnshipped:true})});
+        const result=await response.json();
+        if(!response.ok)throw Error(result.message||'Pembatalan gagal.');
+        if(uid!==props.userId)return;
+        markSharedDirty('sales','products');
+        pendingTransactions.value=pendingTransactions.value.filter(row=>row.id!==tx.id);
+        settlementRows.value=[];
+        emit('cancelled',{...result,transaction:{...tx,...result.transaction,tanggal:tx.tanggal}});
+        resolutionMessage.value=result.alreadyCancelled?'Pesanan sudah dibatalkan. Stok tidak ditambah lagi.':'Pesanan '+tx.marketplaceOrderId+' dibatalkan. '+result.restoredQty+' pcs kembali ke inventaris.';
+        await loadPendingTransactions();
+    }catch(e){cancelError.value=e.message;}
+    finally{cancelling.value='';}
+}
 const selectedMarketplaceId=ref('');
 const payoutPeriodStart=ref(localDateKey(new Date())),payoutPeriodEnd=ref(localDateKey(new Date()));
 const settlementFile=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
@@ -96,7 +127,7 @@ watch([payoutPeriodStart,payoutPeriodEnd],()=>{settlementRows.value=[];settlemen
 async function readSettlement(event){
  const file=event.target.files?.[0];event.target.value='';if(!file||settlementBusy.value)return;
  settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';settlementBusy.value=true;
- try{if(file.size>30*1024*1024)throw Error('Ukuran file maksimal 30 MB.');const market=props.marketplaces.find(m=>String(m.id)===String(selectedMarketplaceId.value));const book=XLSX.read(await file.arrayBuffer(),{type:'array'});const result=parseOrderPayoutWorkbook(book,XLSX,market?.name);if(result.orders.length>400)throw Error('Maksimal 400 pesanan per file. Gunakan periode lebih pendek yang tidak tumpang tindih.');settlementFile.value=file.name;settlementData.value=result;}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+ try{if(file.size>30*1024*1024)throw Error('Ukuran file maksimal 30 MB.');const market=stores.value.find(m=>String(m.id)===String(selectedMarketplaceId.value));const book=XLSX.read(await file.arrayBuffer(),{type:'array'});const result=parseOrderPayoutWorkbook(book,XLSX,market?.name);if(result.platform!==props.platform)throw Error('File tidak sesuai dengan halaman marketplace.');if(result.orders.length>400)throw Error('Maksimal 400 pesanan per file. Gunakan periode lebih pendek yang tidak tumpang tindih.');settlementFile.value=file.name;settlementData.value=result;}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
 }
 async function settlementRequest(action){
  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
@@ -150,7 +181,7 @@ function transactionHpp(tx) {
     return Number(tx.totalHpp) || (tx.items || []).reduce((sum, item) => sum + (Number(item.hpp) || 0) * (Number(item.qty) || 0), 0);
 }
 function applyPendingSnapshot(all) {
-    pendingTransactions.value=all.filter(tx=>!isReturnedOrder(tx)&&['','belumcair','waiting'].includes(norm(tx.statusPencairan))).sort((a,b)=>(pendingDateKey(a)||'').localeCompare(pendingDateKey(b)||''));
+    pendingTransactions.value=all.filter(tx=>matchesPlatform(tx)&&!isReturnedOrder(tx)&&['','belumcair','waiting'].includes(norm(tx.statusPencairan))).sort((a,b)=>(pendingDateKey(a)||'').localeCompare(pendingDateKey(b)||''));
     if(!selectedPendingTransactions.value.length){const first=pendingTransactions.value.map(pendingDateKey).find(key=>key.startsWith(calendarMonth.value));if(first)selectedPendingDay.value=first;}
 }
 let pendingGeneration=0;
