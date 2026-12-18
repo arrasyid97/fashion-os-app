@@ -147,7 +147,7 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
         if(sheet.standard&&(!createdAt||createdAt!==order.createdAt))order.issues.push('Tanggal pesanan kosong, tidak valid atau berbeda untuk ID yang sama (baris '+rowNumber+'). Gunakan YYYY-MM-DD.');
         const cancelled = dispatchText(cell(row, 'cancelled'));
         if ((cancelled && !/^(0|-|--|none|null|n\/a)$/i.test(cancelled)) || /batal|cancel|refund|retur|return/.test(dispatchKey(status))) order.excludedReason = 'Pesanan dibatalkan atau memiliki pembatalan/retur.';
-        else if (!SHIPPABLE.has(dispatchKey(status))) order.excludedReason = 'Status sumber belum siap dikirim: ' + status;
+        else if (!SHIPPABLE.has(dispatchKey(status)) && !(platform === 'shopee' && ['sedangdikirim', 'telahdikirim'].includes(dispatchKey(status)))) order.excludedReason = 'Status sumber belum siap dikirim: ' + status;
         for (const [field, list] of [['tracking', 'trackingNumbers'], ['package', 'packageIds']]) {
             const value = dispatchText(cell(row, field));
             if (value && !order[list].includes(value)) order[list].push(value);
