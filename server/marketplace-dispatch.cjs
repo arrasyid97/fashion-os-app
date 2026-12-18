@@ -1,3 +1,4 @@
+const { reportOrderState } = require('./reporting-core.cjs');
 const { createHash } = require('node:crypto');
 const { dayKey } = require('./shopee-ads.cjs');
 const text = value => String(value ?? '').trim();
@@ -187,7 +188,7 @@ async function inspectDispatchOrders({ db, userId, input }) {
         const snap = await db.collection('transactions').where('userId', '==', userId).where('marketplaceOrderId', 'in', lookup.slice(offset, offset + 30)).get();
         snap.docs.forEach(doc => existing.push({...doc.data(),version:cancellationVersion(doc),id:doc.id}));
     }
-    const alreadyRecorded = [];
+    const alreadyRecorded = [], inTransit = [];
     const uncertain = [];
     orderIds.forEach(orderId => {
         const sameId = existing.filter(record => key(record.marketplaceOrderId) === key(orderId));
@@ -195,9 +196,15 @@ async function inspectDispatchOrders({ db, userId, input }) {
         if(matching.length===1 && reopenable(matching[0],platform,channelId) && !sameId.some(t=>!platformOf(t.platform||t.channel)&&String(t.channelId)!==channelId)){
             reopenableOrders.push({orderId,version:matching[0].version});
         } else if (matching.some(record => record.stockDeductionApplied === false)) uncertain.push({ orderId, message: 'Riwayat pesanan ini ada, tetapi pengurangan stok belum pasti. Periksa Riwayat Transaksi.' });
-        else if (matching.length) alreadyRecorded.push(orderId);
+        else if (matching.length) {
+            alreadyRecorded.push(orderId);
+            const tx=matching[0];
+            if(matching.length===1 && String(tx.channelId)===channelId &&
+                ['','belumcair','waiting'].includes(key(tx.statusPencairan)) &&
+                reportOrderState(tx)==='pending') inTransit.push(orderId);
+        }
         else if (sameId.some(record => !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId)) uncertain.push({ orderId, message: 'ID ada pada transaksi lama yang marketplace-nya belum jelas.' });
     });
-    return { alreadyRecorded, uncertain, reopenableOrders };
+    return { alreadyRecorded, uncertain, reopenableOrders, inTransit };
 }
 module.exports.inspectDispatchOrders = inspectDispatchOrders;
