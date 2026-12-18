@@ -3,36 +3,45 @@
         <header class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <p class="text-xs font-bold uppercase tracking-wide" :class="brandText">Pesanan marketplace</p>
             <h1 class="mt-2 text-2xl font-bold text-slate-900">Impor Pesanan Terkirim {{ platformName }}</h1>
-            <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Unggah ekspor <b>Perlu dikirim</b>, tandai pesanan yang belum berangkat, lalu konfirmasi sisanya. Stok Inventaris baru berkurang setelah Anda mengonfirmasi pengiriman.</p>
-            <ol class="mt-4 grid gap-2 text-sm sm:grid-cols-3"><li class="rounded-lg bg-slate-50 p-3"><b>1. Upload file</b><p class="mt-1 text-xs text-slate-500">Pesanan baru otomatis Siap kirim; stok tetap.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>2. Tunda yang belum dikirim</b><p class="mt-1 text-xs text-slate-500">Ubah pilihan Siap kirim menjadi Ditunda, atau cari dari tiga karakter terakhir ID.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>3. Konfirmasi pengiriman</b><p class="mt-1 text-xs text-slate-500">Pesanan Siap kirim diproses; yang Ditunda hanya ada di halaman ini.</p></li></ol>
+            <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Tempel pesanan dari Google Sheets, tandai pesanan yang belum berangkat, lalu konfirmasi sisanya. Stok Inventaris baru berkurang setelah Anda mengonfirmasi pengiriman.</p>
+            <ol class="mt-4 grid gap-2 text-sm sm:grid-cols-3"><li class="rounded-lg bg-slate-50 p-3"><b>1. Tempel tabel</b><p class="mt-1 text-xs text-slate-500">Pesanan baru otomatis Siap kirim; stok tetap.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>2. Tunda yang belum dikirim</b><p class="mt-1 text-xs text-slate-500">Ubah pilihan Siap kirim menjadi Ditunda, atau cari dari tiga karakter terakhir ID.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>3. Konfirmasi pengiriman</b><p class="mt-1 text-xs text-slate-500">Pesanan Siap kirim diproses; yang Ditunda hanya ada di halaman ini.</p></li></ol>
         </header>
         <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div class="grid items-start gap-4 md:grid-cols-3">
+            <div class="grid items-start gap-4 md:grid-cols-2">
                 <label class="text-sm font-semibold text-slate-700">Toko {{ platformName }}
                     <select v-model="channelId" :disabled="Boolean(rawOrders.length) || busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5 disabled:bg-slate-50"><option value="" disabled>Pilih toko {{ platformName }}</option><option v-for="channel in channels" :key="channel.id" :value="String(channel.id)">{{ channel.name }}</option></select>
                     <span v-if="!channels.length" class="mt-1 block text-xs text-amber-700">Tambahkan marketplace {{ platformName }} di Pengaturan terlebih dahulu.</span>
                 </label>
-                <label class="text-sm font-semibold text-slate-700">Tanggal pesanan (template 5 kolom)
-                    <input type="date" v-model="importDate" :max="today()" :disabled="busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5">
-                    <span class="mt-1 block text-xs font-normal text-slate-500">Pilih tanggal asli pesanan sebelum unggah. Satu file untuk satu tanggal. Format ekspor asli tetap memakai tanggal dari file.</span>
-                </label>
-                <label class="text-sm font-semibold text-slate-700">File ekspor {{ platformName }}
-                    <input ref="fileInput" type="file" accept=".xlsx,.xls,.csv" :disabled="!channelId || busy || loadingFile || checking" @change="handleFile" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm disabled:bg-slate-50">
-                    <span class="mt-1 block text-xs font-normal text-slate-500">Template: No Pesanan, SKU, Warna, Ukuran, Qty. File ekspor asli juga didukung.</span>
+                <label class="text-sm font-semibold text-slate-700">Tanggal pesanan {{platform==='shopee'?'(opsional)':''}}
+                    <input type="date" v-model="importDate" @change="resetQueue" :max="today()" :disabled="busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5">
+                    <span class="mt-1 block text-xs font-normal text-slate-500">{{platform==='shopee'?'Kosongkan untuk memperkirakan tanggal dari 6 angka awal nomor Shopee. Periksa tanggal di tabel. Jika diisi, satu tanggal berlaku untuk semua baris lima kolom.':'Pilih tanggal untuk tabel lima kolom.'}}</span>
                 </label>
             </div>
-            <p class="mt-2 text-xs text-slate-600">Template lima kolom memakai harga jual dari Harga &amp; HPP sesuai toko, bukan harga diskon aktual marketplace. Pastikan hanya pesanan yang perlu dikirim disalin; pesanan batal jangan dimasukkan. Resi tidak tersedia dari template, gunakan nomor pesanan untuk pencarian.</p>
-            <label v-if="sheetChoices.length > 1" class="mt-3 block text-sm text-slate-700">Tab data<select v-model="selectedSheet" @change="changeSheet" :disabled="busy || checking || loadingFile" class="ml-2 rounded-lg border p-2"><option v-for="sheet in sheetChoices" :key="sheet.name" :value="sheet.name">{{ sheet.name }}</option></select></label>
-            <div class="mt-3 flex flex-wrap items-center justify-between gap-3"><p class="break-all text-xs text-slate-500">{{ fileName ? 'File terakhir: ' + fileName : 'Unggah file ekspor untuk memulai.' }}</p><button @click="clearDraft" :disabled="busy || loadingFile || checking" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Muat ulang / kosongkan daftar</button></div>
-<p class="mt-2 text-xs text-slate-500">File atau tab baru menggantikan seluruh antrean. Tanda Ditunda dan pencocokan manual akan hilang saat mengganti file, mengosongkan daftar, atau memuat ulang halaman.</p>
+            <label class="mt-4 block text-sm font-semibold">Tempel pesanan dari Google Sheets
+                <textarea v-model="pasteText" @input="resetQueue" :disabled="busy||loadingFile||checking" rows="6" spellcheck="false" wrap="off" placeholder="No Pesanan     SKU     Warna     Ukuran     Qty" class="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-sm font-normal focus:border-indigo-500"></textarea>
+            </label>
+            <p class="mt-1 text-xs text-slate-600">Salin tabel beserta judul kolom lalu tekan Ctrl+V. Baris kosong diabaikan. Untuk lima kolom, harga mengikuti Harga &amp; HPP toko. Periksa kembali pesanan yang ditunda setiap kali mengganti teks.</p>
+            <div class="mt-3 flex flex-wrap gap-3">
+                <button type="button" @click="readPaste" :disabled="!pasteText.trim()||!channelId||busy||loadingFile||checking" class="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">{{loadingFile||checking?'Memeriksa…':'Baca pesanan'}}</button>
+                <button type="button" @click="clearDraft" :disabled="busy||loadingFile||checking" class="rounded-lg border px-4 py-2 text-sm font-semibold">Kosongkan daftar</button>
+            </div>
+            <div v-if="missingSizes.length" class="mt-3 rounded-lg bg-amber-50 p-3 text-sm">
+                <strong>Lengkapi ukuran yang kosong lalu klik Baca pesanan lagi</strong>
+                <label v-for="r in missingSizes" :key="r.index" class="mt-2 flex flex-wrap items-center gap-2">{{r.label}}<input v-model="sizeFixes[r.index]" class="w-28 rounded border p-2" placeholder="Ukuran"></label>
+            </div>
             <p v-if="fileError" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ fileError }}</p>
             <p v-if="storageError" role="alert" class="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{{ storageError }}</p>
-            <p v-if="warnings.length" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ warnings.join(' ') }} Konfirmasi dikunci sampai file diperbaiki.</p>
+            <details v-if="idOnlyRows.length" class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                <summary class="cursor-pointer font-semibold">{{ idOnlyRows.length }} baris hanya berisi nomor pesanan dan dilewati. Lihat rincian</summary>
+                <p class="mt-2">Baris ini tidak masuk hitungan pesanan atau stok. Jika ingin memprosesnya, lengkapi data barang di tabel lalu tempel ulang.</p>
+                <ul class="mt-2 max-h-40 overflow-auto"><li v-for="row in idOnlyRows" :key="row.rowNumber">Baris {{ row.rowNumber }} · {{ row.orderId }}</li></ul>
+            </details>
+            <p v-if="warnings.length" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ warnings.join(' ') }} Konfirmasi dikunci sampai tabel diperbaiki.</p>
             <p v-if="error" role="alert" class="mt-3 whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ error }}</p><p v-if="message" role="status" aria-live="polite" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</p>
         </section>
         <template v-if="rawOrders.length || completedHere.length">
             <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Total dalam file</p><p class="mt-1 text-xl font-bold">{{ orders.length }} pesanan</p><p class="mt-1 text-xs text-slate-500">{{ totalQty }} pcs</p></article>
+                <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Total dalam tabel</p><p class="mt-1 text-xl font-bold">{{ orders.length }} pesanan</p><p class="mt-1 text-xs text-slate-500">{{ totalQty }} pcs</p></article>
                 <article class="rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p class="text-xs text-emerald-700">Akan dikonfirmasi</p><p class="mt-1 text-xl font-bold text-emerald-900">{{ candidates.length }} pesanan</p><p class="mt-1 text-xs text-emerald-700">{{ candidateQty }} pcs</p></article>
                 <article class="rounded-xl border border-amber-200 bg-amber-50 p-4"><p class="text-xs text-amber-700">Ditunda</p><p class="mt-1 text-xl font-bold text-amber-900">{{ deferredCount }} pesanan</p><p class="mt-1 text-xs text-amber-700">Stok belum dikurangi</p></article>
                 <article class="rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p class="text-xs text-indigo-700">Sudah tercatat</p><p class="mt-1 text-xl font-bold text-indigo-900">{{ completedHere.length }} pesanan</p><div class="mt-1 text-xs text-indigo-700"><p>{{ inTransit.size }} sedang dalam pengiriman</p><details v-if="completedHere.length"><summary class="cursor-pointer">Lihat nomor pesanan</summary><ul class="max-h-40 overflow-auto"><li v-for="id in completedHere" :key="id">{{ id }}</li></ul></details></div></article>
@@ -83,12 +92,12 @@
                 <div class="flex items-center justify-between gap-3 border-t p-3 text-xs text-slate-500"><span>{{ filteredOrders.length }} pesanan · halaman {{ page }} / {{ pageCount }}</span><div class="flex gap-2"><button @click="page--" :disabled="page <= 1" class="rounded border px-3 py-1 disabled:opacity-40">Sebelumnya</button><button @click="page++" :disabled="page >= pageCount" class="rounded border px-3 py-1 disabled:opacity-40">Berikutnya</button></div></div>
             </section>
             <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <p v-if="candidates.some(o=>o.simple&&(!o.createdAt||o.createdAt>shipDate||o.createdAt>today()))" class="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">Tanggal pengiriman tidak boleh sebelum tanggal pesanan template. Periksa tanggal pengiriman atau unggah ulang file dengan tanggal pesanan yang benar.</p>
+                <p v-if="candidates.some(o=>o.simple&&(!o.createdAt||o.createdAt>shipDate||o.createdAt>today()))" class="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">Tanggal pengiriman tidak boleh sebelum tanggal pesanan template. Periksa tanggal pengiriman atau tempel ulang tabel dengan tanggal pesanan yang benar.</p>
                 <p v-if="candidateProblems" class="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ candidateProblems }} pesanan masih perlu diperiksa. Cocokkan produknya atau tandai Ditunda agar pesanan lain bisa dikonfirmasi.</p>
                 <div v-if="shortages.length" class="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><b>Stok akan tercatat minus:</b><p v-for="item in shortages.slice(0, 10)" :key="item.id" class="mt-1 text-xs">{{ item.name }} · {{ item.color }} · {{ item.size }}: stok {{ item.stock }}, dikurangi {{ item.qty }} pcs → sisa {{ item.stock - item.qty }} pcs.</p><p class="mt-2 text-xs">Konfirmasi tetap bisa dilanjutkan. Stok Inventaris akan mengikuti hasil pengurangan, termasuk nilai minus.</p></div>
                 <div class="flex flex-wrap items-end justify-between gap-4"><label class="text-sm font-semibold text-slate-700">Tanggal pengiriman<input type="date" v-model="shipDate" :disabled="busy" required class="mt-1 block rounded-lg border border-slate-300 p-2.5"></label><div class="text-right"><p class="text-sm font-semibold text-slate-800">{{ candidates.length }} pesanan · {{ candidateQty }} pcs akan dikirim</p><p class="mt-1 text-xs text-slate-500">{{ deferredCount }} pesanan ditunda tidak mengurangi stok.</p><button @click="confirmOrders" :disabled="!canConfirm" class="mt-3 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300">{{ busy ? 'Memproses… ' + completedThisRun : 'Konfirmasi dikirim & kurangi stok' }}</button></div></div>
                 <p v-if="checking" class="mt-3 text-xs text-slate-500">Memeriksa pesanan yang sudah pernah tercatat…</p><p v-if="!subscriptionActive" class="mt-3 text-sm text-amber-800">Langganan belum aktif untuk konfirmasi pengiriman.</p>
-                <p class="mt-4 text-xs text-slate-500">Upload tidak mengubah stok. Setiap pesanan diperiksa ulang agar konfirmasi atau upload berulang tidak mengurangi stok dua kali.</p>
+                <p class="mt-4 text-xs text-slate-500">Menempel teks tidak mengubah stok. Setiap pesanan diperiksa ulang agar konfirmasi atau tempel berulang tidak mengurangi stok dua kali.</p>
             </section>
         </template>
     </div>
@@ -97,18 +106,18 @@
 <script setup>
 /* global defineProps, defineEmits */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import * as XLSX from 'xlsx';
+
 import { getDoc, doc } from 'firebase/firestore';
 import { auth, db } from '../firebase.js';
-import { dispatchKey, dispatchPlatform, dispatchProductInfo, findDispatchSheets, parseDispatchSheet, resolveDispatchOrders, searchDispatchOrders, dispatchStockNeeds, dispatchModelGroups } from '../marketplace-dispatch.js';
+import { dispatchKey, dispatchPlatform, dispatchProductInfo, pastedDispatchSheet, parseDispatchSheet, resolveDispatchOrders, searchDispatchOrders, dispatchStockNeeds, dispatchModelGroups } from '../marketplace-dispatch.js';
 const props = defineProps({ platform: { type: String, required: true }, products: { type: Array, default: () => [] }, marketplaces: { type: Array, default: () => [] }, userId: { type: String, default: '' }, subscriptionActive: { type: Boolean, default: true } });
 const emit = defineEmits(['completed', 'refresh-products']);
 const platformName = computed(() => props.platform === 'shopee' ? 'Shopee' : 'TikTok');
 const brandText = computed(() => props.platform === 'shopee' ? 'text-orange-600' : 'text-slate-800');
 const channels = computed(() => props.marketplaces.filter(channel => dispatchPlatform(channel.name) === props.platform));
-const channelId = ref(''); const fileInput = ref(null); const fileName = ref(''); const fileError = ref(''); const warnings = ref([]); const storageError = ref('');
+const channelId = ref(''); const pasteText=ref(''),missingSizes=ref([]),sizeFixes=ref({}); const fileName = ref(''); const fileError = ref(''); const warnings = ref([]); const idOnlyRows=ref([]); const storageError = ref('');
 const rawOrders = ref([]); const deferred = ref([]); const confirmed = ref([]); const completedHere = ref([]); const overrides = ref({}); const models = ref([]); const serverErrors = ref({});
-const sheetChoices = ref([]); const selectedSheet = ref(''); const search = ref(''); const searchInput = ref(null); const searchMessage = ref(''); const suggestionIndex = ref(-1);
+ const search = ref(''); const searchInput = ref(null); const searchMessage = ref(''); const suggestionIndex = ref(-1);
 const mappingKey = ref(''); const mappingSearch = ref(''); const view = ref('all'); const page = ref(1); const busy = ref(false); const loadingFile = ref(false); const checking = ref(false); const completedThisRun = ref(0); const error = ref(''); const message = ref('');
 const today = () => { const date = new Date(); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0'); };
 const shipDate = ref(today()); const importDate=ref(''); const verified=ref(false); const reopenVersions=ref(new Map()); let queueRevision = 0; let checkVersion = 0;
@@ -144,16 +153,17 @@ const mappingOptions = computed(() => props.products.map(product => dispatchProd
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
 function resetQueue() {
+    sizeFixes.value={}; missingSizes.value=[];
     queueRevision++; checkVersion++; checking.value=false; verified.value=false; inTransit.value=new Set(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map();
     rawOrders.value=[]; deferred.value=[]; confirmed.value=[]; completedHere.value=[]; overrides.value={};
-    completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; error.value=''; message.value=''; fileError.value='';
+    completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; idOnlyRows.value=[]; error.value=''; message.value=''; fileError.value='';
     search.value=''; searchMessage.value=''; suggestionIndex.value=-1; mappingKey.value=''; mappingSearch.value='';
     modelFilter.value=''; view.value='all'; page.value=1;
 }
 function resetUpload() {
     resetQueue();
-    fileName.value=''; sheetChoices.value=[]; selectedSheet.value='';
-    if(fileInput.value)fileInput.value.value='';
+    fileName.value=''; pasteText.value='';
+    
     try { localStorage.removeItem(storageKey.value); storageError.value=''; }
     catch (_) { storageError.value='Draf lama di perangkat tidak dapat dihapus. Aplikasi tetap mengabaikannya.'; }
 }
@@ -204,31 +214,33 @@ async function checkExisting() {
 onMounted(() => { initializeUpload(); loadModels(); checkExisting(); });
 watch(() => props.userId, () => { initializeUpload(); loadModels(); checkExisting(); });
 watch(channels, () => { if (!channelId.value && !rawOrders.value.length) { initializeUpload(); loadModels(); checkExisting(); } });
-async function handleFile(event) {
-    const file = event.target.files?.[0]; event.target.value = ''; if (!file || busy.value || loadingFile.value || checking.value) return;
-    resetUpload();
-    const uid = props.userId; loadingFile.value = true;
-    try {
-        if (file.size > 30 * 1024 * 1024) throw new Error('Ukuran file maksimal 30 MB.');
-        const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
-        if (uid !== props.userId) return;
-        const choices = findDispatchSheets(workbook, XLSX, props.platform);
-        sheetChoices.value = choices; selectedSheet.value = choices[0].name; fileName.value = file.name;
-        const parsed = applySheet(); if (parsed) { await checkExisting(); if (uid === props.userId) describeUpload(parsed); }
-    } catch (issue) { if (uid === props.userId) fileError.value = issue.message || 'File tidak dapat dibaca.'; }
-    finally { loadingFile.value = false; }
+async function readPaste(){
+    if(busy.value||loadingFile.value||checking.value||!channelId.value)return;
+    const fixes={...sizeFixes.value},uid=props.userId;
+    resetQueue();loadingFile.value=true;
+    try{
+        const sheet=pastedDispatchSheet(pasteText.value,props.platform);
+        if(sheet.simple){
+            const c=sheet.columns;
+            for(let i=sheet.headerIndex+1;i<sheet.table.length;i++){
+                const row=sheet.table[i];
+                if(row[c.orderId]&&row[c.sku]&&!row[c.size]){
+                    if(fixes[i]?.trim())row[c.size]=fixes[i].trim();
+                    else missingSizes.value.push({index:i,label:[row[c.orderId],row[c.sku],row[c.color]].join(' · ')});
+                }
+            }
+            sizeFixes.value=fixes;
+            if(missingSizes.value.length)return;
+        }
+        const parsed=parseDispatchSheet(sheet,props.platform,importDate.value);
+        idOnlyRows.value=parsed.idOnlyRows||[];
+        if(!parsed.orders.length)throw Error('Tidak ada baris barang yang dapat dibaca.');
+        fileName.value='Google Sheets';rawOrders.value=parsed.orders;warnings.value=parsed.warnings;
+        await checkExisting();if(uid===props.userId)describeUpload(parsed);
+    }catch(e){if(uid===props.userId)fileError.value=e.message;}
+    finally{loadingFile.value=false;}
 }
-function applySheet() {
-    resetQueue();
-    const selected = sheetChoices.value.find(sheet => sheet.name === selectedSheet.value); if (!selected) return;
-    if(selected.simple&&(!importDate.value||importDate.value>today()))throw Error('Pilih tanggal asli pesanan sebelum mengimpor template lima kolom.');
-    const parsed = parseDispatchSheet(selected, props.platform, importDate.value); if (!parsed.orders.length) { fileError.value = 'Tidak ada pesanan yang dapat dibaca pada tab ini.'; return; }
-    rawOrders.value=parsed.orders; warnings.value=parsed.warnings;
-
-    return parsed;
-}
-function describeUpload(parsed) { if(!verified.value){message.value='';return;} message.value = parsed.orders.length + ' pesanan / ' + parsed.qty + ' pcs terbaca dari file. ' + completedHere.value.length + ' pesanan sudah tercatat, termasuk ' + inTransit.value.size + ' dalam pengiriman. ' + candidates.value.length + ' pesanan dipilih untuk konfirmasi. Stok belum berubah.'; }
-async function changeSheet() { fileError.value = ''; try{const parsed = applySheet(); if (parsed) { await checkExisting(); describeUpload(parsed); }}catch(issue){fileError.value=issue.message||'Tab tidak dapat dibaca.';} }
+function describeUpload(parsed) { if(!verified.value){message.value='';return;} message.value = parsed.orders.length + ' pesanan / ' + parsed.qty + ' pcs terbaca dari tabel. ' + completedHere.value.length + ' pesanan sudah tercatat, termasuk ' + inTransit.value.size + ' dalam pengiriman. ' + candidates.value.length + ' pesanan dipilih untuk konfirmasi. Stok belum berubah.'; }
 function deferOrder(order) { if (busy.value || loadingFile.value || checking.value || isConfirmed(order) || order.excludedReason) return; deferred.value = [...new Set([...deferred.value, order.key])]; search.value = ''; searchMessage.value = ''; nextTick(() => searchInput.value?.focus()); }
 function restoreOrder(order) { if (!busy.value && !loadingFile.value && !checking.value) deferred.value = deferred.value.filter(key => key !== order.key); }
 function setShippingStatus(order, status) { if (status === 'deferred') deferOrder(order); else if (status === 'ready') restoreOrder(order); }
@@ -246,7 +258,7 @@ function clearDraft() {
 async function confirmOrders() {
     if (!canConfirm.value) return;
     const reopening=candidates.value.filter(o=>reopenVersions.value.has(o.key));
-    if(reopening.length&&!window.confirm('Impor ulang '+reopening.length+' pesanan yang pernah dibatalkan ('+reopening.reduce((n,o)=>n+o.qty,0)+' pcs) bersama pesanan siap kirim lainnya? Pastikan pesanan ini benar-benar jadi dikirim. Stok akan dipotong sesuai file.'))return;
+    if(reopening.length&&!window.confirm('Impor ulang '+reopening.length+' pesanan yang pernah dibatalkan ('+reopening.reduce((n,o)=>n+o.qty,0)+' pcs) bersama pesanan siap kirim lainnya? Pastikan pesanan ini benar-benar jadi dikirim. Stok akan dipotong sesuai tabel.'))return;
     const uid = props.userId; const selected = [...candidates.value]; busy.value = true; error.value = ''; message.value = ''; completedThisRun.value = 0;
     const batchId = 'DISPATCH-' + Date.now(); let duplicates = 0;
     try {

@@ -100,10 +100,35 @@ export function dispatchUnitPrice(value) {
     const normalized=/^\d{1,3}(?:\.\d{3})+$/.test(raw)?raw.replace(/\./g,''):/^\d{1,3}(?:,\d{3})+$/.test(raw)?raw.replace(/,/g,''):raw;
     return /^\d+$/.test(normalized)&&Number.isSafeInteger(Number(normalized))?Number(normalized):null;
 }
+export function pastedDispatchSheet(source,platform){
+    const lines=source.replace(/\r\n?/g,'\n').split('\n');
+    const table=[];
+    const markdown=lines.find(x=>x.trim())?.trim().startsWith('|')&&!source.includes('\t');
+    for(const line of lines){
+        if(!line.trim())continue;
+        const row=markdown?line.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim().replace(/^\*\*(.*?)\*\*$/,'$1')):line.split('\t').map(v=>v.trim());
+        while(row.length&&!row[row.length-1])row.pop();
+        if(!row.length||markdown&&row.every(v=>/^:?-+:?$/.test(v)))continue;
+        table.push(row);
+    }
+    if(!table.length)throw Error('Tempel tabel pesanan terlebih dahulu.');
+    const h=table[0].map(dispatchKey);
+    if(h.length===5&&h[0]==='nopesanan'&&h[1]==='sku'&&h[2]==='warna'&&!h[3]&&h[4]==='qty')table[0][3]='Ukuran';
+    if(/^\d{6}[a-z0-9_-]+$/i.test(table[0][0])&&table[0].length===5)table.unshift(['No Pesanan','SKU','Warna','Ukuran','Qty']);
+    const sheet=findDispatchSheets({SheetNames:['Pesanan'],Sheets:{Pesanan:table}},{utils:{sheet_to_json:rows=>rows}},platform)[0];
+    if(sheet.simple&&table.slice(sheet.headerIndex+1).some(row=>row.length>5))throw Error('Salin hanya lima kolom dari No Pesanan sampai Qty.');
+    return sheet;
+}
 export function parseDispatchSheet(sheet, platform, importDate='') {
+    const idOnlyRows=[];
+    function onlyOrderId(row,rowNumber,orderId){
+        if(!orderId||row.some((v,i)=>i!==sheet.columns.orderId&&dispatchText(v)))return false;
+        idOnlyRows.push({rowNumber,orderId});
+        return true;
+    }
     if(sheet.simple){
         const date=dispatchOrderDate(importDate);
-        if(!date)throw Error('Pilih tanggal pesanan terlebih dahulu.');
+        if(!date&&platform!=='shopee')throw Error('Pilih tanggal pesanan terlebih dahulu.');
         const grouped=new Map(),warnings=[];
         const cell=(r,k)=>r[sheet.columns[k]];
         sheet.table.slice(sheet.headerIndex+1).forEach((r,i)=>{
@@ -111,8 +136,11 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
             const rowNumber=sheet.headerIndex+i+2;
             const id=cell(r,'orderId'),orderId=dispatchText(id),sku=dispatchText(cell(r,'sku')),color=dispatchText(cell(r,'color')),size=dispatchText(cell(r,'size')),q=dispatchText(cell(r,'qty')),qty=/^[0-9]+$/.test(q)?Number(q):0;
             if(!/^[a-z0-9_-]{1,120}$/i.test(orderId)||typeof id==='number'&&(!Number.isSafeInteger(id)||Math.abs(id)>=1e15)){warnings.push('Baris '+rowNumber+': nomor pesanan tidak valid. Simpan nomor panjang sebagai teks.');return;}
+            if(onlyOrderId(r,rowNumber,orderId))return;
+            const rowDate=date||(/^\d{6}/.test(orderId)&&dispatchOrderDate('20'+orderId.slice(0,2)+'-'+orderId.slice(2,4)+'-'+orderId.slice(4,6)));
+            if(!rowDate)throw Error('Pilih tanggal pesanan untuk nomor '+orderId+'.');
             const key=dispatchKey(orderId);
-            if(!grouped.has(key))grouped.set(key,{key,orderId,platform,status:'Perlu dikirim (template)',trackingNumbers:[],packageIds:[],items:[],issues:[],excludedReason:'',createdAt:date,simple:true});
+            if(!grouped.has(key))grouped.set(key,{key,orderId,platform,status:'Perlu dikirim (template)',trackingNumbers:[],packageIds:[],items:[],issues:[],excludedReason:'',createdAt:rowDate,simple:true});
             const order=grouped.get(key),variation=color+', '+size;
             const identity=JSON.stringify([dispatchKey(sku),dispatchColor(color),dispatchSize(size)]);
             const occurrence=order.items.filter(x=>x.identity===identity).length,issues=[];
@@ -122,7 +150,7 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
             order.items.push({key:identity+':'+occurrence,identity,rowNumber,sellerSku:sku,platformSkuId:'',platformProductId:'',name:'',variation,color,size,qty:Number.isSafeInteger(qty)&&qty>0?qty:0,unitPrice:null,lineRevenue:null,issues});
         });
         const orders=[...grouped.values()];
-        return {orders,warnings,descriptionsSkipped:0,sourceRows:orders.reduce((s,o)=>s+o.items.length,0),qty:orders.reduce((s,o)=>s+o.items.reduce((n,i)=>n+i.qty,0),0)};
+        return {orders,warnings,idOnlyRows,descriptionsSkipped:0,sourceRows:orders.reduce((s,o)=>s+o.items.length,0),qty:orders.reduce((s,o)=>s+o.items.reduce((n,i)=>n+i.qty,0),0)};
     }
     const grouped = new Map();
     const warnings = [];
@@ -140,6 +168,7 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
         if (!orderId || (typeof rawId === 'number' && !Number.isSafeInteger(rawId))) {
             warnings.push('Baris ' + rowNumber + ': ID pesanan kosong atau tersimpan sebagai angka yang kehilangan ketelitian.'); return;
         }
+        if(onlyOrderId(row,rowNumber,orderId))return;
         const orderKey = dispatchKey(orderId);
         if (!grouped.has(orderKey)) grouped.set(orderKey, { key: orderKey, orderId, platform, status, trackingNumbers: [], packageIds: [], items: [], issues: [], excludedReason: '', createdAt: dispatchOrderDate(cell(row, 'created'))||(!sheet.standard?dispatchText(cell(row,'created')):'') });
         const order = grouped.get(orderKey);
@@ -178,7 +207,7 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
         order.items.push(item);
     });
     const orders = [...grouped.values()];
-    return { orders, warnings, descriptionsSkipped, sourceRows: orders.reduce((sum, order) => sum + order.items.length, 0), qty: orders.reduce((sum, order) => sum + order.items.reduce((n, item) => n + item.qty, 0), 0) };
+    return { orders, warnings, idOnlyRows, descriptionsSkipped, sourceRows: orders.reduce((sum, order) => sum + order.items.length, 0), qty: orders.reduce((sum, order) => sum + order.items.reduce((n, item) => n + item.qty, 0), 0) };
 }
 
 export function dispatchProductInfo(product, models = []) {
