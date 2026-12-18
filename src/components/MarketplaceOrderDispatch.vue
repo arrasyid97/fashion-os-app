@@ -4,7 +4,7 @@
             <p class="text-xs font-bold uppercase tracking-wide" :class="brandText">Pesanan marketplace</p>
             <h1 class="mt-2 text-2xl font-bold text-slate-900">Impor Pesanan Terkirim {{ platformName }}</h1>
             <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Unggah ekspor <b>Perlu dikirim</b>, tandai pesanan yang belum berangkat, lalu konfirmasi sisanya. Stok Inventaris baru berkurang setelah Anda mengonfirmasi pengiriman.</p>
-            <ol class="mt-4 grid gap-2 text-sm sm:grid-cols-3"><li class="rounded-lg bg-slate-50 p-3"><b>1. Upload file</b><p class="mt-1 text-xs text-slate-500">Pesanan baru otomatis Siap kirim; stok tetap.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>2. Tunda yang belum dikirim</b><p class="mt-1 text-xs text-slate-500">Ubah pilihan Siap kirim menjadi Ditunda, atau cari dari tiga karakter terakhir ID.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>3. Konfirmasi pengiriman</b><p class="mt-1 text-xs text-slate-500">Pesanan Siap kirim diproses; yang Ditunda tetap tersimpan.</p></li></ol>
+            <ol class="mt-4 grid gap-2 text-sm sm:grid-cols-3"><li class="rounded-lg bg-slate-50 p-3"><b>1. Upload file</b><p class="mt-1 text-xs text-slate-500">Pesanan baru otomatis Siap kirim; stok tetap.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>2. Tunda yang belum dikirim</b><p class="mt-1 text-xs text-slate-500">Ubah pilihan Siap kirim menjadi Ditunda, atau cari dari tiga karakter terakhir ID.</p></li><li class="rounded-lg bg-slate-50 p-3"><b>3. Konfirmasi pengiriman</b><p class="mt-1 text-xs text-slate-500">Pesanan Siap kirim diproses; yang Ditunda hanya ada di halaman ini.</p></li></ol>
         </header>
         <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div class="grid items-start gap-4 md:grid-cols-3">
@@ -24,18 +24,18 @@
             <p class="mt-2 text-xs text-slate-600">Template lima kolom memakai harga jual dari Harga &amp; HPP sesuai toko, bukan harga diskon aktual marketplace. Pastikan hanya pesanan yang perlu dikirim disalin; pesanan batal jangan dimasukkan. Resi tidak tersedia dari template, gunakan nomor pesanan untuk pencarian.</p>
             <label v-if="sheetChoices.length > 1" class="mt-3 block text-sm text-slate-700">Tab data<select v-model="selectedSheet" @change="changeSheet" :disabled="busy || checking || loadingFile" class="ml-2 rounded-lg border p-2"><option v-for="sheet in sheetChoices" :key="sheet.name" :value="sheet.name">{{ sheet.name }}</option></select></label>
             <div class="mt-3 flex flex-wrap items-center justify-between gap-3"><p class="break-all text-xs text-slate-500">{{ fileName ? 'File terakhir: ' + fileName : 'Unggah file ekspor untuk memulai.' }}</p><button @click="clearDraft" :disabled="busy || loadingFile || checking" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Muat ulang / kosongkan daftar</button></div>
-            <p class="mt-2 text-xs text-slate-500">Salah upload? Kosongkan daftar lalu unggah file pengganti. Status Ditunda tetap diingat saat ID yang sama diunggah lagi. Pesanan yang sudah dikirim otomatis dilewati.</p>
+<p class="mt-2 text-xs text-slate-500">File atau tab baru menggantikan seluruh antrean. Tanda Ditunda dan pencocokan manual akan hilang saat mengganti file, mengosongkan daftar, atau memuat ulang halaman.</p>
             <p v-if="fileError" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ fileError }}</p>
             <p v-if="storageError" role="alert" class="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{{ storageError }}</p>
             <p v-if="warnings.length" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ warnings.join(' ') }} Konfirmasi dikunci sampai file diperbaiki.</p>
             <p v-if="error" role="alert" class="mt-3 whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ error }}</p><p v-if="message" role="status" aria-live="polite" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</p>
         </section>
-        <template v-if="rawOrders.length">
+        <template v-if="rawOrders.length || completedHere.length">
             <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <article class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-xs text-slate-500">Terbaca di antrean</p><p class="mt-1 text-xl font-bold">{{ orders.length }} pesanan</p><p class="mt-1 text-xs text-slate-500">{{ totalQty }} pcs</p></article>
                 <article class="rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p class="text-xs text-emerald-700">Akan dikonfirmasi</p><p class="mt-1 text-xl font-bold text-emerald-900">{{ candidates.length }} pesanan</p><p class="mt-1 text-xs text-emerald-700">{{ candidateQty }} pcs</p></article>
                 <article class="rounded-xl border border-amber-200 bg-amber-50 p-4"><p class="text-xs text-amber-700">Ditunda</p><p class="mt-1 text-xl font-bold text-amber-900">{{ deferredCount }} pesanan</p><p class="mt-1 text-xs text-amber-700">Stok belum dikurangi</p></article>
-                <article class="rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p class="text-xs text-indigo-700">Sudah dikirim</p><p class="mt-1 text-xl font-bold text-indigo-900">{{ completedHere.length }} pesanan</p><p class="mt-1 text-xs text-indigo-700">Dikeluarkan dari antrean impor</p></article>
+                <article class="rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p class="text-xs text-indigo-700">Sudah tercatat</p><p class="mt-1 text-xl font-bold text-indigo-900">{{ completedHere.length }} pesanan</p><div class="mt-1 text-xs text-indigo-700"><details v-if="completedHere.length"><summary class="cursor-pointer">Lihat nomor pesanan</summary><ul class="max-h-40 overflow-auto"><li v-for="id in completedHere" :key="id">{{ id }}</li></ul></details></div></article>
             </section>
             <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h2 class="font-bold text-slate-800">Kelompok model siap dikirim</h2>
@@ -111,7 +111,7 @@ const rawOrders = ref([]); const deferred = ref([]); const confirmed = ref([]); 
 const sheetChoices = ref([]); const selectedSheet = ref(''); const search = ref(''); const searchInput = ref(null); const searchMessage = ref(''); const suggestionIndex = ref(-1);
 const mappingKey = ref(''); const mappingSearch = ref(''); const view = ref('all'); const page = ref(1); const busy = ref(false); const loadingFile = ref(false); const checking = ref(false); const completedThisRun = ref(0); const error = ref(''); const message = ref('');
 const today = () => { const date = new Date(); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0'); };
-const shipDate = ref(today()); const importDate=ref(''); let restoring = false; let queueRevision = 0; let checkVersion = 0;
+const shipDate = ref(today()); const importDate=ref(''); const verified=ref(false); let queueRevision = 0; let checkVersion = 0;
 const storageKey = computed(() => 'fashion-os-dispatch-v2:' + props.userId + ':' + props.platform);
 const tabs = [{ value: 'all', label: 'Semua' }, { value: 'ready', label: 'Siap kirim' }, { value: 'deferred', label: 'Ditunda' }, { value: 'review', label: 'Perlu diperiksa' }];
 const orders = computed(() => resolveDispatchOrders(rawOrders.value, props.products, models.value, overrides.value, channelId.value));
@@ -126,40 +126,39 @@ const totalQty = computed(() => orders.value.reduce((sum, order) => sum + order.
 const deferredCount = computed(() => orders.value.filter(order => isDeferred(order) && !isConfirmed(order) && !order.excludedReason).length);
 const shortages = computed(() => dispatchStockNeeds(candidates.value).filter(item => item.qty > item.stock));
 const suggestions = computed(() => searchDispatchOrders(orders.value, search.value));
-const canConfirm = computed(() => !busy.value && !checking.value && !loadingFile.value && !fileError.value && props.userId && props.subscriptionActive && channelId.value && shipDate.value && candidates.value.every(o=>!o.simple||o.createdAt&&o.createdAt<=shipDate.value&&o.createdAt<=today()) && candidates.value.length > 0 && !candidateProblems.value && !warnings.value.length);
+const canConfirm = computed(() => verified.value && !busy.value && !checking.value && !loadingFile.value && !fileError.value && props.userId && props.subscriptionActive && channelId.value && shipDate.value && candidates.value.every(o=>!o.simple||o.createdAt&&o.createdAt<=shipDate.value&&o.createdAt<=today()) && candidates.value.length > 0 && !candidateProblems.value && !warnings.value.length);
 const statusLabel = order => isConfirmed(order) ? 'Sudah tercatat' : order.excludedReason ? 'Tidak disertakan' : isDeferred(order) ? 'Ditunda' : order.issues.length || serverErrors.value[order.key] ? 'Perlu diperiksa' : 'Siap kirim';
 const filteredOrders = computed(() => orders.value.filter(order => (!modelFilter.value || order.items.some(item=>(item.product?.modelName||'Belum cocok')===modelFilter.value)) && (view.value === 'all' || (view.value === 'ready' ? !isDeferred(order) && !order.excludedReason : view.value === 'deferred' ? isDeferred(order) && !order.excludedReason : !isDeferred(order) && (order.issues.length || serverErrors.value[order.key])))));
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredOrders.value.length / 25))); const visibleOrders = computed(() => filteredOrders.value.slice((page.value - 1) * 25, page.value * 25));
 const mappingOptions = computed(() => props.products.map(product => dispatchProductInfo(product, models.value)).filter(product => !mappingSearch.value || dispatchKey([product.sku, product.modelName, product.color, product.size].join(' ')).includes(dispatchKey(mappingSearch.value))).slice(0, 200));
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
-function persistDraft() {
-    if (restoring || !props.userId) return;
-    try { localStorage.setItem(storageKey.value, JSON.stringify({ userId: props.userId, platform: props.platform, channelId: channelId.value, orders: rawOrders.value, deferred: deferred.value, confirmed: confirmed.value, completedHere: completedHere.value, overrides: overrides.value, fileName: fileName.value, warnings: warnings.value, savedOn: today(), shipDate: shipDate.value, importDate:importDate.value })); storageError.value = ''; }
-    catch (_) { storageError.value = 'Antrean belum tersimpan di perangkat. Jangan tutup halaman sebelum selesai atau simpan kembali file ekspor Anda.'; }
+function resetQueue() {
+    queueRevision++; checkVersion++; checking.value=false; verified.value=false;
+    rawOrders.value=[]; deferred.value=[]; confirmed.value=[]; completedHere.value=[]; overrides.value={};
+    completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; error.value=''; message.value=''; fileError.value='';
+    search.value=''; searchMessage.value=''; suggestionIndex.value=-1; mappingKey.value=''; mappingSearch.value='';
+    modelFilter.value=''; view.value='all'; page.value=1;
 }
-watch([rawOrders, deferred, confirmed, overrides, channelId, shipDate, importDate], persistDraft, { deep: true, flush: 'sync' });
-function loadDraft() {
-    restoring = true; queueRevision++; checkVersion++; checking.value = false;
-    let draftLoaded = false;
-    rawOrders.value = []; deferred.value = []; confirmed.value = []; completedHere.value = []; overrides.value = {}; serverErrors.value = {}; warnings.value = []; fileName.value = ''; models.value = []; error.value = ''; message.value = ''; fileError.value = ''; sheetChoices.value = []; selectedSheet.value = ''; search.value = ''; mappingKey.value = ''; mappingSearch.value = ''; view.value = 'all'; page.value = 1; shipDate.value = today(); importDate.value='';
-    channelId.value = String(channels.value[0]?.id || '');
-    try {
-        const data = JSON.parse(localStorage.getItem(storageKey.value) || 'null');
-        if (data?.userId === props.userId && data.platform === props.platform && Array.isArray(data.orders) && channels.value.some(channel => String(channel.id) === String(data.channelId))) {
-            draftLoaded = true;
-            channelId.value = String(data.channelId); rawOrders.value = data.orders; deferred.value = Array.isArray(data.deferred) ? data.deferred : []; confirmed.value = Array.isArray(data.confirmed) ? data.confirmed : []; completedHere.value = Array.isArray(data.completedHere) ? data.completedHere : []; overrides.value = data.overrides || {}; fileName.value = data.fileName || ''; warnings.value = data.warnings || []; shipDate.value = data.savedOn === today() ? data.shipDate || today() : today(); importDate.value=data.importDate||'';
-        }
-    } catch (_) { storageError.value = 'Antrean tersimpan tidak dapat dibaca. Upload ulang file ekspor.'; }
-    rememberConfirmed([]); restoring = false; if (draftLoaded) persistDraft();
+function resetUpload() {
+    resetQueue();
+    fileName.value=''; sheetChoices.value=[]; selectedSheet.value='';
+    if(fileInput.value)fileInput.value.value='';
+    try { localStorage.removeItem(storageKey.value); storageError.value=''; }
+    catch (_) { storageError.value='Draf lama di perangkat tidak dapat dihapus. Aplikasi tetap mengabaikannya.'; }
 }
+function initializeUpload() {
+    resetUpload(); models.value=[]; channelId.value=String(channels.value[0]?.id||'');
+    shipDate.value=today(); importDate.value='';
+}
+
 function rememberConfirmed(keys) {
     const known = new Set([...confirmed.value, ...keys]);
-    const removed = rawOrders.value.filter(order => known.has(order.key)).map(order => order.key);
+    const removed = rawOrders.value.filter(order => known.has(order.key)).map(order => order.orderId);
     confirmed.value = [...known]; completedHere.value = [...new Set([...completedHere.value, ...removed])];
     rawOrders.value = rawOrders.value.filter(order => !known.has(order.key));
     deferred.value = deferred.value.filter(orderKey => !known.has(orderKey));
-    persistDraft();
+
 }
 async function loadModels() {
     const uid = props.userId; if (!uid) return;
@@ -178,7 +177,7 @@ async function apiRequest(body) {
 async function checkExisting() {
     if (!rawOrders.value.length || !channelId.value || !props.userId) return;
     const uid = props.userId; const channel = channelId.value; const revision = queueRevision; const version = ++checkVersion;
-    const pending = [...rawOrders.value]; checking.value = true; serverErrors.value = {};
+    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; serverErrors.value = {};
     try {
         for (let offset = 0; offset < pending.length; offset += 200) {
             const data = await apiRequest({ action: 'check', orderIds: pending.slice(offset, offset + 200).map(order => order.orderId) });
@@ -186,15 +185,16 @@ async function checkExisting() {
             rememberConfirmed(data.alreadyRecorded.map(dispatchKey));
             for (const issue of data.uncertain || []) serverErrors.value[dispatchKey(issue.orderId)] = issue.message;
         }
+    verified.value=true;
     } catch (issue) { if (uid === props.userId && revision === queueRevision && version === checkVersion) error.value = issue.message; }
     finally { if (version === checkVersion) checking.value = false; }
 }
-onMounted(() => { loadDraft(); loadModels(); checkExisting(); });
-watch(() => props.userId, () => { loadDraft(); loadModels(); checkExisting(); });
-watch(channels, () => { if (!channelId.value && !rawOrders.value.length) { loadDraft(); loadModels(); checkExisting(); } });
+onMounted(() => { initializeUpload(); loadModels(); checkExisting(); });
+watch(() => props.userId, () => { initializeUpload(); loadModels(); checkExisting(); });
+watch(channels, () => { if (!channelId.value && !rawOrders.value.length) { initializeUpload(); loadModels(); checkExisting(); } });
 async function handleFile(event) {
     const file = event.target.files?.[0]; event.target.value = ''; if (!file || busy.value || loadingFile.value || checking.value) return;
-    fileError.value = ''; error.value = ''; message.value = '';
+    resetUpload();
     const uid = props.userId; loadingFile.value = true;
     try {
         if (file.size > 30 * 1024 * 1024) throw new Error('Ukuran file maksimal 30 MB.');
@@ -207,15 +207,15 @@ async function handleFile(event) {
     finally { loadingFile.value = false; }
 }
 function applySheet() {
+    resetQueue();
     const selected = sheetChoices.value.find(sheet => sheet.name === selectedSheet.value); if (!selected) return;
     if(selected.simple&&(!importDate.value||importDate.value>today()))throw Error('Pilih tanggal asli pesanan sebelum mengimpor template lima kolom.');
     const parsed = parseDispatchSheet(selected, props.platform, importDate.value); if (!parsed.orders.length) { fileError.value = 'Tidak ada pesanan yang dapat dibaca pada tab ini.'; return; }
-    queueRevision++; completedHere.value = parsed.orders.filter(isConfirmed).map(order => order.key);
-    const merged = new Map(rawOrders.value.map(order => [order.key, order])); parsed.orders.forEach(order => merged.set(order.key, order)); rawOrders.value = [...merged.values()]; warnings.value = parsed.warnings;
-    rememberConfirmed([]); view.value = 'all'; page.value = 1; mappingKey.value = ''; describeUpload(parsed); persistDraft();
+    rawOrders.value=parsed.orders; warnings.value=parsed.warnings;
+
     return parsed;
 }
-function describeUpload(parsed) { message.value = parsed.orders.length + ' pesanan / ' + parsed.qty + ' pcs terbaca dari file. ' + completedHere.value.length + ' pesanan sudah dikirim dan dilewati. Antrean tersisa ' + rawOrders.value.length + ' pesanan, termasuk ' + deferredCount.value + ' Ditunda. Stok belum berubah.'; }
+function describeUpload(parsed) { if(!verified.value){message.value='';return;} message.value = parsed.orders.length + ' pesanan / ' + parsed.qty + ' pcs terbaca dari file. ' + completedHere.value.length + ' pesanan sudah tercatat di server dan dilewati. Antrean tersisa ' + rawOrders.value.length + ' pesanan, termasuk ' + deferredCount.value + ' Ditunda. Stok belum berubah.'; }
 async function changeSheet() { fileError.value = ''; try{const parsed = applySheet(); if (parsed) { await checkExisting(); describeUpload(parsed); }}catch(issue){fileError.value=issue.message||'Tab tidak dapat dibaca.';} }
 function deferOrder(order) { if (busy.value || loadingFile.value || checking.value || isConfirmed(order) || order.excludedReason) return; deferred.value = [...new Set([...deferred.value, order.key])]; search.value = ''; searchMessage.value = ''; nextTick(() => searchInput.value?.focus()); }
 function restoreOrder(order) { if (!busy.value && !loadingFile.value && !checking.value) deferred.value = deferred.value.filter(key => key !== order.key); }
@@ -227,11 +227,9 @@ function setMapping(productId) { if (busy.value) return; if (productId) override
 function refreshProducts() { if (busy.value || loadingFile.value || checking.value) return; emit('refresh-products'); loadModels(); checkExisting(); }
 function clearDraft() {
     if (busy.value || loadingFile.value || checking.value) return;
-    restoring = true; queueRevision++; checkVersion++;
-    rawOrders.value = []; completedHere.value = []; fileName.value = ''; warnings.value = []; serverErrors.value = {}; sheetChoices.value = []; selectedSheet.value = ''; search.value = ''; searchMessage.value = ''; suggestionIndex.value = -1; mappingKey.value = ''; mappingSearch.value = ''; fileError.value = ''; error.value = ''; view.value = 'all'; page.value = 1; shipDate.value = today();
-    if (fileInput.value) fileInput.value.value = '';
-    message.value = 'Daftar impor sudah dikosongkan. Silakan unggah file pengganti. Status Ditunda dan riwayat pesanan yang sudah dikirim tetap diingat.';
-    restoring = false; persistDraft();
+    resetUpload(); shipDate.value=today(); importDate.value='';
+    message.value='Daftar dan tanda Ditunda sudah dikosongkan. Transaksi di server tetap ada.';
+
 }
 async function confirmOrders() {
     if (!canConfirm.value) return;
