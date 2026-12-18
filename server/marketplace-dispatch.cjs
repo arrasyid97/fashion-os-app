@@ -6,6 +6,17 @@ const platformOf = value => /shopee/i.test(value || '') ? 'shopee' : /tiktok|tok
 function fail(status, message, code = 'invalid_dispatch', extra = {}) { const error = new Error(message); Object.assign(error, { status, code, ...extra }); throw error; }
 function transactionId(uid, platform, orderId) { return 'DISPATCH-' + createHash('sha256').update(JSON.stringify([uid, platform, key(orderId)])).digest('hex'); }
 
+function reopenable(t,platform,channelId){
+    return t.cancelledBeforeShipping===true && t.stockRestored===true && t.stockDeductionApplied===true &&
+        t.orderOutcome==='cancelled' && key(t.statusPencairan)==='dibatalkan' && key(t.statusDataMarketplace)==='dibatalkan' &&
+        !t.returnCompleted && !t.deleted && !t.isDeleted && !t.archived && !t.deletedAt && !t.tanggalPencairan &&
+        !t.barangHilangDikonfirmasiManual && !t.konfirmasiSuksesCairManual && !['lost','hilang','baranghilang','returned','retur','selesai','void','deleted'].includes(key(t.status)) &&
+        String(t.channelId)===channelId && platformOf(t.platform||t.channel)===platform;
+}
+function cancellationVersion(doc){
+    return createHash('sha256').update(JSON.stringify([doc.id,doc.updateTime])).digest('hex');
+}
+
 async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
     const platform = input?.platform;
     const channelId = text(input?.channelId);
@@ -29,7 +40,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
         const simple=order.simple===true,orderDate=dayKey(order.orderCreatedAt);
         if(simple&&(!orderDate||orderDate>shipDate||orderDate>dayKey(now)))fail(400,'Tanggal pesanan template wajib valid dan tidak boleh melebihi tanggal pengiriman atau hari ini.', 'invalid_order_date',{orderId});
-        return { orderId, items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
+        return { orderId, reopenVersion:text(order.reopenVersion), items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
     });
     if (new Set(orders.map(order => key(order.orderId))).size !== orders.length) fail(400, 'ID pesanan ganda dalam konfirmasi yang sama.');
     const allProductIds = [...new Set(orders.flatMap(order => order.items.map(item => item.productId)))];
@@ -42,15 +53,16 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
         const settings = settingsSnap.exists ? settingsSnap.data() : {};
         const channel = (settings.marketplaces || []).find(item => String(item.id) === channelId && platformOf(item.name) === platform);
         if (!channel) fail(400, 'Marketplace ' + platform + ' belum sesuai dengan Pengaturan akun ini.');
-        const old = [];
+        const old = [], versions = new Map();
         for (let offset = 0; offset < idsForLegacy.length; offset += 30) {
             const query = db.collection('transactions').where('userId', '==', userId).where('marketplaceOrderId', 'in', idsForLegacy.slice(offset, offset + 30));
             const snapshot = await transaction.get(query);
-            snapshot.docs.forEach(doc => old.push({ ...doc.data(), id: doc.id }));
+            snapshot.docs.forEach(doc => { old.push({ ...doc.data(), id: doc.id }); versions.set(doc.id,cancellationVersion(doc)); });
         }
         const existingSnapshots = await Promise.all(transactionRefs.map(ref => transaction.get(ref)));
         const duplicates = [];
         const newOrders = [];
+        const previous = new Map();
         orders.forEach((order, index) => {
             const canonical = existingSnapshots[index];
             if (canonical.exists && canonical.data().userId !== userId) fail(403, 'Transaksi bukan milik akun ini.');
@@ -58,6 +70,15 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                 (String(record.channelId) === channelId || platformOf(record.platform || record.channel) === platform));
             const unknown = old.some(record => key(record.marketplaceOrderId) === key(order.orderId) && !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId);
             if (unknown && !canonical.exists && !matches.length) fail(409, 'ID ' + order.orderId + ' sudah ada pada transaksi lama yang marketplace-nya belum jelas. Periksa Riwayat Transaksi.', 'legacy_order_ambiguous', { orderId: order.orderId });
+            if (!unknown && matches.length===1 && (!canonical.exists || canonical.id===matches[0].id) && reopenable(matches[0],platform,channelId)) {
+                const prior=matches[0];
+                if (!order.reopenVersion || order.reopenVersion!==versions.get(prior.id)) fail(409,'Pembatalan berubah. Unggah ulang dan periksa pesanan '+order.orderId+'.');
+                const ref=db.collection('transactions').doc(prior.id);
+                previous.set(ref.id,prior);
+                newOrders.push({...order,transactionRef:ref});
+                return;
+            }
+            if (!canonical.exists && !matches.length && order.reopenVersion) fail(409,'Pesanan berubah. Unggah ulang file.');
             if (canonical.exists || matches.length) {
                 if (matches.some(record => record.stockDeductionApplied === false)) fail(409, 'Pesanan ' + order.orderId + ' sudah ada tetapi pengurangan stoknya belum pasti. Periksa Riwayat Transaksi.', 'legacy_stock_uncertain', { orderId: order.orderId });
                 duplicates.push(order.orderId); return;
@@ -137,6 +158,13 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             stockAfter[id] = after;
         });
         saved.forEach(record => {
+            if(previous.has(record.id)){
+                const prior=previous.get(record.id);
+                const archive=db.collection('marketplace_dispatch_cancellations').doc(versions.get(record.id));
+                transaction.set(archive,{userId,transactionId:record.id,previousTransaction:prior,reopenedAt:now});
+                record.previousCancellationId=archive.id;
+                record.reopenedAt=now;
+            }
             const data = { ...record }; delete data.id;
             transaction.set(db.collection('transactions').doc(record.id), data);
         });
@@ -154,20 +182,22 @@ async function inspectDispatchOrders({ db, userId, input }) {
     const orderIds = [...new Set(input.orderIds.map(text))];
     if (orderIds.some(id => !id || id.length > 120 || !/^[a-z0-9_-]+$/i.test(id))) fail(400, 'ID pesanan tidak valid.');
     const lookup = [...new Set(orderIds.flatMap(id => [id, id.toUpperCase(), id.toLowerCase()]))];
-    const existing = [];
+    const existing = [], reopenableOrders=[];
     for (let offset = 0; offset < lookup.length; offset += 30) {
         const snap = await db.collection('transactions').where('userId', '==', userId).where('marketplaceOrderId', 'in', lookup.slice(offset, offset + 30)).get();
-        snap.docs.forEach(doc => existing.push(doc.data()));
+        snap.docs.forEach(doc => existing.push({...doc.data(),version:cancellationVersion(doc),id:doc.id}));
     }
     const alreadyRecorded = [];
     const uncertain = [];
     orderIds.forEach(orderId => {
         const sameId = existing.filter(record => key(record.marketplaceOrderId) === key(orderId));
         const matching = sameId.filter(record => String(record.channelId) === channelId || platformOf(record.platform || record.channel) === platform);
-        if (matching.some(record => record.stockDeductionApplied === false)) uncertain.push({ orderId, message: 'Riwayat pesanan ini ada, tetapi pengurangan stok belum pasti. Periksa Riwayat Transaksi.' });
+        if(matching.length===1 && reopenable(matching[0],platform,channelId) && !sameId.some(t=>!platformOf(t.platform||t.channel)&&String(t.channelId)!==channelId)){
+            reopenableOrders.push({orderId,version:matching[0].version});
+        } else if (matching.some(record => record.stockDeductionApplied === false)) uncertain.push({ orderId, message: 'Riwayat pesanan ini ada, tetapi pengurangan stok belum pasti. Periksa Riwayat Transaksi.' });
         else if (matching.length) alreadyRecorded.push(orderId);
         else if (sameId.some(record => !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId)) uncertain.push({ orderId, message: 'ID ada pada transaksi lama yang marketplace-nya belum jelas.' });
     });
-    return { alreadyRecorded, uncertain };
+    return { alreadyRecorded, uncertain, reopenableOrders };
 }
 module.exports.inspectDispatchOrders = inspectDispatchOrders;

@@ -76,7 +76,7 @@
                             <div v-if="mappingKey === order.key + ':' + item.key" class="mt-2 space-y-2 rounded-lg bg-slate-50 p-2"><input v-model="mappingSearch" :disabled="busy" placeholder="Cari SKU / nama / warna / ukuran" class="w-full rounded border p-2 text-xs"><select :value="overrides[mappingKey] || item.product?.id || ''" :disabled="busy" @change="setMapping($event.target.value)" class="w-full rounded border p-2 text-xs"><option value="">Pilih produk yang benar</option><option v-for="product in mappingOptions" :key="product.id" :value="product.id">{{ product.sku }} · {{ product.modelName }} · {{ product.color }} · {{ product.size }}</option></select><button @click="mappingKey = ''" class="text-xs font-semibold text-slate-600">Tutup pencocokan</button></div>
                         </div><p v-if="serverErrors[order.key]" class="mt-1 text-xs text-red-600">{{ serverErrors[order.key] }}</p></td>
                         <td class="p-3 text-right align-top font-bold">{{ order.qty }}</td>
-                        <td class="p-3 align-top"><span class="rounded-full px-2 py-1 text-xs font-semibold" :class="isConfirmed(order) ? 'bg-indigo-50 text-indigo-700' : isDeferred(order) ? 'bg-amber-100 text-amber-900' : order.excludedReason || order.issues.length || serverErrors[order.key] ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'">{{ statusLabel(order) }}</span><p v-if="order.excludedReason" class="mt-2 max-w-52 text-xs text-slate-500">{{ order.excludedReason }}</p></td>
+                        <td class="p-3 align-top"><span class="rounded-full px-2 py-1 text-xs font-semibold" :class="isConfirmed(order) ? 'bg-indigo-50 text-indigo-700' : isDeferred(order) ? 'bg-amber-100 text-amber-900' : order.excludedReason || order.issues.length || serverErrors[order.key] ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'">{{ statusLabel(order) }}</span><p v-if="reopenVersions.has(order.key)" class="mt-2 text-xs font-semibold text-amber-800">Pernah dibatalkan · stok sudah kembali</p><p v-if="order.excludedReason" class="mt-2 max-w-52 text-xs text-slate-500">{{ order.excludedReason }}</p></td>
                         <td class="p-3 text-center align-top"><select v-if="!isConfirmed(order) && !order.excludedReason" :value="isDeferred(order) ? 'deferred' : 'ready'" @change="setShippingStatus(order, $event.target.value)" :disabled="busy || loadingFile || checking" :aria-label="'Status pengiriman ' + order.orderId" class="rounded-lg border px-2 py-2 text-xs font-bold disabled:opacity-50" :class="isDeferred(order) ? 'border-amber-200 bg-amber-100 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-700'"><option value="ready">Siap kirim</option><option value="deferred">Ditunda</option></select><span v-else class="text-xs text-slate-400">{{ isConfirmed(order) ? 'Sudah tercatat' : 'Dilewati' }}</span></td>
                     </tr><tr v-if="!visibleOrders.length"><td colspan="5" class="p-6 text-center text-slate-500">Tidak ada pesanan pada tampilan ini.</td></tr>
                 </tbody></table></div>
@@ -111,7 +111,7 @@ const rawOrders = ref([]); const deferred = ref([]); const confirmed = ref([]); 
 const sheetChoices = ref([]); const selectedSheet = ref(''); const search = ref(''); const searchInput = ref(null); const searchMessage = ref(''); const suggestionIndex = ref(-1);
 const mappingKey = ref(''); const mappingSearch = ref(''); const view = ref('all'); const page = ref(1); const busy = ref(false); const loadingFile = ref(false); const checking = ref(false); const completedThisRun = ref(0); const error = ref(''); const message = ref('');
 const today = () => { const date = new Date(); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0'); };
-const shipDate = ref(today()); const importDate=ref(''); const verified=ref(false); let queueRevision = 0; let checkVersion = 0;
+const shipDate = ref(today()); const importDate=ref(''); const verified=ref(false); const reopenVersions=ref(new Map()); let queueRevision = 0; let checkVersion = 0;
 const storageKey = computed(() => 'fashion-os-dispatch-v2:' + props.userId + ':' + props.platform);
 const tabs = [{ value: 'all', label: 'Semua' }, { value: 'ready', label: 'Siap kirim' }, { value: 'deferred', label: 'Ditunda' }, { value: 'review', label: 'Perlu diperiksa' }];
 const orders = computed(() => resolveDispatchOrders(rawOrders.value, props.products, models.value, overrides.value, channelId.value));
@@ -134,7 +134,7 @@ const mappingOptions = computed(() => props.products.map(product => dispatchProd
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
 function resetQueue() {
-    queueRevision++; checkVersion++; checking.value=false; verified.value=false;
+    queueRevision++; checkVersion++; checking.value=false; verified.value=false; reopenVersions.value=new Map();
     rawOrders.value=[]; deferred.value=[]; confirmed.value=[]; completedHere.value=[]; overrides.value={};
     completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; error.value=''; message.value=''; fileError.value='';
     search.value=''; searchMessage.value=''; suggestionIndex.value=-1; mappingKey.value=''; mappingSearch.value='';
@@ -177,12 +177,13 @@ async function apiRequest(body) {
 async function checkExisting() {
     if (!rawOrders.value.length || !channelId.value || !props.userId) return;
     const uid = props.userId; const channel = channelId.value; const revision = queueRevision; const version = ++checkVersion;
-    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; serverErrors.value = {};
+    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; reopenVersions.value=new Map(); serverErrors.value = {};
     try {
         for (let offset = 0; offset < pending.length; offset += 200) {
             const data = await apiRequest({ action: 'check', orderIds: pending.slice(offset, offset + 200).map(order => order.orderId) });
             if (uid !== props.userId || channel !== channelId.value || revision !== queueRevision || version !== checkVersion) return;
             rememberConfirmed(data.alreadyRecorded.map(dispatchKey));
+            for(const row of data.reopenableOrders||[])reopenVersions.value.set(dispatchKey(row.orderId),row.version);
             for (const issue of data.uncertain || []) serverErrors.value[dispatchKey(issue.orderId)] = issue.message;
         }
     verified.value=true;
@@ -233,13 +234,15 @@ function clearDraft() {
 }
 async function confirmOrders() {
     if (!canConfirm.value) return;
+    const reopening=candidates.value.filter(o=>reopenVersions.value.has(o.key));
+    if(reopening.length&&!window.confirm('Impor ulang '+reopening.length+' pesanan yang pernah dibatalkan ('+reopening.reduce((n,o)=>n+o.qty,0)+' pcs) bersama pesanan siap kirim lainnya? Pastikan pesanan ini benar-benar jadi dikirim. Stok akan dipotong sesuai file.'))return;
     const uid = props.userId; const selected = [...candidates.value]; busy.value = true; error.value = ''; message.value = ''; completedThisRun.value = 0;
     const batchId = 'DISPATCH-' + Date.now(); let duplicates = 0;
     try {
         for (let offset = 0; offset < selected.length; offset += 20) {
             const chunk = selected.slice(offset, offset + 20);
             const data = await apiRequest({ action: 'confirm', shipDate: shipDate.value, sourceFileName: fileName.value, batchId,
-                orders: chunk.map(order => ({ orderId: order.orderId, orderCreatedAt: order.createdAt || '', simple:order.simple===true, packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
+                orders: chunk.map(order => ({ orderId: order.orderId, reopenVersion:reopenVersions.value.get(order.key), orderCreatedAt: order.createdAt || '', simple:order.simple===true, packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
                     items: order.items.map(item => ({ productId: item.product.id, qty: item.qty, unitPrice: item.unitPrice ?? null, lineRevenue: item.lineRevenue ?? null, platformProductId: item.platformProductId || '', platformSellerSku: item.sellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variation })) })) });
             if (uid !== props.userId) return;
             const transactions = data.transactions.map(record => ({ ...record, tanggal: new Date(record.tanggal), tanggalTerkirim: new Date(record.tanggalTerkirim), shipmentConfirmedAt: new Date(record.shipmentConfirmedAt) }));
