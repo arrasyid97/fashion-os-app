@@ -63,6 +63,7 @@ async function recordProfit({db,userId,input}){
  const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
  return db.runTransaction(async tx=>{
   const [existing,existingFinance,lockSnap]=await Promise.all([tx.get(paymentRef),tx.get(financeRef),tx.get(lock)]);
+  if(existing.exists&&existing.data().partnershipTest)fail("Pembayaran ditandai sebagai data uji. Validasi ulang.");
   if(existing.exists&&existingFinance.exists&&existing.data().userId===userId&&existingFinance.data().userId===userId)return {payment:{...existing.data(),id:paymentRef.id},finance:{...existingFinance.data(),id:financeRef.id},already:true};
   if(existing.exists||existingFinance.exists)fail('Catatan pembayaran tidak konsisten. Periksa riwayat.');
   const s=await snapshot(db,tx,userId,period);subscription(s.profile);
@@ -80,3 +81,32 @@ async function recordProfit({db,userId,input}){
  });
 }
 module.exports={validateProfit,closeProfitReport,recordProfit};
+
+// Test distributions are kept for review and can be restored explicitly.
+async function markTestDistribution({db,userId,input}){
+ const id=input.paymentId,archive=input.archive;
+ if(!userId||typeof id!=='string'||!id||id.includes('/')||typeof archive!=='boolean'||input.confirmed!==true)fail('Pilih satu pembayaran dan konfirmasi perubahan.',400);
+ const ref=db.collection('investor_payments').doc(id);
+ const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
+ return db.runTransaction(async tx=>{
+  const [snap,profile,guard]=await Promise.all([tx.get(ref),tx.get(db.collection('users').doc(userId)),tx.get(lock)]);
+  subscription(profile.data()||{});
+  const p=snap.data();
+  const eligible=r=>r&&r.userId===userId&&(archive?R.reportIsActive(r)&&!r.partnershipTest:r.partnershipTest===true&&r.status==='nonaktif');
+  if(!eligible(p)||!(['profit_share','owner_profit_share'].includes(p.recordType)||(!p.recordType&&p.investorId&&p.investorShare!=null)))fail('Pembayaran tidak tersedia atau sudah berubah.');
+  if((p.periodStart||'')!==input.start||(p.periodEnd||'')!==input.end||Number(p.amountPaid??p.investorShare??p.totalPayment)!==input.amount||String(p.investorId||'')!==input.investorId)fail('Rincian berubah. Muat ulang data.');
+  const fId=p.financeRecordId||'';
+  if(fId!==input.financeId||typeof fId!=='string'||fId.includes('/'))fail('Tautan Keuangan berubah.');
+  const now=new Date();
+  const patch=r=>archive?{status:'nonaktif',partnershipTest:true,originalTestStatus:r.status||'aktif',testMarkedAt:now}:{status:r.originalTestStatus||'aktif',partnershipTest:false,testRestoredAt:now};
+  if(fId){
+   const fRef=db.collection('keuangan').doc(fId),f=(await tx.get(fRef)).data();
+   if(!eligible(f)||f.paymentRecordId!==id||!f.isProfitDistribution||f.jenis!=='pengeluaran'||Number(f.jumlah??f.amount)!==input.amount)fail('Tautan pembayaran dan Keuangan tidak cocok. Tidak ada data diubah.');
+   tx.update(fRef,patch(f));
+  }
+  tx.update(ref,patch(p));
+  tx.set(lock,{revision:(Number(guard.data()?.revision)||0)+1,updatedAt:now},{merge:true});
+  return {id,financeId:fId,archive};
+ });
+}
+module.exports.markTestDistribution=markTestDistribution;

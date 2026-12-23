@@ -8,7 +8,7 @@ const { shopeeAds } = require('../server/shopee-ads.cjs');
 const { adsReadV4 } = require('../server/ads-read-v4.cjs');
 const { adsProfitMonitor } = require('../server/ads-profit-monitor.cjs');
 const { reportAdsSummary } = require('../server/report-ads-summary.cjs');
-const { validateProfit, recordProfit, closeProfitReport } = require('../server/profit-validation.cjs');
+const { markTestDistribution, validateProfit, recordProfit, closeProfitReport } = require('../server/profit-validation.cjs');
 const { settlement } = require('../server/marketplace-settlement.cjs');
 function getApp() {
     const name = 'marketplace-dispatch';
@@ -31,7 +31,7 @@ module.exports = async function handler(request, response) {
         const app = getApp();
         let user;
         try { user = await app.auth().verifyIdToken(token[1]); } catch (_) { return response.status(401).json({ message: 'Sesi berakhir. Silakan masuk kembali.' }); }
-        const actions = { check: inspectDispatchOrders, correct_pending_date: correctPendingDate, confirm: confirmDispatchBatch, prepare_delete: prepareOrderDeletion, delete: deleteMarketplaceOrder, return_index: returnSearchIndex, return_transaction: returnSearchTransaction, record_return: recordOrderReturn, cancel_before_shipping: recordOrderReturn, return_bulk_preview: previewBulkReturns, return_bulk_save: saveBulkReturn, shopee_ads: shopeeAds, settlement_check: settlement, settlement_confirm: settlement, report_ads_summary: reportAdsSummary, ads_profit_monitor: adsProfitMonitor, ads_read_v4: adsReadV4, profit_validate: validateProfit, profit_record: recordProfit, profit_close: closeProfitReport };
+        const actions = { check: inspectDispatchOrders, correct_pending_date: correctPendingDate, confirm: confirmDispatchBatch, prepare_delete: prepareOrderDeletion, delete: deleteMarketplaceOrder, return_index: returnSearchIndex, return_transaction: returnSearchTransaction, record_return: recordOrderReturn, cancel_before_shipping: recordOrderReturn, return_bulk_preview: previewBulkReturns, return_bulk_save: saveBulkReturn, shopee_ads: shopeeAds, settlement_check: settlement, settlement_confirm: settlement, report_ads_summary: reportAdsSummary, ads_profit_monitor: adsProfitMonitor, ads_read_v4: adsReadV4, profit_test_payment: markTestDistribution, profit_validate: validateProfit, profit_record: recordProfit, profit_close: closeProfitReport };
         if (!Object.hasOwn(actions, request.body?.action)) return response.status(400).json({ message: 'Tindakan tidak valid.' });
         const action = actions[request.body.action];
         const result = await action({ db: app.firestore(), userId: user.uid, input: request.body });

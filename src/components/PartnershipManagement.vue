@@ -106,7 +106,30 @@
                     <p class="mt-2 text-xs text-slate-600">Termasuk iklan yang telah dibukukan: <strong>{{ currency(profitSummary.advertisingCosts) }}</strong>. Biaya ini sudah termasuk dalam operasional, tidak dikurangi lagi.</p>
                     <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
                     <p v-if="profitSummary.overlapping" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rentang ini bertumpang tindih dengan periode bagi hasil yang sudah dicatat. Gunakan rentang yang sama persis atau periode baru yang tidak tumpang tindih.</p>
-                    <p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
+                    <section class="mt-4 space-y-3 rounded-xl border border-slate-200 p-4 text-sm">
+<div class="flex flex-wrap items-center justify-between gap-2"><h4 class="font-bold">Periksa catatan periode ini</h4>
+<button type="button" class="rounded-lg border px-3 py-2 font-semibold text-indigo-700" :disabled="saving||loading||verifying" @click="reloadPeriod">Muat ulang data</button></div>
+<p>Laba sebelum biaya operasional <strong>{{profitSummary.missingSummary?'Belum lengkap':currency(profitSummary.payout-profitSummary.hpp)}}</strong></p>
+<div v-if="periodPayments.length" class="space-y-2">
+<p class="font-semibold">Pembayaran bagi hasil yang berkaitan</p>
+<div v-for="row in periodPayments" :key="row.id" class="rounded-lg border p-3" :class="conflicts(row)?'bg-amber-50 border-amber-300':''">
+<p class="font-semibold">{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</p>
+<p>{{row.periodStart||row.period||'Periode tidak lengkap'}} {{row.periodEnd?'sampai '+row.periodEnd:''}} · Dibayar {{displayDate(row.paymentDate)}}</p>
+<p v-if="conflicts(row)" class="font-semibold text-amber-800">Periode bertumpang tindih</p>
+<div class="mt-2 flex flex-wrap gap-3"><button type="button" v-if="row.periodStart&&row.periodEnd" class="font-semibold text-indigo-700" @click="periodStart=row.periodStart;periodEnd=row.periodEnd">Gunakan periode ini</button>
+<button type="button" class="font-semibold text-amber-900 underline" :disabled="saving||loading||verifying||!subscriptionActive" @click="changeTest(row,true)">Tandai sebagai data uji</button></div></div></div>
+<details v-if="periodAds.length"><summary class="cursor-pointer font-semibold">Rincian biaya iklan · {{periodAds.length}} catatan · {{currency(profitSummary.advertisingCosts)}}</summary>
+<p class="mt-2 text-xs text-slate-600">Untuk memperbaiki iklan uji, buka Pendataan Iklan pada toko, model dan tanggal yang sesuai. Simpan biaya aktual lalu perbarui pengeluarannya. Biaya manual diperiksa di Keuangan.</p>
+<div class="mt-2 max-h-72 divide-y overflow-auto"><div v-for="e in periodAds" :key="e.id" class="py-2">
+<p>{{reportDate(e.tanggal)}} · {{e.kategori}} · <strong>{{currency(e.jumlah??e.amount??e.nominal)}}</strong></p>
+<p class="text-xs text-slate-600">{{e.catatan||e.model||e.channel}}</p>
+</div></div></details>
+<details v-if="testPayments.length"><summary class="cursor-pointer">Bagi hasil uji yang dikecualikan ({{testPayments.length}})</summary>
+<div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button></div></details>
+<p v-if="periodEnd>=today" class="rounded-lg bg-indigo-50 p-3">Untuk validasi, pilih periode yang sudah berakhir. <button type="button" v-if="periodStart<=yesterday" class="font-bold text-indigo-800" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></p>
+<p v-if="reviewNotice" role="status" class="rounded-lg bg-slate-100 p-2">{{reviewNotice}}</p>
+</section>
+<p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
                     <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Ringkasan di atas tetap menampilkan total pencairan, HPP, biaya, dan laba periode setelah pembayaran dicatat. Pembayaran mengurangi sisa bagian yang belum dibayarkan, bukan laba periode. Setelah berhasil disimpan, kolom nominal dikosongkan agar pembayaran tidak tercatat dua kali.</p>
                     <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                         <h3 class="font-bold text-slate-800">Validasi laba langsung ke Firebase</h3>
@@ -213,7 +236,7 @@ import { collection, deleteDoc, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase.js';
 import {profitRequest,compareProfit} from '../profit-validation.js';
 import {loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
-import { reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
+import { reportIsActive, reportIsAdsExpense, reportExpenseType, reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
     userId: { type: String, default: '' },
@@ -250,6 +273,32 @@ const partnerEditForm = ref({ name: '', amount: '', profitShare: '', date: today
 
 const selectedPartner = computed(() => partners.value.find(item => item.id === reportPartnerId.value) || null);
 const returnPartner = computed(() => partners.value.find(item => item.id === returnForm.value.partnerId) || null);
+const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+const reviewNotice=ref('');
+const conflicts=row=>reportDistributionOverlap([row],periodStart.value,periodEnd.value);
+const periodPayments=computed(()=>records.value.filter(r=>reportIsActive(r)&&(['profit_share','owner_profit_share'].includes(r.recordType)||(!r.recordType&&(r.investorShare||r.totalPayment)))&&(!r.periodStart||!r.periodEnd||(r.periodStart<=periodEnd.value&&r.periodEnd>=periodStart.value))));
+const periodAds=computed(()=>financeRecords.value.filter(e=>reportIsActive(e)&&reportIsAdsExpense(e)&&['pengeluaran','biaya'].includes(e.jenis)&&!e.excludeFromProfitCalculation&&!e.isCapitalPartnershipTransfer&&!e.isProfitDistribution&&reportExpenseType(e,props.categoryType)!=='produksi'&&reportDate(e.tanggal)>=periodStart.value&&reportDate(e.tanggal)<=periodEnd.value).sort((a,b)=>reportDate(a.tanggal).localeCompare(reportDate(b.tanggal))));
+async function reloadPeriod(){
+    reviewNotice.value='';clearVerification();markSharedDirty('sales','finance','investment');await loadData();
+    reviewNotice.value=loadError.value||'Data periode telah dimuat ulang.';
+}
+const testPayments=ref([]);
+async function changeTest(row,archive){
+    if(saving.value||loading.value||verifying.value||!props.subscriptionActive)return;
+    const value=Number(row.amountPaid??row.investorShare??row.totalPayment),uid=props.userId;
+    const action=archive?'Keluarkan pembayaran uji dari perhitungan':'Pulihkan pembayaran ke perhitungan';
+    const note=row.financeRecordId?'Transaksi Keuangan yang terhubung ikut '+(archive?'dinonaktifkan.':'dipulihkan.'):'Tidak ada tautan langsung. Periksa catatan Keuangan lama secara terpisah.';
+    if(!window.confirm(action+'?\n'+(row.beneficiaryName||row.investorName||partnerName(row.investorId))+' · '+(row.period||[row.periodStart,row.periodEnd].join(' – '))+' · '+currency(value)+'\n'+note+'\nModal dan penjualan tetap.'))return;
+    saving.value=true;clearVerification();reviewNotice.value='';
+    try{
+        await profitRequest(uid,'profit_test_payment',{paymentId:row.id,archive,confirmed:true,financeId:row.financeRecordId||'',investorId:String(row.investorId||''),start:row.periodStart||'',end:row.periodEnd||'',amount:value});
+        if(uid!==props.userId)return;
+        markSharedDirty('investment','finance');await loadData();
+        if(uid!==props.userId)return;
+        reviewNotice.value=loadError.value||((archive?'Pembayaran uji dikecualikan. ':'Pembayaran dipulihkan. ')+note);
+    }catch(e){reviewNotice.value=e.message;}finally{saving.value=false;}
+}
+
 const historyRecords = computed(() => records.value.filter(item => ['capital_contribution', 'profit_share', 'owner_profit_share', 'principal_return'].includes(item.recordType) || (!item.recordType && item.investorId)).sort((a, b) => dateKey(toDate(b.paymentDate || b.requestDate)).localeCompare(dateKey(toDate(a.paymentDate || a.requestDate)))));
 const profitSummary = computed(() => {
     const selectedId = reportPartnerId.value;
@@ -272,7 +321,7 @@ const profitSummary = computed(() => {
     return { payout, hpp, expenses, advertisingCosts, profit, missingSummary, overlapping, validPeriod, settledOrders, ready, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
 });
 
-watch(() => props.userId, loadData, { immediate: true });
+watch(() => props.userId, ()=>{testPayments.value=[];reviewNotice.value="";loadData();}, { immediate: true });
 onMounted(() => document.addEventListener('click', resetGuardedAction, true));
 onBeforeUnmount(() => {
     document.removeEventListener('click', resetGuardedAction, true);
@@ -353,7 +402,8 @@ async function loadData() {
         const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid),loadFinanceV4(uid),loadSalesV4(uid)]);
         if(uid!==props.userId)return;
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
-        records.value=investment.records;
+        testPayments.value=investment.records.filter(r=>r.partnershipTest===true);
+        records.value=investment.records.filter(reportIsActive);
         financeRecords.value=finance;
         transactions.value=sales;
         if (!reportPartnerId.value && partners.value.length) reportPartnerId.value = partners.value[0].id;
