@@ -14,7 +14,7 @@
                 </label>
                 <label class="text-sm font-semibold text-slate-700">Tanggal pesanan
                     <input type="date" v-model="importDate" @change="resetQueue" :max="today()" :disabled="busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5">
-                    <span class="mt-1 block text-xs font-normal text-slate-500">{{platform==='shopee'?'Kosongkan untuk memperkirakan tanggal dari 6 angka awal nomor Shopee. Periksa tanggal di tabel. Jika diisi, satu tanggal berlaku untuk semua baris lima kolom.':'Pilih tanggal untuk tabel lima kolom.'}}</span>
+                    <span class="mt-1 block text-xs font-normal text-slate-500">{{platform==='shopee'?'Kosongkan untuk memperkirakan tanggal dari 6 angka awal nomor Shopee. Periksa tanggal di tabel. Jika diisi, satu tanggal berlaku untuk semua baris.':'Tanggal yang dipilih berlaku untuk semua baris. Wajib untuk tabel lima kolom.'}}</span>
                 </label>
             </div>
             <label class="mt-4 block text-sm font-semibold">Tempel pesanan dari Google Sheets
@@ -233,6 +233,7 @@ async function readPaste(){
             if(missingSizes.value.length)return;
         }
         const parsed=parseDispatchSheet(sheet,props.platform,importDate.value);
+        if(importDate.value)for(const order of parsed.orders)order.createdAt=importDate.value;
         idOnlyRows.value=parsed.idOnlyRows||[];
         if(!parsed.orders.length)throw Error('Tidak ada baris barang yang dapat dibaca.');
         fileName.value='Google Sheets';rawOrders.value=parsed.orders;warnings.value=parsed.warnings;
