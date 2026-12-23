@@ -46,17 +46,39 @@ function allocate(data,options,book){
    else {g.posted=value;g.linked=true;}
   }else if(R.reportIsAdsExpense(e)&&R.reportExpenseType(e,type)!=='produksi'){
    if(!money(value))fail('Nominal iklan manual tidak valid.');
-   manual.push({id:e.id,date:day(e.tanggal),label:String(e.catatan||e.kategori),value});
+   const adminText=String(e.catatan||'').match(/Biaya Admin:\s*Rp\s*([\d.]+)/i);
+   const admin=e.adAdmin??(adminText?Number(adminText[1].replace(/\./g,'')):0);
+   if(!money(admin)||admin>value)fail('Periksa admin '+day(e.tanggal));
+   manual.push({admin,saved:e.adPrincipal??null,tax:e.adTax??null,id:e.id,date:day(e.tanggal),label:String(e.catatan||e.kategori),value});
   }
  }
- if(!Array.isArray(options.topups))fail("Pilih top-up secara eksplisit.");
- const selected=new Set(Array.isArray(options.topups)?options.topups:[]);
-
+ const inputs=Array.isArray(options.splits)?options.splits:[];
+ const provided=new Map(inputs.map(x=>[x?.id,x?.principal]));
+ if(provided.size!==inputs.length)fail('Rincian saldo ganda.');
  if(records.some(r=>R.reportIsActive(r)&&!r.allocationV2&&r.periodStart===start&&r.periodEnd===end&&['profit_share','owner_profit_share'].includes(r.recordType)))fail('Periode ini sudah dibayar dengan aturan lama.');
- const priorIds=new Set(previous.flatMap(r=>r.allocationV2.topups));
- const topups=manual.filter(e=>e.date>=start&&selected.has(e.id)).map(e=>e.id).sort();
- if(selected.size!==topups.length)fail('Periksa kembali pilihan top-up.');
- const principal=total(manual.filter(e=>e.date>=start?selected.has(e.id):priorIds.has(e.id)),e=>e.value);
+ const historical=new Map(previous.flatMap(r=>r.allocationV2.splits||[]).map(x=>[x.id,x.principal]));
+ const oldIds=new Set(previous.flatMap(r=>r.allocationV2.topups||[]));
+ const existing=same?.allocationV2;
+ const splits=[];
+ for(const e of manual){
+  const old=e.date<start;
+  let v=old?(historical.get(e.id)??(oldIds.has(e.id)?e.value:e.saved??0)):e.saved??provided.get(e.id);
+  if(existing&&!old){
+   const stored=existing.splits?.find(x=>x.id===e.id)?.principal??(existing.topups.includes(e.id)?e.value:0);
+   if(v!=null&&v!==stored)fail('Rincian berbeda dari periode terkunci.');
+   v=stored;
+  }
+  if(!money(v)||v>e.value-e.admin||(e.saved!=null&&(!money(e.tax)||e.tax+e.admin+e.saved!==e.value||e.saved!==v))){
+   fail('Periksa saldo iklan '+e.date+' · Rp'+e.value);
+   v=0;
+  }
+  e.principal=v;
+  if(!old)splits.push({id:e.id,principal:v});
+ }
+ splits.sort((a,b)=>a.id.localeCompare(b.id));
+ if(inputs.some(x=>!splits.some(s=>s.id===x?.id&&s.principal===x.principal)))fail('Periksa kembali rincian saldo.');
+ const topups=splits.filter(x=>x.principal>0).map(x=>x.id).sort();
+ const principal=total(manual,e=>e.principal);
  const rows=[...groups.values()];
  const spent=total(rows,g=>g.spend);
  const currentSpend=total(rows.filter(g=>g.date>=start),g=>g.spend);
@@ -116,7 +138,7 @@ function allocate(data,options,book){
  const cumulative=R.reportFinancePeriod(transactions,finance,origin,end,type);
  const base=cumulative.netProfit;
  if(!Number.isSafeInteger(base))fail('Pencairan kumulatif belum lengkap.');
- const currentPrincipal=total(manual.filter(e=>e.date>=start&&selected.has(e.id)),e=>e.value);
+ const currentPrincipal=total(splits,e=>e.principal);
  const operatingCosts=book.operatingCosts-currentSpend-currentPrincipal+charge;
  const periodProfit=book.payoutAmount-book.soldHpp-operatingCosts;
  const openingLoss=locked[0]?.allocationV2.openingLoss??options.openingLoss;
@@ -127,9 +149,9 @@ function allocate(data,options,book){
  if(!money(reserve)||!money(cash))fail('Isi kas bebas dan cadangan risiko dalam rupiah.');
  const basis=Math.max(0,balance-(money(reserve)?reserve:0));
  if(!money(basis))fail('Nilai laba tidak valid.');
- const snapshot={origin,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
+ const snapshot={origin,splits,currentPrincipal,manualFees:total(manual.filter(e=>e.date>=start),e=>e.value)-currentPrincipal,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
  const frozen=same?.allocationV2;
- if(frozen&&(frozen.reserve!==reserve||JSON.stringify(frozen.topups)!==JSON.stringify(topups)))fail('Gunakan cadangan dan pilihan top-up saat periode dikunci.');
+ if(frozen&&(frozen.reserve!==reserve||JSON.stringify(frozen.topups)!==JSON.stringify(topups)))fail('Gunakan cadangan dan saldo saat periode dikunci.');
  const payable=frozen?same.profitBasis:basis;
  const left=Math.max(0,payable-total(locked.filter(r=>r.periodStart===start),r=>r.amountPaid));
  if(left>cash)fail('Kas bebas belum cukup untuk seluruh sisa bagian.');

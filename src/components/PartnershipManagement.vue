@@ -88,7 +88,7 @@
                         <summary aria-label="Informasi perhitungan laba" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 bg-white text-xs font-bold text-slate-500 hover:border-indigo-400 hover:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-300">?</summary>
                         <div class="absolute left-0 top-8 z-30 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs font-normal leading-5 text-slate-600 shadow-xl">Laba periode dihitung dari total pencairan tersimpan dikurangi HPP pesanan yang berhasil cair dan biaya operasional pada periode tersebut. Bagian pemodal dihitung dari laba positif sesuai persentase kesepakatan; bagian pengelola adalah sisa dari 100%.</div>
                     </details></div>
-<p class="text-sm text-slate-600">Ringkasan pembukuan sebelum alokasi iklan. Gunakan validasi di bawah untuk menghitung bagian berdasarkan pesanan cair.</p>
+<p class="text-sm text-slate-600">Laba setelah alokasi iklan dan bagian masing-masing muncul setelah data periode ini lolos validasi.</p>
                 </div>
                 <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label class="block"><span class="mb-1 block text-xs font-medium">Pemodal</span><select v-model="reportPartnerId" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih pemodal</option><option v-for="partner in partners" :key="partner.id" :value="partner.id">{{ partner.name }}</option></select></label>
@@ -100,10 +100,11 @@
                     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         <div class="rounded-xl bg-emerald-50 p-4"><p class="text-xs text-slate-600">Total pencairan tersimpan</p><p class="mt-1 text-lg font-bold text-emerald-800">{{ currency(profitSummary.payout) }}</p></div>
                         <div class="rounded-xl bg-indigo-50 p-4"><p class="text-xs text-slate-600">HPP pesanan sukses cair</p><p class="mt-1 text-lg font-bold text-indigo-800">{{ currency(profitSummary.hpp) }}</p></div>
-                        <div class="rounded-xl bg-amber-50 p-4"><p class="text-xs text-slate-600">Biaya operasional tercatat</p><p class="mt-1 text-lg font-bold text-amber-800">{{ currency(profitSummary.expenses) }}</p></div>
-                        <div class="rounded-xl p-4" :class="profitSummary.missingSummary ? 'bg-amber-50' : profitSummary.profit >= 0 ? 'bg-blue-50' : 'bg-red-50'"><p class="text-xs text-slate-600">Hasil pembukuan awal</p><p class="mt-1 text-lg font-bold" :class="profitSummary.profit >= 0 ? 'text-blue-800' : 'text-red-700'">{{ profitSummary.missingSummary ? 'Belum lengkap' : currency(profitSummary.profit) }}</p></div>
+<div class="rounded-xl p-4 bg-slate-50 text-sm">Sebelum operasional<strong class="block text-lg">{{profitSummary.missingSummary?'Belum lengkap':currency(profitSummary.payout-profitSummary.hpp)}}</strong></div>
+<div v-for="[label,value] in summaryRows" :key="label" class="rounded-xl p-4 bg-indigo-50 text-sm">{{label}}<strong class="block text-lg">{{currency(value)}}</strong></div>
+<div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm"><strong>{{verifying?'Memeriksa data…':verification?'Periksa hasil validasi':'Menunggu kelengkapan data'}}</strong><a href="#audit-iklan" class="block underline">Buka alokasi iklan dan validasi</a></div>
                     </div>
-                    <p class="mt-2 text-xs text-slate-600">Termasuk iklan yang telah dibukukan: <strong>{{ currency(profitSummary.advertisingCosts) }}</strong>. Biaya ini sudah termasuk dalam operasional, tidak dikurangi lagi.</p>
+
                     <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
                     <p v-if="profitSummary.overlapping" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rentang ini bertumpang tindih dengan periode bagi hasil yang sudah dicatat. Gunakan rentang yang sama persis atau periode baru yang tidak tumpang tindih.</p>
                     <section class="mt-4 space-y-3 rounded-xl border border-slate-200 p-4 text-sm">
@@ -132,7 +133,7 @@
 <p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
                     <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Ringkasan di atas tetap menampilkan total pencairan, HPP, biaya, dan laba periode setelah pembayaran dicatat. Pembayaran mengurangi sisa bagian yang belum dibayarkan, bukan laba periode. Setelah berhasil disimpan, kolom nominal dikosongkan agar pembayaran tidak tercatat dua kali.</p>
                     <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-                        <h3 class="font-bold text-slate-800">Validasi laba langsung ke Firebase</h3>
+<h3 id="audit-iklan" class="font-bold text-slate-800">Periksa data sebelum bagi hasil</h3>
                         <p class="text-xs text-slate-600">Wajib sebelum mencatat bagi hasil. Pembayaran akan diperiksa ulang di server saat disimpan.</p><section class="rounded-xl border bg-white p-4 space-y-3 text-sm">
 <h4 class="font-bold">Alokasi iklan untuk bagi hasil</h4>
 <p class="text-xs text-slate-600">Gunakan biaya iklan terpakai per tanggal pesanan, toko dan model. Catat Rp0 untuk model yang terjual tanpa iklan. Bukukan pemakaian di Pendataan Iklan. Untuk periode pertama, mulai dari tanggal awal data asli agar biaya pesanan lama ikut terbaca. Jika rugi atau belum dibayar, pertahankan tanggal awal dan perpanjang tanggal akhir. Setelah pembayaran, periode berikutnya dimulai sehari setelah akhir periode terkunci.</p>
@@ -141,11 +142,23 @@
 <input v-model.number="audit[field.key]" type="number" min="0" step="1" placeholder="Rp · isi 0 bila nihil" class="mt-1 w-full rounded-lg border p-2"/></label>
 </div>
 <p class="text-xs">Kas bebas diisi setelah menyisihkan modal kerja dan cadangan. Cadangan menahan sebagian laba hingga perhitungan berikutnya. Kerugian awal hanya digunakan saat pertama memakai metode ini.</p>
-<div v-if="manualAds.length" class="space-y-2 rounded-lg bg-amber-50 p-3">
-<strong>Tandai hanya pokok top-up yang sudah dicatat di Keuangan</strong>
-<p class="text-xs">Yang ditandai dikeluarkan dari biaya bagi hasil. Biaya admin dan pajak tetap dihitung. Pisahkan catatan gabungan sebelum validasi. Periksa agar pemakaian iklan tidak dicatat lagi secara manual.</p>
-<label v-for="e in manualAds" :key="e.id" class="flex gap-2"><input type="checkbox" v-model="topupIds" :value="e.id"/>{{reportDate(e.tanggal)}} · {{e.catatan||e.kategori}} · {{currency(e.jumlah??e.amount)}}</label>
-</div>
+<div v-if="legacyGroups.length" class="space-y-3">
+<strong>Saldo iklan dari transaksi lama</strong>
+<p class="text-xs">Isi saldo yang benar-benar masuk per transaksi sesuai bukti top-up. Isi 0 untuk biaya tanpa isi saldo. Gunakan angka yang sama hanya jika semua bukti dalam kelompok cocok. Rincian tersimpan bersama pembayaran.</p>
+<div v-for="g in legacyGroups" :key="g.key" class="rounded-lg border p-3 space-y-2">
+<strong>{{g.category}} · {{currency(g.total)}} × {{g.entries.length}} transaksi</strong>
+<p class="text-xs">Admin dari catatan {{currency(g.admin)}} per transaksi</p>
+<label class="block">Saldo masuk per transaksi (Rp)
+<input type="number" min="0" :max="g.total-g.admin" v-model.number="groupValues[g.key]" placeholder="Cek bukti top-up" class="w-full rounded-lg border p-2"></label>
+<p v-if="Number.isSafeInteger(groupValues[g.key])" class="text-xs">{{groupValues[g.key]>=0&&groupValues[g.key]<=g.total-g.admin?'Pajak dan biaya lain per transaksi '+currency(g.total-g.admin-groupValues[g.key]):'Periksa kembali nominal saldo.'}}</p>
+<details><summary class="cursor-pointer text-indigo-700">Lihat tanggal atau ubah satu transaksi</summary>
+<label v-for="e in g.entries" :key="e.id" class="block text-xs my-2">{{reportDate(e.tanggal)}} · {{e.catatan}}
+<input type="number" min="0" :max="g.total-g.admin" v-model.number="overrides[e.id]" :placeholder="String(groupValues[g.key]??'Ikuti kelompok')" class="block rounded border p-2"></label></details>
+</div></div>
+
+
+
+
 </section>
                         <button type="button" @click="validatePeriod" :disabled="verifying || saving || loading || !periodStart || !periodEnd || periodStart > periodEnd || periodEnd >= today" class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300">{{ verifying ? 'Memeriksa server…' : 'Validasi data keuangan' }}</button>
                         <p v-if="periodEnd >= today" class="text-xs text-amber-800">Pilih periode yang telah berakhir (maksimal kemarin).</p>
@@ -170,7 +183,7 @@
                                 <p :class="check.ok?'text-emerald-700':'text-red-700'" class="font-semibold">{{check.ok?'✓':'✕'}} {{check.label}} <span v-if="!check.ok">({{check.issues}} masalah)</span></p><p class="mt-1 text-slate-600">{{check.detail}}</p>
                             </div>
                             <div v-if="verification.differences.length" class="text-xs text-red-700"><p class="font-semibold">Cache berbeda dari server. Muat ulang data, lalu validasi ulang.</p><p v-for="d in verification.differences" :key="d.key">{{d.label}}: cache {{currency(d.local)}} / server {{currency(d.server)}}</p><button type="button" class="mt-2 underline" @click="refreshForValidation">Sinkronkan data ulang</button></div>
-                            <label v-if="verification.ok && !verification.differences.length" class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="attested" class="mt-1"><span>Saya sudah mencocokkan pencairan, refund, potongan top-up, biaya iklan dan pengeluaran dengan laporan marketplace/bukti pembayaran. Semua pesanan dan biaya sudah lengkap, termasuk hari tanpa penjualan. Pilihan top-up, kas, cadangan, kerugian awal serta pembagian biaya sesuai kesepakatan pemodal.</span></label>
+                            <label v-if="verification.ok && !verification.differences.length" class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="attested" class="mt-1"><span>Saya sudah mencocokkan pencairan, refund, potongan top-up, biaya iklan dan pengeluaran dengan laporan marketplace/bukti pembayaran. Semua pesanan dan biaya sudah lengkap, termasuk hari tanpa penjualan. Saldo top-up, kas, cadangan, kerugian awal serta pembagian biaya sesuai kesepakatan pemodal.</span></label>
                         </template>
                     </div>
                     <div class="mt-4 flex flex-col gap-4 rounded-xl border border-slate-200 p-4 lg:flex-row lg:items-end lg:justify-between">
@@ -296,11 +309,30 @@ const auditFields=[
  {key:'reserve',label:'Cadangan risiko yang ditahan'},
  {key:'openingLoss',label:'Kerugian sebelum awal penggunaan metode ini'}
 ];
-const audit=ref({actual:'',cash:'',reserve:'',openingLoss:''}),topupIds=ref([]);
-const manualAds=computed(()=>periodAds.value.filter(e=>e.source!=='ads_daily_expense'));
-const allocationInput=()=>({...audit.value,topups:[...topupIds.value].sort()});
-watch([audit,topupIds],clearVerification,{deep:true});
-watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={actual:'',cash:'',reserve:'',openingLoss:''};topupIds.value=[]});
+const audit=ref({actual:'',cash:'',reserve:'',openingLoss:''}),groupValues=ref({}),overrides=ref({});
+const legacyGroups=computed(()=>{
+ const groups=new Map();
+ const period=records.value.find(r=>reportIsActive(r)&&r.allocationV2&&r.periodStart===periodStart.value&&r.periodEnd===periodEnd.value);
+ for(const e of periodAds.value){
+  if(e.source==='ads_daily_expense'||e.adPrincipal!=null||period)continue;
+  const total=Number(e.jumlah??e.amount??e.nominal);
+  const admin=Number(String(e.catatan||'').match(/Biaya Admin:\s*Rp\s*([\d.]+)/i)?.[1]?.replace(/\./g,'')||0);
+  const category=e.kategori||e.tipe;
+  const key=JSON.stringify([category,total,admin,e.channelId||'',String(e.catatan||'').match(/Transfer ke (.*?) - /i)?.[1]||'']);
+  if(!groups.has(key))groups.set(key,{key,total,admin,category,entries:[]});
+  groups.get(key).entries.push(e);
+ }
+ return [...groups.values()];
+});
+const allocationInput=()=>({...audit.value,splits:legacyGroups.value.flatMap(g=>g.entries.map(e=>({id:e.id,principal:overrides.value[e.id]===''?groupValues.value[g.key]:overrides.value[e.id]??groupValues.value[g.key]})))});
+const summaryRows=computed(()=>{
+ const v=verification.value,a=v?.allocation?.snapshot;
+ if(!a||!v.ok||v.differences.length)return [];
+ const s=a.stats;
+ return [['Iklan pesanan cair',s.paid],['Iklan tertunda akhir',s.pending],['Iklan retur, batal dan hilang',s.loss],['Iklan tanpa penjualan',s.empty],['Pajak, admin dan biaya iklan lain',a.manualFees??0],['Operasional setelah alokasi',a.operatingCosts],['Laba atau rugi setelah operasional',a.periodProfit],['Dasar bagi hasil',v.allocation.basis],...v.beneficiaries.filter(b=>[reportPartnerId.value,'owner'].includes(b.id)).map(b=>[b.name+' · '+b.percent+'%',b.due])];
+});
+watch([audit,groupValues,overrides],clearVerification,{deep:true});
+watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={actual:'',cash:'',reserve:'',openingLoss:''};groupValues.value={};overrides.value={}});
 const alloc=computed(()=>verification.value?.allocation?.snapshot);
 const bucketNames={previousCharged:'Periode lalu',pending:'Menunggu',paid:'Cair',loss:'Retur, batal atau hilang'};
 const allocationLines=computed(()=>{

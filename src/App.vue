@@ -12612,6 +12612,7 @@ function exportGroupedProduksiToExcel() {
     XLSX.writeFile(workbook, `Laporan_Produksi_${status}_${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 
+const adExpenseCategory = value => /(^|[^a-z])(iklan|advertising|ads)([^a-z]|$)/i.test(String(value||''));
 async function submitBiaya() {
     if (!currentUser.value) return alert("Anda harus login.");
     const form = uiState.modalData;
@@ -12626,7 +12627,13 @@ async function submitBiaya() {
 
     const paymentMethod = form.paymentMethod;
     const adminFee = paymentMethod === 'transfer' ? adminFeeInput : 0;
-    const totalPengeluaran = jumlahPokok + adminFee;
+    const isAd = adExpenseCategory(form.kategori);
+    if(isAd && !['saldo','biaya'].includes(form.adKind))return alert('Pilih jenis pengeluaran iklan.');
+    const adTopup = isAd && form.adKind==='saldo';
+    if(adTopup && (!Number.isSafeInteger(form.adTax)||form.adTax<0))return alert('Isi pajak dalam rupiah atau 0 bila nihil.');
+    const adTax = adTopup ? form.adTax : 0;
+    const totalPengeluaran = jumlahPokok + adTax + adminFee;
+    if(isAd && !Number.isSafeInteger(totalPengeluaran))return alert('Periksa nominal pengeluaran iklan.');
     let catatanLengkap = form.catatan || '';
 
     // Buat catatan otomatis berdasarkan metode pembayaran
@@ -12649,6 +12656,7 @@ const tipeBiaya = selectedCategory?.type || getExpenseTypeByCategory(form.katego
 isLoading.value = true;
 try {
     const record = {
+        ...(isAd ? {adPrincipal:adTopup?jumlahPokok:0,adAdmin:adminFee,adTax:adTopup?adTax:jumlahPokok,adKind:form.adKind} : {}),
         kategori: form.kategori,
         kategoriId: selectedCategory?.id || '',
         tipeBiaya: tipeBiaya,
@@ -25865,7 +25873,17 @@ BAJU-PUTIH-M</pre>
             </div>
         </div>
         <div>
-            <label class="block text-sm font-medium">Jumlah Pokok Pengeluaran (Rp)</label>
+            <div v-if="adExpenseCategory(uiState.modalData.kategori)" class="mb-3 space-y-2 rounded-xl bg-indigo-50 p-3">
+<label class="block text-sm font-semibold">Jenis pengeluaran iklan
+<select required v-model="uiState.modalData.adKind" class="mt-1 w-full rounded border p-2">
+<option value="saldo">Top-up saldo iklan</option>
+<option value="biaya">Biaya lain tanpa isi saldo</option>
+</select></label>
+<label v-if="uiState.modalData.adKind==='saldo'" class="block text-sm">Pajak dan biaya tambahan di luar admin (Rp)
+<input required v-model.number="uiState.modalData.adTax" type="number" min="0" step="1" placeholder="Isi 0 jika tidak ada" class="w-full rounded border p-2"></label>
+<p class="text-xs">Admin transfer diisi terpisah di bawah. Catat pemakaian harian hanya di Pendataan Iklan.</p>
+</div>
+<label class="block text-sm font-medium">{{ adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='saldo' ? 'Saldo yang masuk ke akun iklan (Rp)' : 'Jumlah Pokok Pengeluaran (Rp)' }}</label>
             <input type="text" inputmode="numeric" v-model="uiState.modalData.jumlah" placeholder="Contoh: 103651" class="mt-1 w-full p-2 border rounded-md" required>
         </div>
         
@@ -25899,7 +25917,7 @@ BAJU-PUTIH-M</pre>
         
         <div class="p-3 bg-slate-100 rounded-md flex justify-between items-center text-lg font-bold">
             <span>Total Pengeluaran Akan Dicatat:</span>
-            <span class="text-indigo-600">{{ formatCurrency(parseRupiahInput(uiState.modalData.jumlah) + (uiState.modalData.paymentMethod === 'transfer' ? parseRupiahInput(uiState.modalData.adminFee) : 0)) }}</span>
+            <span class="text-indigo-600">{{ formatCurrency(parseRupiahInput(uiState.modalData.jumlah) + (adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='saldo' ? Number(uiState.modalData.adTax||0) : 0) + (uiState.modalData.paymentMethod === 'transfer' ? parseRupiahInput(uiState.modalData.adminFee) : 0)) }}</span>
         </div>
 
         <div class="flex justify-end gap-3 pt-4 border-t">

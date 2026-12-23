@@ -11,7 +11,7 @@ const transactions=['1','2','3'].map(id=>({...order,id,marketplaceOrderId:id}));
 const settled={statusPencairan:'Sudah Cair',tanggalPencairan:end,totalDanaDilepasRincian:150000};
 Object.assign(transactions[0],settled);
 Object.assign(transactions[2],{status:'retur',tanggalRetur:end});
-const options={cash:200000,reserve:1000,actual:35001,topups:['top'],openingLoss:1000};
+const options={cash:200000,reserve:1000,actual:35001,splits:[{id:'top',principal:200000},{id:'admin',principal:0}],openingLoss:1000};
 const data={transactions,finance,ads,partners:[{id:'p',profitShare:40}],records:[],start,end,today:'2027-01-01',settings:{},allocationOptions:options};
 const result=assess(data);
 assert.ok(result.ok,JSON.stringify(result.checks.filter(x=>!x.ok)));
@@ -19,15 +19,26 @@ assert.equal(result.allocation.basis,21999);
 assert.equal(result.allocation.snapshot.stats.pending,10000);
 assert.equal(result.allocation.snapshot.stats.difference,0);
 assert.equal(result.beneficiaries[0].due,8799);
-for(const change of [{cash:0},{actual:0},{reserve:-1},{topups:['bad']}]){
+for(const change of [{cash:0},{actual:0},{reserve:-1},{splits:[{id:'bad',principal:1}]}]){
  assert.equal(assess({...data,allocationOptions:{...options,...change}}).ok,false);
 }
 assert.equal(assess({...data,ads:[]}).ok,false);
 assert.equal(assess({...data,ads:[...ads,ads[0]]}).ok,false);
 assert.equal(assess({...data,finance:finance.slice(1)}).ok,false);
 assert.equal(assess({...data,allocationOptions:undefined}).calculation.netProfit,-186001);
+const combined={...fee,id:'mixed',jumlah:224000,catatan:'Biaya Admin: Rp 1.000)'};
+const mixed={...data,finance:[...finance.slice(0,2),combined]};
+const review=principal=>assess({...mixed,allocationOptions:{...options,splits:[{id:'mixed',principal}]}});
+assert.equal(review(200000).allocation.snapshot.manualFees,24000);
+assert.equal(review(224000).ok,false);
+assert.equal(review(-1).ok,false);
+assert.equal(review(null).ok,false);
+const auto=assess({...mixed,finance:[...finance.slice(0,2),{...combined,adTax:23000,adAdmin:1000,adPrincipal:200000}],allocationOptions:{...options,splits:[]}});
+assert.equal(auto.allocation.snapshot.manualFees,24000);
+assert.equal(auto.allocation.snapshot.balance,review(200000).allocation.snapshot.balance);
+assert.equal(auto.allocation.issues.length,0);
 const locked={recordType:'profit_share',investorId:'p',amountPaid:8799,profitSharePercentage:40,periodStart:start,periodEnd:end,profitBasis:21999,allocationV2:result.allocation.snapshot};
-const next={...data,records:[locked],start:'2026-12-16',end:'2026-12-31',allocationOptions:{...options,topups:[],actual:0,reserve:0}};
+const next={...data,records:[locked],start:'2026-12-16',end:'2026-12-31',allocationOptions:{...options,splits:[],actual:0,reserve:0}};
 Object.assign(transactions[1],{...settled,tanggalPencairan:next.end});
 const later=assess(next);
 assert.ok(later.ok,JSON.stringify(later.checks.filter(x=>!x.ok)));
