@@ -102,7 +102,9 @@
                         <div class="rounded-xl bg-indigo-50 p-4"><p class="text-xs text-slate-600">HPP pesanan sukses cair</p><p class="mt-1 text-lg font-bold text-indigo-800">{{ currency(profitSummary.hpp) }}</p></div>
 <div class="rounded-xl p-4 bg-slate-50 text-sm">Sebelum operasional<strong class="block text-lg">{{profitSummary.missingSummary?'Belum lengkap':currency(profitSummary.payout-profitSummary.hpp)}}</strong></div>
 <div v-for="[label,value] in summaryRows" :key="label" class="rounded-xl p-4 bg-indigo-50 text-sm">{{label}}<strong class="block text-lg">{{currency(value)}}</strong></div>
-<div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm"><strong>{{verifying?'Memeriksa data…':verification?'Periksa hasil validasi':'Menunggu kelengkapan data'}}</strong><a href="#audit-iklan" class="block underline">Buka alokasi iklan dan validasi</a></div>
+<div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm">
+<template v-if="periodEnd>=today"><strong>Periode masih berjalan</strong><button v-if="periodStart<=yesterday" type="button" class="block underline" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></template>
+<template v-else><strong>{{verifying?'Memeriksa data…':verificationError?'Validasi gagal':verification?'Periksa hasil validasi':'Laba bersih belum divalidasi'}}</strong><p class="text-xs">Angka sebelum operasional masih perlu dikurangi biaya periode ini.</p><a href="#audit-iklan" class="block underline">Periksa biaya dan validasi</a></template></div>
                     </div>
 
                     <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
@@ -126,7 +128,7 @@
 <p class="text-xs text-slate-600">{{e.catatan||e.model||e.channel}}</p>
 </div></div></details>
 <details v-if="testPayments.length"><summary class="cursor-pointer">Bagi hasil uji yang dikecualikan ({{testPayments.length}})</summary>
-<div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button></div></details>
+<div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="text-red-700 font-semibold" @click="removeEntry(row,'test')">Hapus data uji</button></div></details>
 <p v-if="periodEnd>=today" class="rounded-lg bg-indigo-50 p-3">Untuk validasi, pilih periode yang sudah berakhir. <button type="button" v-if="periodStart<=yesterday" class="font-bold text-indigo-800" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></p>
 <p v-if="reviewNotice" role="status" class="rounded-lg bg-slate-100 p-2">{{reviewNotice}}</p>
 </section>
@@ -242,7 +244,7 @@
                     <div v-if="historyRecords.length" class="mt-4 max-h-[28rem] divide-y divide-slate-100 overflow-y-auto">
                         <article v-for="entry in historyRecords" :key="entry.id" class="flex items-start justify-between gap-3 py-3">
                             <div><p class="font-semibold text-slate-800">{{ recordTitle(entry) }}</p><p class="mt-1 text-xs text-slate-500">{{ entry.beneficiaryName || entry.investorName || partnerName(entry.investorId) }} · {{ displayDate(entry.paymentDate) }}<span v-if="entry.period"> · {{ entry.period }}</span></p><p v-if="entry.note" class="mt-1 text-xs text-slate-500">{{ entry.note }}</p></div>
-                            <strong class="whitespace-nowrap text-sm" :class="entry.recordType === 'capital_contribution' ? 'text-emerald-700' : 'text-slate-800'">{{ currency(entry.amountPaid || entry.amount || entry.investorShare || 0) }}</strong>
+<div class="text-right">                            <strong class="whitespace-nowrap text-sm" :class="entry.recordType === 'capital_contribution' ? 'text-emerald-700' : 'text-slate-800'">{{ currency(entry.amountPaid || entry.amount || entry.investorShare || 0) }}</strong><button v-if="entry.recordType==='capital_contribution'&&entry.note==='Modal awal kerja sama'" class="block text-xs text-red-700 font-semibold" type="button" :disabled="saving||loading||verifying||!subscriptionActive" @click="removeEntry(entry,'initial')">Hapus modal awal</button></div>
                         </article>
                     </div>
                     <p v-else class="mt-3 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Belum ada catatan modal atau pembayaran yang tercatat.</p>
@@ -297,7 +299,7 @@ const partnerForm = ref({ name: '', amount: '', profitShare: '', date: today });
 const capitalForm = ref({ partnerId: '', amount: '', date: today, note: '' });
 const reportPartnerId = ref('');
 const periodStart = ref(thisMonthStart);
-const periodEnd = ref(today);
+const periodEnd = ref(today.endsWith('-01')?today:new Date(Date.parse(today)-86400000).toISOString().slice(0,10));
 const verification=ref(null), verifying=ref(false), verificationError=ref(''), attested=ref(false);
 const verificationReady=computed(()=>verification.value?.ok===true&&verification.value.start===periodStart.value&&verification.value.end===periodEnd.value&&!verification.value.differences.length&&attested.value&&!verifying.value);
 let verificationGeneration=0;
@@ -359,6 +361,21 @@ async function reloadPeriod(){
     reviewNotice.value=loadError.value||'Data periode telah dimuat ulang.';
 }
 const testPayments=ref([]);
+async function removeEntry(row,kind){
+ const uid=props.userId,initial=kind==='initial',investorId=String(row.investorId||'');
+ const value=Number(row.amountPaid??row.investorShare??row.amount??row.totalPayment);
+ const linked=initial?financeRecords.value.find(f=>reportIsActive(f)&&f.investorId===investorId&&String(f.catatan||'').startsWith('Modal awal dari ')):null;
+ const detail=initial?'Modal awal menjadi Rp0 dan pemasukan terkait dikeluarkan dari Keuangan. Profil, porsi dan tambahan modal tetap.':'Catatan ini akan hilang dari daftar uji dan tidak bisa dipulihkan dari halaman ini.';
+ if(saving.value||!window.confirm('Hapus '+(initial?'modal awal':'pembayaran uji')+' '+(row.beneficiaryName||row.investorName||partnerName(investorId))+' · '+currency(value)+' · '+(row.period||displayDate(row.paymentDate))+'?\n'+detail))return;
+ saving.value=true;clearVerification();
+ try{
+  await profitRequest(uid,'profit_remove_entry',{paymentId:row.id,kind,confirmed:true,investorId,amount:value,date:reportDate(row.paymentDate||row.requestDate),financeId:linked?.id||''});
+  if(uid!==props.userId)return;
+  markSharedDirty('investment','finance');await loadData();
+  reviewNotice.value=loadError.value||'Catatan berhasil dihapus.';
+  if(!loadError.value)successMessage.value=reviewNotice.value;
+ }catch(e){window.alert(e.message);}finally{saving.value=false;}
+}
 async function changeTest(row,archive){
     if(saving.value||loading.value||verifying.value||!props.subscriptionActive)return;
     const value=Number(row.amountPaid??row.investorShare??row.totalPayment),uid=props.userId;
@@ -555,7 +572,7 @@ async function savePartnerEdits() {
     try {
         const batch = writeBatch(db);
         batch.update(doc(db, 'investors', partner.id), {
-            name, amount: initialAmount, profitShare, startDate: date,
+            initialCapitalRemoved:false, name, amount: initialAmount, profitShare, startDate: date,
             arrangementType: 'kerja_sama_modal_bagi_hasil'
         });
         const initialRecord = records.value.find(item =>
@@ -567,7 +584,7 @@ async function savePartnerEdits() {
             item.investorId === partner.id &&
             item.isCapitalPartnershipTransfer === true &&
             String(item.kategori || '').toLowerCase().includes('modal kerja sama') &&
-            String(item.catatan || '').startsWith('Modal awal dari ')
+            reportIsActive(item) && String(item.catatan || '').startsWith('Modal awal dari ')
         );
         if (initialRecord) {
             batch.update(doc(db, 'investor_payments', initialRecord.id), {
@@ -579,6 +596,10 @@ async function savePartnerEdits() {
                 jumlah: initialAmount, amount: initialAmount, tanggal: date, catatan: 'Modal awal dari ' + name
             });
         }
+if(partner.initialCapitalRemoved&&!initialRecord&&!initialFinance){
+ batch.set(doc(collection(db,'investor_payments')),{userId:props.userId,investorId:partner.id,investorName:name,recordType:'capital_contribution',amount:initialAmount,amountPaid:initialAmount,paymentDate:date,paymentMethod:'modal_awal',note:'Modal awal kerja sama',totalPayment:0});
+ batch.set(doc(collection(db,'keuangan')),{userId:props.userId,jenis:'pemasukan',kategori:'Modal Kerja Sama',jumlah:initialAmount,amount:initialAmount,tanggal:date,catatan:'Modal awal dari '+name,sumber:'kerja_sama_modal',investorId:partner.id,isCapitalPartnershipTransfer:true,excludeFromProfitCalculation:true});
+}
         await batch.commit(); markSharedDirty('investment','finance');
         partners.value = partners.value.map(item => item.id === partner.id
             ? { ...item, name, amount: initialAmount, profitShare, startDate: date }
@@ -593,6 +614,7 @@ async function savePartnerEdits() {
                 ? { ...item, jumlah: initialAmount, amount: initialAmount, tanggal: date, catatan: 'Modal awal dari ' + name }
                 : item);
         }
+if(partner.initialCapitalRemoved)await loadData();
         editingPartner.value = null;
         successMessage.value = 'Data pemodal berhasil diperbarui.';
     } catch (error) {
