@@ -19,7 +19,16 @@
         <article class="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4"><p class="text-xs font-bold uppercase text-emerald-700">Sudah dibayar</p><p class="mt-2 text-2xl font-bold text-emerald-950">{{ money(summary.paid.amount) }}</p><p class="mt-1 text-sm text-emerald-900">{{ number(summary.paid.yard) }} yard · {{ summary.paid.count }} nota</p></article>
         <article class="rounded-xl border border-slate-200 bg-slate-50 p-4"><p class="text-xs font-bold uppercase text-slate-600">Status data lama belum ditetapkan</p><p class="mt-2 text-2xl font-bold text-slate-900">{{ money(summary.review.amount) }}</p><p class="mt-1 text-sm text-slate-600">Estimasi {{ number(summary.review.yard) }} yard · {{ summary.review.count }} nota</p></article>
     </div>
-    <p class="text-xs text-slate-500">Ringkasan mengikuti periode dan pencarian, mencakup semua status. Biaya yang sudah dibayar disimpan sesuai panjang dan tarif saat pembayaran dicatat.</p>
+    <div class="rounded-xl border border-slate-200 p-4 text-sm">
+        <p class="font-semibold text-slate-900">Anggaran sesuai riwayat pembelian · {{ periodGroups.length }} nota</p>
+        <p class="mt-1">{{ number(purchaseYard) }} yard × {{ money(DEFAULT_SHOPPING_RATE) }} = <strong>{{ money(shoppingAmount(purchaseYard,DEFAULT_SHOPPING_RATE)) }}</strong></p>
+        <p class="mt-1 text-xs text-slate-500">Ringkasan hanya mencakup nota yang masih ada di Riwayat Pembelian. Nilai yang sudah dibayar mengikuti panjang dan tarif saat pembayaran.</p>
+        <details v-if="archivedGroups.length" class="mt-3 border-t pt-3">
+            <summary class="cursor-pointer font-semibold text-slate-600">Arsip pembayaran di luar ringkasan ({{ archivedGroups.length }} nota)</summary>
+            <p class="my-2 text-xs text-slate-600">Nota ini tidak ditemukan di Riwayat Pembelian. Catatan pembayaran tetap disimpan. Periksa Keuangan jika ada transaksi yang perlu dikoreksi.</p>
+            <ul class="divide-y"><li v-for="g in archivedGroups" :key="g.purchaseId" class="flex flex-wrap justify-between gap-2 py-2 text-xs"><span>{{ g.code }} · {{ formatDate(g.date) }} · {{ g.names }}</span><span>{{ number(g.yard) }} yard · {{ money(g.amount) }}</span></li></ul>
+        </details>
+    </div>
     <p v-if="summary.review.count" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">Pembelian lama belum memiliki status operasional. Jika pernah dibayar, pilih <strong>Sudah dibayar sebelumnya</strong> agar tidak membuat pengeluaran kedua. Jika belum dibayar, pilih <strong>Tetapkan belum dibayar</strong> atau langsung catat pembayarannya.</p>
     <div class="flex flex-wrap items-center justify-between gap-3">
         <label class="text-sm font-semibold text-slate-700">Status<select v-model="statusFilter" :disabled="saving || Boolean(form)" class="ml-2 rounded-lg border border-slate-300 bg-white p-2.5"><option value="all">Semua status</option><option value="unpaid">Belum dibayar</option><option value="paid">Sudah dibayar</option><option value="review">Data lama belum ditetapkan</option></select></label>
@@ -48,7 +57,7 @@
 <script setup>
 /* global defineProps, defineEmits */
 import { computed, onMounted, ref, watch } from 'vue';
-import { buildShoppingGroups, summarizeShoppingGroups, shoppingAmount, shoppingDate } from '../fabric-shopping-operations.js';
+import { DEFAULT_SHOPPING_RATE, buildShoppingGroups, summarizeShoppingGroups, shoppingAmount, shoppingDate } from '../fabric-shopping-operations.js';
 import { filterFabricHistory } from '../fabric-warehouse.js';
 import { fabricShoppingRequest } from '../fabric-shopping-api.js';
 const props = defineProps({ rows: { type: Array, default: () => [] }, userId: { type: String, default: '' }, subscriptionActive: { type: Boolean, default: true } });
@@ -60,11 +69,14 @@ const money = value => Number(value || 0).toLocaleString('id-ID', { style: 'curr
 const formatDate = value => shoppingDate(value)?.toLocaleDateString('id-ID') || '—';
 const today = () => { const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).map(part => [part.type, part.value])); return parts.year + '-' + parts.month + '-' + parts.day; };
 const groups = computed(() => buildShoppingGroups(props.rows, records.value));
-const periodGroups = computed(() => {
+const matchedGroups = computed(() => {
     const filtered = filterFabricHistory(groups.value.map(group => ({ ...group, tanggalBeli: group.date })), { period: period.value, start: start.value, end: end.value });
     const term = search.value.trim().toLowerCase();
     return filtered.filter(group => !term || [group.code, group.names, group.store].some(value => value.toLowerCase().includes(term)));
 });
+const periodGroups = computed(() => matchedGroups.value.filter(group => !group.archived));
+const archivedGroups = computed(() => matchedGroups.value.filter(group => group.archived));
+const purchaseYard = computed(() => periodGroups.value.reduce((sum,group)=>sum+group.currentYard,0));
 const summary = computed(() => summarizeShoppingGroups(periodGroups.value));
 const visibleGroups = computed(() => periodGroups.value.filter(group => statusFilter.value === 'all' || group.status === statusFilter.value));
 const eligible = computed(() => visibleGroups.value.filter(group => group.status !== 'paid' && !group.archived && group.yard > 0));
