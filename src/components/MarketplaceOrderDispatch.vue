@@ -36,7 +36,14 @@
                 <p class="mt-2">Baris ini tidak masuk hitungan pesanan atau stok. Jika ingin memprosesnya, lengkapi data barang di tabel lalu tempel ulang.</p>
                 <ul class="mt-2 max-h-40 overflow-auto"><li v-for="row in idOnlyRows" :key="row.rowNumber">Baris {{ row.rowNumber }} · {{ row.orderId }}</li></ul>
             </details>
-            <p v-if="warnings.length" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ warnings.join(' ') }} Konfirmasi dikunci sampai tabel diperbaiki.</p>
+            <section v-if="verified&&corrections.length" class="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
+<strong>{{corrections.length}} pesanan sudah ada dengan tanggal berbeda</strong>
+<p class="my-1">Simpan tanggal yang benar untuk memindahkan pesanan di kalender Konfirmasi. Stok dan tanggal kirim tetap.</p>
+<div v-for="order in corrections" :key="order.key" class="mt-2 flex flex-wrap items-center justify-between gap-2">
+<span>{{order.orderId}} · {{savedDates.get(order.key).date||'Tanpa tanggal'}} → {{importDate}}</span>
+<button type="button" class="rounded-lg bg-indigo-600 text-white px-4 py-2 font-bold" :disabled="busy||checking||loadingFile||!subscriptionActive" @click="correctOrderDate(order)">Simpan tanggal {{importDate}}</button>
+</div></section>
+<p v-if="warnings.length" role="alert" class="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ warnings.join(' ') }} Konfirmasi dikunci sampai tabel diperbaiki.</p>
             <p v-if="error" role="alert" class="mt-3 whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{ error }}</p><p v-if="message" role="status" aria-live="polite" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ message }}</p>
         </section>
         <template v-if="rawOrders.length || completedHere.length">
@@ -82,7 +89,8 @@
                         <td class="p-3 align-top"><p class="break-all font-mono font-semibold">{{ order.orderId }}</p><p v-if="order.createdAt" class="mt-1 text-xs text-slate-500">Tanggal di tabel: {{order.createdAt}}</p>
 <div v-if="savedDates.has(order.key)" class="mt-2 text-xs text-indigo-700">
 <p>Nomor ini sudah tercatat di Konfirmasi pada {{savedDates.get(order.key).date||'tanggal yang belum tersedia'}}.</p>
-<button type="button" v-if="importDate&&importDate!==savedDates.get(order.key).date" class="mt-2 rounded-lg border border-indigo-200 p-2 font-semibold" @click="correctOrderDate(order)" :disabled="busy||checking||loadingFile||!subscriptionActive">Koreksi tanggal ke {{importDate}}</button>
+<button type="button" v-if="dateMismatch(order)" class="mt-2 rounded-lg border border-indigo-200 p-2 font-semibold" @click="correctOrderDate(order)" :disabled="busy||checking||loadingFile||!subscriptionActive">Simpan tanggal {{importDate}}</button>
+<p v-if="dateFeedback.has(order.key)" role="status" class="mt-2 font-semibold" :class="dateFeedback.get(order.key).failed?'text-red-700':'text-emerald-700'">{{dateFeedback.get(order.key).text}}</p>
 </div><p v-for="id in order.trackingNumbers" :key="id" class="mt-1 text-xs text-slate-500">{{ id }}</p></td>
                         <td class="p-3 align-top"><div v-for="item in order.items" :key="item.key" class="mb-3 last:mb-0"><p class="font-semibold text-slate-800">{{ item.sellerSku || item.name || 'SKU kosong' }}</p><p class="mt-1 text-xs text-slate-500">{{ item.color }} · {{ item.size }} · {{ item.qty }} pcs</p><p class="mt-1 text-xs text-slate-600">{{ item.lineRevenue == null ? 'Harga belum tersedia' : (order.simple?'Omzet harga master Rp':'Omzet ekspor Rp')+item.lineRevenue.toLocaleString('id-ID') }}</p><p v-if="item.product" class="mt-1 text-xs text-emerald-700">Inventaris: {{ item.product.name }} · {{ item.product.color }} · {{ item.product.size }} · stok {{ item.product.stock }}</p><p v-for="issue in (isConfirmed(order) ? [] : item.issues)" :key="issue" class="mt-1 text-xs text-red-600">{{ issue }}</p>
                             <button v-if="!isConfirmed(order) && !order.excludedReason" @click="openMapping(order, item)" :disabled="busy" class="mt-1 text-xs font-semibold text-indigo-700 hover:underline">{{ item.product ? 'Ubah pencocokan' : 'Cocokkan produk Inventaris' }}</button>
@@ -90,7 +98,7 @@
                         </div><p v-if="serverErrors[order.key]" class="mt-1 text-xs text-red-600">{{ serverErrors[order.key] }}</p></td>
                         <td class="p-3 text-right align-top font-bold">{{ order.qty }}</td>
                         <td class="p-3 align-top"><span class="rounded-full px-2 py-1 text-xs font-semibold" :class="isConfirmed(order) ? 'bg-indigo-50 text-indigo-700' : isDeferred(order) ? 'bg-amber-100 text-amber-900' : order.excludedReason || order.issues.length || serverErrors[order.key] ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'">{{ statusLabel(order) }}</span><p v-if="!isConfirmed(order) && reopenVersions.has(order.key)" class="mt-2 text-xs font-semibold text-amber-800">Pernah dibatalkan · stok sudah kembali</p><p v-if="!isConfirmed(order) && order.excludedReason" class="mt-2 max-w-52 text-xs text-slate-500">{{ order.excludedReason }}</p></td>
-                        <td class="p-3 text-center align-top"><select v-if="!isConfirmed(order) && !order.excludedReason" :value="isDeferred(order) ? 'deferred' : 'ready'" @change="setShippingStatus(order, $event.target.value)" :disabled="busy || loadingFile || checking" :aria-label="'Status pengiriman ' + order.orderId" class="rounded-lg border px-2 py-2 text-xs font-bold disabled:opacity-50" :class="isDeferred(order) ? 'border-amber-200 bg-amber-100 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-700'"><option value="ready">Siap kirim</option><option value="deferred">Ditunda</option></select><span v-else class="text-xs text-slate-400">{{ isConfirmed(order) ? 'Sudah tercatat' : 'Dilewati' }}</span></td>
+                        <td class="p-3 text-center align-top"><select v-if="!isConfirmed(order) && !order.excludedReason" :value="isDeferred(order) ? 'deferred' : 'ready'" @change="setShippingStatus(order, $event.target.value)" :disabled="busy || loadingFile || checking" :aria-label="'Status pengiriman ' + order.orderId" class="rounded-lg border px-2 py-2 text-xs font-bold disabled:opacity-50" :class="isDeferred(order) ? 'border-amber-200 bg-amber-100 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-700'"><option value="ready">Siap kirim</option><option value="deferred">Ditunda</option></select><span v-else class="text-xs text-slate-400">{{ dateMismatch(order)?'Periksa tanggal':isConfirmed(order) ? 'Sudah tercatat' : 'Dilewati' }}</span></td>
                     </tr><tr v-if="!visibleOrders.length"><td colspan="5" class="p-6 text-center text-slate-500">Tidak ada pesanan pada tampilan ini.</td></tr>
                 </tbody></table></div>
                 <div class="flex items-center justify-between gap-3 border-t p-3 text-xs text-slate-500"><span>{{ filteredOrders.length }} pesanan · halaman {{ page }} / {{ pageCount }}</span><div class="flex gap-2"><button @click="page--" :disabled="page <= 1" class="rounded border px-3 py-1 disabled:opacity-40">Sebelumnya</button><button @click="page++" :disabled="page >= pageCount" class="rounded border px-3 py-1 disabled:opacity-40">Berikutnya</button></div></div>
@@ -141,7 +149,7 @@ const deferredCount = computed(() => orders.value.filter(order => isDeferred(ord
 const shortages = computed(() => dispatchStockNeeds(candidates.value).filter(item => item.qty > item.stock));
 const suggestions = computed(() => searchDispatchOrders(orders.value.filter(o=>!isConfirmed(o)), search.value));
 const canConfirm = computed(() => verified.value && !busy.value && !checking.value && !loadingFile.value && !fileError.value && props.userId && props.subscriptionActive && channelId.value && candidates.value.every(o=>!o.simple||o.createdAt&&o.createdAt<=today()) && candidates.value.length > 0 && !candidateProblems.value && !warnings.value.length);
-const statusLabel = order => isConfirmed(order) ? (inTransit.value.has(order.key)?'Sedang dalam pengiriman':'Sudah tercatat') : order.excludedReason ? 'Tidak disertakan' : isDeferred(order) ? 'Ditunda' : order.issues.length || serverErrors.value[order.key] ? 'Perlu diperiksa' : 'Siap kirim';
+const statusLabel = order => dateMismatch(order)?'Tanggal berbeda':isConfirmed(order) ? (inTransit.value.has(order.key)?'Sedang dalam pengiriman':'Sudah tercatat') : order.excludedReason ? 'Tidak disertakan' : isDeferred(order) ? 'Ditunda' : order.issues.length || serverErrors.value[order.key] ? 'Perlu diperiksa' : 'Siap kirim';
 const filteredOrders = computed(() => orders.value.filter(order=>{
     if(modelFilter.value&&!order.items.some(item=>(item.product?.modelName||'Belum cocok')===modelFilter.value))return false;
     if(view.value==='all')return true;
@@ -156,23 +164,30 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filteredOrders.value.leng
 const mappingOptions = computed(() => props.products.map(product => dispatchProductInfo(product, models.value)).filter(product => !mappingSearch.value || dispatchKey([product.sku, product.modelName, product.color, product.size].join(' ')).includes(dispatchKey(mappingSearch.value))).slice(0, 200));
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
-const savedDates=ref(new Map());
+const savedDates=ref(new Map()),dateFeedback=ref(new Map());
+const dateMismatch=order=>!!importDate.value&&savedDates.value.has(order.key)&&savedDates.value.get(order.key).date!==importDate.value;
+const corrections=computed(()=>orders.value.filter(dateMismatch));
 async function correctOrderDate(order){
     const saved=savedDates.value.get(order.key),date=importDate.value;
     if(!saved||!date||date===saved.date||busy.value||checking.value||loadingFile.value)return;
-    if(!window.confirm('Ubah tanggal pesanan '+order.orderId+' dari '+(saved.date||'tanpa tanggal')+' menjadi '+date+' di kalender Konfirmasi? Stok dan tanggal pengiriman tetap.'))return;
     const uid=props.userId;
-    busy.value=true;error.value='';
+    busy.value=true;error.value='';message.value='';
+    dateFeedback.value.set(order.key,{text:'Menyimpan dan memeriksa tanggal…'});
     try{
         await apiRequest({action:'correct_pending_date',transactionId:saved.transactionId,orderId:order.orderId,previous:saved.date,date});
         if(uid!==props.userId)return;
-        savedDates.value.set(order.key,{...saved,date});
-        message.value='Tanggal pesanan '+order.orderId+' diperbarui menjadi '+date+'. Stok tetap.';
-    }catch(e){error.value=e.message;}finally{busy.value=false;}
+        const result=await apiRequest({action:'check',orderIds:[order.orderId]});
+        if(uid!==props.userId)return;
+        const fresh=result.pendingDates?.find(x=>x.transactionId===saved.transactionId);
+        if(!fresh||fresh.date!==date)throw Error('Tanggal belum terverifikasi. Klik Baca pesanan untuk memeriksa ulang.');
+        savedDates.value.set(order.key,fresh);
+        message.value=order.orderId+' sudah tercatat di Konfirmasi pada '+date+'. Tidak perlu kirim ulang. Stok tetap.';
+        dateFeedback.value.set(order.key,{ok:true,text:message.value});
+    }catch(e){if(uid===props.userId){error.value=e.message;dateFeedback.value.set(order.key,{failed:true,text:e.message});}}finally{busy.value=false;}
 }
 function resetQueue() {
     sizeFixes.value={}; missingSizes.value=[];
-    queueRevision++; checkVersion++; checking.value=false; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map();
+    queueRevision++; checkVersion++; checking.value=false; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); dateFeedback.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map();
     rawOrders.value=[]; deferred.value=[]; confirmed.value=[]; completedHere.value=[]; overrides.value={};
     completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; idOnlyRows.value=[]; error.value=''; message.value=''; fileError.value='';
     search.value=''; searchMessage.value=''; suggestionIndex.value=-1; mappingKey.value=''; mappingSearch.value='';
@@ -215,7 +230,7 @@ async function apiRequest(body) {
 async function checkExisting() {
     if (!rawOrders.value.length || !channelId.value || !props.userId) return;
     const uid = props.userId; const channel = channelId.value; const revision = queueRevision; const version = ++checkVersion;
-    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map(); serverErrors.value = {};
+    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); dateFeedback.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map(); serverErrors.value = {};
     try {
         for (let offset = 0; offset < pending.length; offset += 200) {
             const data = await apiRequest({ action: 'check', orderIds: pending.slice(offset, offset + 200).map(order => order.orderId) });
