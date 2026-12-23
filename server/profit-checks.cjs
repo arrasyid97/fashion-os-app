@@ -9,12 +9,21 @@ const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.is
 const within=(v,a,b)=>!!day(v)&&day(v)>=a&&day(v)<=b;
 const payoutDate=t=>t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt;
 const adKey=r=>JSON.stringify([norm(r.platform),String(r.channelId||''),norm(r.model),day(r.adsDate||r.date||r.tanggal)]);
-function assess({transactions,finance,partners,records,ads,returns=[],income=[],settings,start,end,today}){
+function assess(data){
+ const {transactions,finance,partners,records,ads,returns=[],income=[],settings,start,end,today,allocationOptions}=data;
  const checks=[];
  const check=(id,label,issues,detail,scope='finance')=>checks.push({id,label,issues,ok:issues===0,detail,scope});
  const f=finance.filter(R.reportIsActive),ts=transactions.filter(t=>R.reportOrderState(t)!=='inactive');
  const type=k=>(settings.categories||[]).find(c=>c.name===k)?.type;
- const c=R.reportFinancePeriod(ts,f,start,end,type);
+ const book=R.reportFinancePeriod(ts,f,start,end,type);
+ const allocation=allocationOptions?require('./profit-allocation.cjs').allocate(data,allocationOptions,book):null;
+ const c=allocation?.calculation||book;
+ if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
+ if(allocation&&allocation.snapshot.origin<start){
+  const history=assess({...data,start:allocation.snapshot.origin,allocationOptions:null});
+  const bad=history.checks.filter(x=>x.scope==='finance'&&x.id!=='ads'&&!x.ok);
+  check('history','Koreksi kumulatif sejak '+allocation.snapshot.origin,bad.length,bad.map(x=>x.label).join(', ')||'Pencairan dan HPP periode sebelumnya diperiksa ulang.','payment');
+ }
  const settled=ts.filter(t=>R.reportOrderState(t)==='settled'&&within(payoutDate(t),start,end));
  const payouts=f.filter(r=>r.isMarketplaceIncomeReport===true&&within(r.periodeSelesai||r.tanggal,start,end));
  const groups=new Map();
@@ -39,7 +48,7 @@ function assess({transactions,finance,partners,records,ads,returns=[],income=[],
  for(const [k,v] of logs)if((posted.get(k)??0)!==v)badAds++;
  for(const [k,v] of posted)if(!logs.has(k)||logs.get(k)!==v)badAds++;
  const manual=expenses.filter(r=>R.reportIsAdsExpense(r)&&r.source!=='ads_daily_expense').length;
- check('ads','Iklan terpakai dan pembukuan',badAds+manual,logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
+ check('ads','Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
  const topups=income.filter(r=>within(r.release,start,end)&&Number(r.topup||0)!==0).length;
  check('topup','Potongan saldo iklan',topups,'Rincian pencairan dengan top-up harus direkonsiliasi manual agar tidak dipotong dua kali.');
  const pending=ts.filter(t=>R.reportOrderState(t)==='pending'&&within(t.tanggalTerkirim||t.tanggal,start,end)).length;
@@ -66,6 +75,6 @@ function assess({transactions,finance,partners,records,ads,returns=[],income=[],
  check('shares','Riwayat pembagian laba',badPayment,'Periode tumpang tindih, perubahan laba/porsi setelah pembayaran, atau pembayaran lama tanpa periode jelas harus diperiksa.','payment');
  check('period','Periode telah selesai',end<today&&start<=end?0:1,'Hari berjalan belum dapat ditutup.');
  const financeOk=checks.filter(x=>x.scope==='finance').every(x=>x.ok)&&c.netProfit!==null;
- return {checks,financeOk,ok:financeOk&&checks.every(x=>x.ok)&&partners.length>0&&c.settledOrders>0,calculation:c,beneficiaries};
+ return {...(allocation?{allocation,book}:{}),checks,financeOk,ok:financeOk&&checks.every(x=>x.ok)&&partners.length>0&&c.settledOrders>0,calculation:c,beneficiaries};
 }
 module.exports={assess,validDate,money};

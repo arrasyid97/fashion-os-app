@@ -14,7 +14,12 @@ function subscription(profile){
  const ms=d?.toMillis?d.toMillis():d?.seconds!==undefined?d.seconds*1000:new Date(d||0).getTime();
  if(!(ms>Date.now()))fail('Langganan tidak aktif.',403);
 }
-async function snapshot(db,tx,uid,period){
+async function snapshot(db,tx,uid,period,options){
+ let first=period.start;
+ if(options){
+  const saved=await tx.get(db.collection('investor_payments').where('userId','==',uid));
+  first=require('./profit-allocation.cjs').baseline(saved.docs.map(d=>d.data()),period.start);
+ }
  const root=db.collection('settings').doc(uid),user=db.collection('users').doc(uid);
  const queries=[
   ['transactions',db.collection('transactions').where('userId','==',uid)],
@@ -22,18 +27,18 @@ async function snapshot(db,tx,uid,period){
   ['partners',db.collection('investors').where('userId','==',uid)],
   ['records',db.collection('investor_payments').where('userId','==',uid)],
   ['returns',db.collection('returns').where('userId','==',uid)],
-  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',period.start).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',period.start).where('release','<=',period.end)]])
+  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',first).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',first).where('release','<=',period.end)]])
  ];
  const [settings,profile,...snaps]=await Promise.all([tx.get(root),tx.get(user),...queries.map(([,q])=>tx.get(q))]);
  const data=Object.fromEntries(queries.map(([k],i)=>[k,snaps[i].docs.map(d=>({...d.data(),id:d.id}))]));
  const versions=queries.map(([k],i)=>[k,snaps[i].docs.map(d=>[d.id,d.updateTime?.seconds??null,d.updateTime?.nanoseconds??null]).sort((a,b)=>a[0].localeCompare(b[0]))]);
- const digest=hash([uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
- return {data:{...data,settings:settings.data()||{},ads:['shopee','tiktok'].flatMap(p=>data[p+'_ads'].map(r=>({...r,platform:p}))),income:[...data.shopee_income,...data.tiktok_income],...period},digest,profile:profile.data()||{}};
+ const digest=hash([options?[options.actual,options.cash,options.reserve,options.openingLoss,options.topups]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
+ return {data:{...data,allocationOptions:options,settings:settings.data()||{},ads:['shopee','tiktok'].flatMap(p=>data[p+'_ads'].map(r=>({...r,platform:p}))),income:[...data.shopee_income,...data.tiktok_income],...period},digest,profile:profile.data()||{}};
 }
 async function validateProfit({db,userId,input}){
  const period=periodOf(input);
  return db.runTransaction(async tx=>{
-  const s=await snapshot(db,tx,userId,period);
+  const s=await snapshot(db,tx,userId,period,input.allocation);
   return {...assess(s.data),digest:s.digest,validatedAt:new Date().toISOString(),start:period.start,end:period.end};
  },{readOnly:true});
 }
@@ -58,6 +63,7 @@ async function recordProfit({db,userId,input}){
  const period=periodOf(input);assertAttested(input);
  const beneficiary=String(input.beneficiary||''),value=input.amount,date=input.paymentDate,method=input.method;
  if(!beneficiary||!money(value)||value<=0||!validDate(date)||date<period.end||date>period.today||!['transfer','tunai'].includes(method))fail('Data pembayaran tidak valid.',400);
+ if(!input.allocation)fail("Muat ulang halaman dan validasi alokasi iklan.");
  const requestId=hash([userId,input.digest,beneficiary,value,date,method,period.start,period.end]);
  const paymentRef=db.collection('investor_payments').doc('validated-'+requestId),financeRef=db.collection('keuangan').doc('validated-'+requestId);
  const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
@@ -66,7 +72,7 @@ async function recordProfit({db,userId,input}){
   if(existing.exists&&existing.data().partnershipTest)fail("Pembayaran ditandai sebagai data uji. Validasi ulang.");
   if(existing.exists&&existingFinance.exists&&existing.data().userId===userId&&existingFinance.data().userId===userId)return {payment:{...existing.data(),id:paymentRef.id},finance:{...existingFinance.data(),id:financeRef.id},already:true};
   if(existing.exists||existingFinance.exists)fail('Catatan pembayaran tidak konsisten. Periksa riwayat.');
-  const s=await snapshot(db,tx,userId,period);subscription(s.profile);
+  const s=await snapshot(db,tx,userId,period,input.allocation);subscription(s.profile);
   const result=assess(s.data);
   if(s.digest!==input.digest)fail('Data berubah setelah validasi. Validasi ulang sebelum mencatat pembayaran.');
   if(!result.ok)fail('Rekonsiliasi belum lulus. Pembayaran diblokir.');
@@ -74,7 +80,7 @@ async function recordProfit({db,userId,input}){
   if(!share||value>share.remaining)fail('Nominal melebihi sisa bagian laba terverifikasi.');
   const owner=beneficiary==='owner',c=result.calculation,at=new Date(date+'T12:00:00+07:00');
   const label=period.start+' s/d '+period.end;
-  const payment={id:paymentRef.id,userId,recordType:owner?'owner_profit_share':'profit_share',...(owner?{beneficiaryType:'owner_operator',beneficiaryName:share.name}:{investorId:share.id,investorName:share.name,investorShare:value}),period:label,periodStart:period.start,periodEnd:period.end,payoutTotal:c.payoutAmount,hppTotal:c.soldHpp,operatingExpenses:c.operatingCosts,profitBasis:c.netProfit,profitSharePercentage:share.percent,shareDue:share.due,amountPaid:value,totalPayment:value,paymentDate:at,paymentMethod:method,note:'Pembayaran bagi hasil terverifikasi · '+label,validationDigest:s.digest,validatedAt:new Date().toISOString(),externalReconciliationAttested:true,financeRecordId:financeRef.id};
+  const payment={allocationV2:result.allocation.snapshot,cashVerified:input.allocation.cash,id:paymentRef.id,userId,recordType:owner?'owner_profit_share':'profit_share',...(owner?{beneficiaryType:'owner_operator',beneficiaryName:share.name}:{investorId:share.id,investorName:share.name,investorShare:value}),period:label,periodStart:period.start,periodEnd:period.end,payoutTotal:c.payoutAmount,hppTotal:c.soldHpp,operatingExpenses:c.operatingCosts,profitBasis:c.netProfit,profitSharePercentage:share.percent,shareDue:share.due,amountPaid:value,totalPayment:value,paymentDate:at,paymentMethod:method,note:'Pembayaran bagi hasil terverifikasi · '+label,validationDigest:s.digest,validatedAt:new Date().toISOString(),externalReconciliationAttested:true,financeRecordId:financeRef.id};
   const finance={id:financeRef.id,userId,jenis:'pengeluaran',kategori:owner?'Pembayaran Bagian Pengelola':'Pembayaran Bagi Hasil',jumlah:value,amount:value,tanggal:at,catatan:share.name+' · '+label,sumber:'kerja_sama_modal_bagi_hasil',...(owner?{isOwnerProfitDistribution:true}:{investorId:share.id}),isCapitalPartnershipTransfer:true,excludeFromProfitCalculation:true,isProfitDistribution:true,periodeLabaTahun:Number(period.end.slice(0,4)),periodeLabaBulan:Number(period.end.slice(5,7)),periodeMulai:period.start,periodeSelesai:period.end,paymentRecordId:paymentRef.id,validationDigest:s.digest};
   tx.create(paymentRef,payment);tx.create(financeRef,finance);tx.set(lock,{revision:(Number(lockSnap.data()?.revision)||0)+1,updatedAt:new Date()},{merge:true});
   return {payment,finance,already:false};
