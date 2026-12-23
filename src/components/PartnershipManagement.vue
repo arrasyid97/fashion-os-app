@@ -1,13 +1,28 @@
 <template>
 <Teleport to="body">
 <div v-if="removal" class="fixed inset-0 flex items-center justify-center bg-slate-900/60 p-4" style="z-index:99999">
-<section role="dialog" aria-modal="true" aria-label="Hapus catatan" class="max-w-md w-full rounded-2xl bg-white text-slate-900 shadow-xl p-5 space-y-4">
-<h3 class="font-bold">{{removal.title}}</h3>
-<p class="text-sm">{{removal.label}}</p>
-<p class="text-sm" role="status">{{removal.detail}}</p>
+<section role="dialog" aria-modal="true" aria-label="Hapus catatan" class="max-w-md w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-white text-slate-900 shadow-xl p-5 space-y-4">
+<div>
+<p class="text-xs font-semibold uppercase tracking-wide text-indigo-700">Kerja Sama Modal</p>
+<h3 class="text-xl font-bold mt-1">{{removal.title}}</h3>
+</div>
+<div v-if="removal.payload.kind==='initial'" class="rounded-xl bg-slate-50 border border-slate-200 p-4">
+<div class="font-semibold break-words">{{removal.name}}</div>
+<div class="text-sm text-slate-600">Modal awal · {{removal.dateLabel}}</div>
+<div class="mt-1 text-2xl font-bold tabular-nums">{{currency(removal.payload.amount)}}</div>
+</div>
+<p v-else class="text-sm">{{removal.label}}</p>
+<div v-if="removal.ready && removal.payload.kind==='initial'" class="space-y-2 text-sm">
+<h4 class="font-semibold">Dampak penghapusan</h4>
+<dl class="divide-y rounded-xl border px-3">
+<div class="py-2 flex justify-between gap-3"><dt>Riwayat modal</dt><dd class="font-semibold text-red-700">Catatan dihapus</dd></div>
+<div class="py-2 flex justify-between gap-3"><dt>Keuangan</dt><dd class="font-semibold text-right">{{removal.payload.financeId ? 'Pemasukan terkait dihapus' : 'Tidak berubah'}}</dd></div>
+</dl>
+</div>
+<p class="text-sm leading-relaxed text-slate-700" role="status">{{removal.detail}}</p>
 <p v-if="removal.error" role="alert" class="text-red-700 text-sm">{{removal.error}}</p>
 <div class="flex gap-2 justify-end"><button type="button" class="rounded-lg border px-4 py-2" :disabled="saving" @click="removal=null">{{removal.ready?'Batal':'Tutup'}}</button>
-<button v-if="removal.ready" type="button" class="bg-red-700 text-white rounded-lg px-4 py-2" :disabled="saving" @click="requestRemoval(false)">Ya, hapus</button></div>
+<button v-if="removal.ready" type="button" class="bg-red-700 text-white rounded-lg px-4 py-2" :disabled="saving" @click="requestRemoval(false)">{{removal.payload.kind==='initial'?'Hapus catatan modal':'Hapus data uji'}}</button></div>
 </section></div>
 </Teleport>
     <div class="min-h-screen bg-slate-50 p-4 sm:p-8" @click.capture="resetGuardedAction">
@@ -376,7 +391,8 @@ const removal=ref(null);
 function removeEntry(row,kind){
  if(saving.value)return;
  const value=Number(row.amountPaid??row.investorShare??row.amount??row.totalPayment);
- removal.value={uid:props.userId,title:kind==='initial'?'Hapus modal awal':'Hapus pembayaran uji',
+ const date=reportDate(row.paymentDate||row.requestDate);
+ removal.value={name:row.investorName||partnerName(row.investorId),dateLabel:date?new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date(date+'T00:00:00+07:00')):'Tanggal tidak tersedia',uid:props.userId,title:kind==='initial'?'Hapus modal awal':'Hapus pembayaran uji',
  label:[row.beneficiaryName||row.investorName||partnerName(row.investorId),row.period||displayDate(row.paymentDate),currency(value)].join(' · '),
  payload:{paymentId:row.id,kind,investorId:String(row.investorId||''),amount:value,date:reportDate(row.paymentDate||row.requestDate)}};
  requestRemoval(true);
@@ -393,13 +409,21 @@ async function requestRemoval(preview){
    dialog.detail=result.detail;dialog.payload.financeId=result.financeId;dialog.payload.reviewKey=result.reviewKey;dialog.ready=true;return;
   }
   if(result.removed!==dialog.payload.paymentId)throw Error('Server belum mengonfirmasi penghapusan.');
+  dialog.confirmed=true;
   markSharedDirty('investment','finance');
   await loadData();
   if(dialog.uid!==props.userId)return;
   if(loadError.value||[...records.value,...testPayments.value].some(r=>r.id===result.removed))throw Error(loadError.value||'Daftar belum diperbarui. Klik Muat ulang data.');
   dialog.title='Catatan sudah dihapus';dialog.detail='Catatan sudah tidak muncul dalam daftar aktif maupun data uji.';
   reviewNotice.value=dialog.detail;
- }catch(e){dialog.detail='';dialog.error=e.message||'Gagal memeriksa catatan. Silakan coba lagi.';}finally{saving.value=false;}
+ }catch(e){
+  if(dialog.confirmed){
+   dialog.title='Penghapusan terkonfirmasi';
+   dialog.detail='Server sudah menghapus catatan. Daftar belum berhasil diperbarui.';
+   dialog.error='Muat ulang halaman untuk melihat hasilnya. Tidak perlu menghapus lagi.';
+   return;
+  }
+  dialog.detail='';dialog.error=e.message||'Gagal memeriksa catatan. Silakan coba lagi.';}finally{saving.value=false;}
 }
 async function changeTest(row,archive){
     if(saving.value||loading.value||verifying.value||!props.subscriptionActive)return;
