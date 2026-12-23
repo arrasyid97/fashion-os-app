@@ -192,31 +192,3 @@ export function stageFabricPurchase(batch, db, doc, rows, now=new Date()){
     return {id,...expense};
 }
 
-export function planFabricSync(rows,expenses){
-    const groups=new Map(),review=[],plans=[];
-    const shares=allocateFabricAdmin(rows);
-    for(const row of rows){
-        if(isFabricComplete(row))continue;
-        const key=row.purchaseId||row.id;
-        if(!groups.has(key))groups.set(key,[]);
-        groups.get(key).push(row);
-    }
-    for(const [key,items] of groups){
-        const date=asFabricDate(items[0].tanggalBeli);
-        const total=items.reduce((sum,r)=>sum+fabricPurchaseValue(r)+shares.get(r.id),0);
-        const ambiguous=expenses.some(e=>{
-            if(!['pengeluaran','biaya'].includes(e.jenis)||e.source==='fabric_shopping_operations')return false;
-            if(items.some(r=>e.fabricStockIds?.includes(r.id)||e.fabricStockId===r.id))return true;
-            if(e.fabricStockIds?.length)return false;
-            if(e.fabricPurchaseIds?.includes(key)||e.fabricPurchaseId===key||e.purchaseId===key||e.id==='fabric_'+key)return true;
-            const notes=[e.kategori,e.catatan].join(' ').toLowerCase();
-            return items.some(r=>r.kodeKain&&notes.includes(r.kodeKain.toLowerCase()))||
-                (Math.abs(Number(e.jumlah)-total)<0.01&&(/kain|bahan/.test(notes)||asFabricDate(e.tanggal)?.toISOString().slice(0,10)===date?.toISOString().slice(0,10)));
-        });
-        if(!date||ambiguous||!Number.isFinite(total)||items.some(r=>r.financeRecordId||!fabricPurchaseValue(r)||asFabricDate(r.tanggalBeli)?.getTime()!==date.getTime())){
-            review.push(items.map(r=>r.kodeKain||r.id).join(', '));continue;
-        }
-        plans.push({date,total,selectedIds:items.map(r=>r.id)});
-    }
-    return {plans,review};
-}
