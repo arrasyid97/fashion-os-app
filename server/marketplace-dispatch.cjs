@@ -41,7 +41,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
         const simple=order.simple===true,orderDate=dayKey(order.orderCreatedAt);
         if(simple&&(!orderDate||orderDate>shipDate||orderDate>dayKey(now)))fail(400,'Tanggal pesanan template wajib valid dan tidak boleh melebihi tanggal pengiriman atau hari ini.', 'invalid_order_date',{orderId});
-        return { orderId, reopenVersion:text(order.reopenVersion), items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
+        return { orderId, appendVersion:text(order.appendVersion), reopenVersion:text(order.reopenVersion), items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
     });
     if (new Set(orders.map(order => key(order.orderId))).size !== orders.length) fail(400, 'ID pesanan ganda dalam konfirmasi yang sama.');
     const allProductIds = [...new Set(orders.flatMap(order => order.items.map(item => item.productId)))];
@@ -71,6 +71,16 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                 (String(record.channelId) === channelId || platformOf(record.platform || record.channel) === platform));
             const unknown = old.some(record => key(record.marketplaceOrderId) === key(order.orderId) && !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId);
             if (unknown && !canonical.exists && !matches.length) fail(409, 'ID ' + order.orderId + ' sudah ada pada transaksi lama yang marketplace-nya belum jelas. Periksa Riwayat Transaksi.', 'legacy_order_ambiguous', { orderId: order.orderId });
+            if(order.appendVersion){
+                const prior=matches[0];
+                if(unknown||matches.length!==1||(canonical.exists&&canonical.id!==prior.id)||!canAppend(prior,platform,channelId)||text(prior.marketplaceOrderId).toUpperCase()!==order.orderId.toUpperCase())fail(409,'Pesanan berubah. Baca ulang sebelum menambah varian.');
+                const used=new Set(prior.items.map(i=>String(i.docId)));
+                const fresh=order.items.filter(i=>!used.has(i.productId));
+                if(!fresh.length){duplicates.push(order.orderId);return;}
+                if(versions.get(prior.id)!==order.appendVersion||fresh.length!==order.items.length)fail(409,'Daftar varian berubah. Baca ulang agar stok tidak terpotong dua kali.');
+                newOrders.push({...order,items:fresh,prior,transactionRef:db.collection('transactions').doc(prior.id)});
+                return;
+            }
             if (!unknown && matches.length===1 && (!canonical.exists || canonical.id===matches[0].id) && reopenable(matches[0],platform,channelId)) {
                 const prior=matches[0];
                 if (!order.reopenVersion || order.reopenVersion!==versions.get(prior.id)) fail(409,'Pembatalan berubah. Unggah ulang dan periksa pesanan '+order.orderId+'.');
@@ -135,12 +145,22 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                     ukuran: p.variant || p.varian || p.ukuran || model?.ukuran || '', varian: p.variant || p.varian || p.ukuran || model?.ukuran || '',
                     model_id: p.model_id || p.modelId || '', platformSellerSku: item.platformSellerSku, platformSkuId: item.platformSkuId, platformProductId: item.platformProductId, variasiEkspor: item.variasiEkspor });
             });
-            const items = [...merged.values()];
+            const items = [...(order.prior?.items||[]),...merged.values()];
+            if(items.length>200)fail(400,'Terlalu banyak varian untuk satu pesanan.');
             const totalHpp = items.reduce((sum, item) => sum + item.hpp * item.qty, 0);
-            if(items.some(i=>i.omzetProduk!==null&&!Number.isSafeInteger(i.omzetProduk)))fail(400,'Subtotal omzet melewati batas angka.');
+            if(items.some(i=>i.omzetProduk!=null&&!Number.isSafeInteger(i.omzetProduk)))fail(400,'Subtotal omzet melewati batas angka.');
             const totalOmzetProduk = items.every(i=>Number.isSafeInteger(i.omzetProduk)) ? items.reduce((s,i)=>s+i.omzetProduk,0) : null;
             if(totalOmzetProduk!==null&&!Number.isSafeInteger(totalOmzetProduk))fail(400,'Total omzet melewati batas angka.');
             if (!Number.isFinite(totalHpp) || totalHpp > Number.MAX_SAFE_INTEGER) fail(400, 'Total HPP pesanan melewati batas angka.');
+            if(order.prior){
+                const prior=order.prior;
+                const join=(a,b,c)=>[...new Set([...(a||[]),b,...c].filter(Boolean))];
+                const trackingNumbers=join(prior.trackingNumbers,prior.trackingNumber,order.trackingNumbers);
+                const externalPackageIds=join(prior.externalPackageIds,prior.externalPackageId,order.packageIds);
+                const updated={...prior,items,totalHpp,totalOmzetProduk,trackingNumbers,externalPackageIds,
+                    trackingNumber:prior.trackingNumber||trackingNumbers[0]||'',externalPackageId:prior.externalPackageId||externalPackageIds[0]||'',variantsUpdatedAt:now};
+                return updated;
+            }
             return { id: order.transactionRef.id, userId, platform, channelId, channel: channel.name,
                 marketplaceOrderId: order.orderId, externalPackageId: order.packageIds[0] || '', externalPackageIds: order.packageIds,
                 trackingNumber: order.trackingNumbers[0] || '', trackingNumbers: order.trackingNumbers,
@@ -169,6 +189,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             const data = { ...record }; delete data.id;
             transaction.set(db.collection('transactions').doc(record.id), data);
         });
+        for(const row of saved)for(const field of ['tanggal','tanggalTerkirim','shipmentConfirmedAt'])if(row[field]?.toDate)row[field]=row[field].toDate();
         return { transactions: saved, stockDeltas: Object.fromEntries(needs), stockAfter, duplicateOrders: duplicates };
     });
 }
@@ -201,7 +222,7 @@ async function inspectDispatchOrders({ db, userId, input }) {
             const tx=matching[0];
             if(matching.length===1 && String(tx.channelId)===channelId && pendingOrder(tx)){
                 inTransit.push(orderId);
-                pendingDates.push({orderId,transactionId:tx.id,date:calendarDate(tx)});
+                pendingDates.push({orderId,transactionId:tx.id,date:calendarDate(tx),...(canAppend(tx,platform,channelId)?{appendVersion:tx.version,productIds:tx.items.map(i=>String(i.docId))}:{})});
             }
         }
         else if (sameId.some(record => !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId)) uncertain.push({ orderId, message: 'ID ada pada transaksi lama yang marketplace-nya belum jelas.' });
@@ -210,6 +231,11 @@ async function inspectDispatchOrders({ db, userId, input }) {
 }
 module.exports.inspectDispatchOrders = inspectDispatchOrders;
 
+function canAppend(t,platform,channelId){
+    return pendingOrder(t)&&String(t.channelId)===channelId&&platformOf(t.platform||t.channel)===platform&&t.stockDeductionApplied===true&&
+        !t.archived&&!t.deletedAt&&!t.cancelledBeforeShipping&&!t.stockRestored&&Array.isArray(t.items)&&t.items.length>0&&
+        t.items.every(i=>i.docId&&Number(i.hpp)>0&&Number.isSafeInteger(i.qty)&&i.qty>0);
+}
 function pendingOrder(t){
     return ['','belumcair','waiting'].includes(key(t.statusPencairan))&&reportOrderState(t)==='pending'&&!t.tanggalPencairan&&!t.tanggalDanaDilepas;
 }
