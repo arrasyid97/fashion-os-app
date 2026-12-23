@@ -23,11 +23,6 @@
         <p class="font-semibold text-slate-900">Anggaran sesuai riwayat pembelian · {{ periodGroups.length }} nota</p>
         <p class="mt-1">{{ number(purchaseYard) }} yard × {{ money(DEFAULT_SHOPPING_RATE) }} = <strong>{{ money(shoppingAmount(purchaseYard,DEFAULT_SHOPPING_RATE)) }}</strong></p>
         <p class="mt-1 text-xs text-slate-500">Ringkasan hanya mencakup nota yang masih ada di Riwayat Pembelian. Nilai yang sudah dibayar mengikuti panjang dan tarif saat pembayaran.</p>
-        <details v-if="archivedGroups.length" class="mt-3 border-t pt-3">
-            <summary class="cursor-pointer font-semibold text-slate-600">Arsip pembayaran di luar ringkasan ({{ archivedGroups.length }} nota)</summary>
-            <p class="my-2 text-xs text-slate-600">Nota ini tidak ditemukan di Riwayat Pembelian. Catatan pembayaran tetap disimpan. Periksa Keuangan jika ada transaksi yang perlu dikoreksi.</p>
-            <ul class="divide-y"><li v-for="g in archivedGroups" :key="g.purchaseId" class="flex flex-wrap justify-between gap-2 py-2 text-xs"><span>{{ g.code }} · {{ formatDate(g.date) }} · {{ g.names }}</span><span>{{ number(g.yard) }} yard · {{ money(g.amount) }}</span></li></ul>
-        </details>
     </div>
     <p v-if="summary.review.count" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">Pembelian lama belum memiliki status operasional. Jika pernah dibayar, pilih <strong>Sudah dibayar sebelumnya</strong> agar tidak membuat pengeluaran kedua. Jika belum dibayar, pilih <strong>Tetapkan belum dibayar</strong> atau langsung catat pembayarannya.</p>
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -75,7 +70,6 @@ const matchedGroups = computed(() => {
     return filtered.filter(group => !term || [group.code, group.names, group.store].some(value => value.toLowerCase().includes(term)));
 });
 const periodGroups = computed(() => matchedGroups.value.filter(group => !group.archived));
-const archivedGroups = computed(() => matchedGroups.value.filter(group => group.archived));
 const purchaseYard = computed(() => periodGroups.value.reduce((sum,group)=>sum+group.currentYard,0));
 const summary = computed(() => summarizeShoppingGroups(periodGroups.value));
 const visibleGroups = computed(() => periodGroups.value.filter(group => statusFilter.value === 'all' || group.status === statusFilter.value));
