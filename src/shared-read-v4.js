@@ -56,19 +56,20 @@ export async function loadMonitorV4(uid){
  const [transactions,expenses,ads]=await Promise.all([loadSalesV4(uid),loadFinanceV4(uid),loadAdsV4(uid)]);
  return {transactions,expenses,logs:[...ads.shopee_ads_daily.map(r=>({...r,platform:'shopee'})),...ads.tiktok_ads_daily.map(r=>({...r,platform:'tiktok'}))],reports:[...ads.shopee_ads_income.map(r=>({...r,platform:'shopee'})),...ads.tiktok_ads_income.map(r=>({...r,platform:'tiktok'}))]};
 }
-export function loadPartnershipV3(uid){
- return once(uid+'/partnership',async()=>{
+export function loadPartnershipV3(uid,fresh=false){
+ const read=async()=>{
   user(uid);
   const readVersion=async()=>Number((await getDocFromServer(doc(db,'user_sync',uid))).data()?.module_investment_version)||0;
   const version=await readVersion(),snap=await readModuleCacheSnapshot('investment','partnership-v3',uid);
   const cached=snap?.payload;
-  if(!snap?.dirty&&cached?.version===version&&Array.isArray(cached.partners)&&Array.isArray(cached.records)){user(uid);return cached;}
+  if(!fresh&&!snap?.dirty&&cached?.version===version&&Array.isArray(cached.partners)&&Array.isArray(cached.records)){user(uid);return cached;}
   const [partners,records]=await Promise.all(['investors','investor_payments'].map(n=>getDocsFromServer(query(collection(db,n),where('userId','==',uid)))));
   const value={version,partners:partners.docs.map(d=>({...d.data(),id:d.id})),records:records.docs.map(d=>({...d.data(),id:d.id}))};
   user(uid);
   if(await readVersion()===version){user(uid);await writeIncrementalModuleCache('investment','partnership-v3',value,version,uid);}
   return value;
- });
+ };
+ return fresh?read():once(uid+'/partnership',read);
 }
 export function markSharedDirty(...modules){for(const m of modules)invalidateModuleCache(m);}
 export function summarizeAdsYear(ads,year){

@@ -119,17 +119,21 @@ module.exports.markTestDistribution=markTestDistribution;
 
 async function removePartnershipEntry({db,userId,input}){
  const {paymentId,confirmed,amount,investorId,kind}=input;
- if(!userId||!confirmed||typeof paymentId!=='string'||!paymentId||paymentId.includes('/')||!money(amount)||!['initial','test'].includes(kind))fail('Pilih catatan yang ingin dihapus.',400);
+ const preview=input.preview===true;
+ if(!userId||(!preview&&confirmed!==true)||typeof paymentId!=='string'||!paymentId||paymentId.includes('/')||!money(amount)||!['initial','test'].includes(kind))fail('Pilih catatan yang ingin dihapus.',400);
  const ref=db.collection('investor_payments').doc(paymentId);
  const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
  return db.runTransaction(async tx=>{
   const [row,user,guard]=await Promise.all([tx.get(ref),tx.get(db.collection('users').doc(userId)),tx.get(lock)]);
   subscription(user.data()||{});
   const r=row.data();
-  if(!r||r.userId!==userId||r.deleted||String(r.investorId||'')!==investorId||Number(r.amountPaid??r.investorShare??r.amount??r.totalPayment)!==amount||dayOf(r)!==input.date)fail('Catatan telah berubah. Muat ulang data.');
+  if(r?.userId===userId&&r.deleted)return {removed:paymentId,already:true};
+  if(!r||r.userId!==userId||String(r.investorId||'')!==investorId||Number(r.amountPaid??r.investorShare??r.amount??r.totalPayment)!==amount||dayOf(r)!==input.date)fail('Catatan telah berubah. Muat ulang data.');
   const removed={deleted:true,status:'deleted',deletedAt:new Date(),partnershipTest:false};
   if(kind==='test'){
    if(!r.partnershipTest||r.status!=='nonaktif'||r.recordType==='capital_contribution'||r.recordType==='principal_return')fail('Hanya pembayaran uji yang sudah dikecualikan dapat dihapus.');
+   if(preview)return {detail:'Hapus pembayaran uji dari daftar? '+(r.financeRecordId?'Catatan uji terkait di Keuangan ikut dihapus.':'Tidak ada perubahan di Keuangan.'),financeId:r.financeRecordId||''};
+   if((r.financeRecordId||'')!==input.financeId)fail('Tautan berubah. Buka ulang catatan.');
    if(r.financeRecordId){
     const fRef=db.collection('keuangan').doc(r.financeRecordId),f=(await tx.get(fRef)).data();
     if(!f||f.userId!==userId||!f.partnershipTest||f.status!=='nonaktif'||f.paymentRecordId!==paymentId||!f.isProfitDistribution||Number(f.jumlah??f.amount)!==amount)fail('Catatan Keuangan terkait tidak cocok.');
@@ -141,12 +145,19 @@ async function removePartnershipEntry({db,userId,input}){
    const [snap,payments,finance]=await Promise.all([tx.get(partner),...['investor_payments','keuangan'].map(c=>tx.get(db.collection(c).where('userId','==',userId)))]);
    const p=snap.data();
    const active=payments.docs.map(d=>d.data()).filter(x=>x.investorId===investorId&&R.reportIsActive(x));
-   if(!p||p.userId!==userId||Number(p.amount)!==amount||R.reportDate(p.startDate)!==input.date||active.some(x=>x.recordType==='principal_return')||active.filter(x=>x.recordType==='capital_contribution'&&(x.paymentMethod==='modal_awal'||x.note==='Modal awal kerja sama')).length!==1)fail('Periksa saldo modal, tanggal atau pengembalian modal terlebih dahulu.');
-   const linked=finance.docs.filter(d=>{const x=d.data();return R.reportIsActive(x)&&x.investorId===investorId&&String(x.catatan||'').startsWith('Modal awal dari ')});
-   if(linked.length!==1)fail('Tidak ditemukan satu pemasukan modal yang cocok. Periksa Keuangan.');
-   const f=linked[0].data();
-   if(f.jenis!=='pemasukan'||!f.isCapitalPartnershipTransfer||Number(f.jumlah??f.amount)!==amount||R.reportDate(f.tanggal)!==input.date||linked[0].id!==input.financeId)fail('Pemasukan modal tidak sesuai. Muat ulang data.');
-   tx.update(linked[0].ref,removed);
+   if(!p||p.userId!==userId||Number(p.amount)!==amount)fail('Saldo awal pemodal sudah berbeda dari nominal catatan. Periksa data pemodal.');
+   if(active.some(x=>x.recordType==='principal_return'))fail('Modal sudah pernah dikembalikan. Periksa pengembalian sebelum menghapus modal awal.');
+   if(active.filter(x=>x.recordType==='capital_contribution'&&(x.paymentMethod==='modal_awal'||x.note==='Modal awal kerja sama')).length!==1)fail('Periksa saldo modal, tanggal atau pengembalian modal terlebih dahulu.');
+   const linked=finance.docs.filter(d=>{
+    const x=d.data();
+    return R.reportIsActive(x)&&x.investorId===investorId&&(String(x.catatan||'').startsWith('Modal awal dari ')||d.id===r.financeRecordId);
+   });
+   if(linked.length>1)fail('Ada beberapa pemasukan modal awal yang terhubung. Periksa duplikat di Keuangan.');
+   const target=linked[0],f=target?.data();
+   if(target&&(f.userId!==userId||f.jenis!=='pemasukan'||!f.isCapitalPartnershipTransfer||Number(f.jumlah??f.amount)!==amount||R.reportDate(f.tanggal)!==input.date))fail('Tanggal atau nominal pemasukan modal tidak sesuai. Periksa Keuangan.');
+   if(preview)return {financeId:target?.id||'',detail:'Modal awal pemodal menjadi Rp0. Profil dan persentase bagi hasil tetap. '+(target?'Pemasukan awal yang terhubung ikut dihapus dari Keuangan.':'Tidak ada pemasukan awal yang terhubung. Hanya catatan modal yang dihapus. Periksa Keuangan secara terpisah.')};
+   if((target?.id||'')!==input.financeId)fail('Tautan Keuangan berubah. Buka ulang catatan.');
+   if(target)tx.update(target.ref,removed);
    tx.update(partner,{amount:0,initialCapitalRemoved:true});
   }
   tx.update(ref,removed);

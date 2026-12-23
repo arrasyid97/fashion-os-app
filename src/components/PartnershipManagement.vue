@@ -1,4 +1,15 @@
 <template>
+<Teleport to="body">
+<div v-if="removal" class="fixed inset-0 flex items-center justify-center bg-slate-900/60 p-4" style="z-index:99999">
+<section role="dialog" aria-modal="true" aria-label="Hapus catatan" class="max-w-md w-full rounded-2xl bg-white text-slate-900 shadow-xl p-5 space-y-4">
+<h3 class="font-bold">{{removal.title}}</h3>
+<p class="text-sm">{{removal.label}}</p>
+<p class="text-sm" role="status">{{removal.detail}}</p>
+<p v-if="removal.error" role="alert" class="text-red-700 text-sm">{{removal.error}}</p>
+<div class="flex gap-2 justify-end"><button type="button" class="rounded-lg border px-4 py-2" :disabled="saving" @click="removal=null">{{removal.ready?'Batal':'Tutup'}}</button>
+<button v-if="removal.ready" type="button" class="bg-red-700 text-white rounded-lg px-4 py-2" :disabled="saving" @click="requestRemoval(false)">Ya, hapus</button></div>
+</section></div>
+</Teleport>
     <div class="min-h-screen bg-slate-50 p-4 sm:p-8" @click.capture="resetGuardedAction">
         <div class="mx-auto max-w-7xl space-y-6">
             <header>
@@ -361,20 +372,34 @@ async function reloadPeriod(){
     reviewNotice.value=loadError.value||'Data periode telah dimuat ulang.';
 }
 const testPayments=ref([]);
-async function removeEntry(row,kind){
- const uid=props.userId,initial=kind==='initial',investorId=String(row.investorId||'');
+const removal=ref(null);
+function removeEntry(row,kind){
+ if(saving.value)return;
  const value=Number(row.amountPaid??row.investorShare??row.amount??row.totalPayment);
- const linked=initial?financeRecords.value.find(f=>reportIsActive(f)&&f.investorId===investorId&&String(f.catatan||'').startsWith('Modal awal dari ')):null;
- const detail=initial?'Modal awal menjadi Rp0 dan pemasukan terkait dikeluarkan dari Keuangan. Profil, porsi dan tambahan modal tetap.':'Catatan ini akan hilang dari daftar uji dan tidak bisa dipulihkan dari halaman ini.';
- if(saving.value||!window.confirm('Hapus '+(initial?'modal awal':'pembayaran uji')+' '+(row.beneficiaryName||row.investorName||partnerName(investorId))+' · '+currency(value)+' · '+(row.period||displayDate(row.paymentDate))+'?\n'+detail))return;
- saving.value=true;clearVerification();
+ removal.value={uid:props.userId,title:kind==='initial'?'Hapus modal awal':'Hapus pembayaran uji',
+ label:[row.beneficiaryName||row.investorName||partnerName(row.investorId),row.period||displayDate(row.paymentDate),currency(value)].join(' · '),
+ payload:{paymentId:row.id,kind,investorId:String(row.investorId||''),amount:value,date:reportDate(row.paymentDate||row.requestDate)}};
+ requestRemoval(true);
+}
+async function requestRemoval(preview){
+ const dialog=removal.value;
+ if(!dialog||dialog.uid!==props.userId||saving.value)return;
+ saving.value=true;clearVerification();dialog.ready=false;dialog.detail=preview?'Memeriksa catatan di server…':'Menghapus dan memeriksa ulang…';
  try{
-  await profitRequest(uid,'profit_remove_entry',{paymentId:row.id,kind,confirmed:true,investorId,amount:value,date:reportDate(row.paymentDate||row.requestDate),financeId:linked?.id||''});
-  if(uid!==props.userId)return;
-  markSharedDirty('investment','finance');await loadData();
-  reviewNotice.value=loadError.value||'Catatan berhasil dihapus.';
-  if(!loadError.value)successMessage.value=reviewNotice.value;
- }catch(e){window.alert(e.message);}finally{saving.value=false;}
+  const result=await profitRequest(dialog.uid,'profit_remove_entry',{...dialog.payload,preview,confirmed:!preview});
+  if(dialog.uid!==props.userId)return;
+  if(preview&&!result.removed){
+   if(!result.detail)throw Error('Server belum siap. Muat ulang halaman.');
+   dialog.detail=result.detail;dialog.payload.financeId=result.financeId;dialog.ready=true;return;
+  }
+  if(result.removed!==dialog.payload.paymentId)throw Error('Server belum mengonfirmasi penghapusan.');
+  markSharedDirty('investment','finance');
+  await loadData();
+  if(dialog.uid!==props.userId)return;
+  if(loadError.value||[...records.value,...testPayments.value].some(r=>r.id===result.removed))throw Error(loadError.value||'Daftar belum diperbarui. Klik Muat ulang data.');
+  dialog.title='Catatan sudah dihapus';dialog.detail='Catatan sudah tidak muncul dalam daftar aktif maupun data uji.';
+  reviewNotice.value=dialog.detail;
+ }catch(e){dialog.detail='';dialog.error=e.message||'Gagal memeriksa catatan. Silakan coba lagi.';}finally{saving.value=false;}
 }
 async function changeTest(row,archive){
     if(saving.value||loading.value||verifying.value||!props.subscriptionActive)return;
@@ -413,7 +438,7 @@ const profitSummary = computed(() => {
     return { payout, hpp, expenses, advertisingCosts, profit, missingSummary, overlapping, validPeriod, settledOrders, ready, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
 });
 
-watch(() => props.userId, ()=>{testPayments.value=[];reviewNotice.value="";loadData();}, { immediate: true });
+watch(() => props.userId, ()=>{removal.value=null;testPayments.value=[];reviewNotice.value="";loadData();}, { immediate: true });
 onMounted(() => document.addEventListener('click', resetGuardedAction, true));
 onBeforeUnmount(() => {
     document.removeEventListener('click', resetGuardedAction, true);
@@ -491,10 +516,10 @@ async function loadData() {
     loadError.value = '';
     try {
         const uid=props.userId;
-        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid),loadFinanceV4(uid),loadSalesV4(uid)]);
+        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid,true),loadFinanceV4(uid),loadSalesV4(uid)]);
         if(uid!==props.userId)return;
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
-        testPayments.value=investment.records.filter(r=>r.partnershipTest===true);
+        testPayments.value=investment.records.filter(r=>!r.deleted&&r.partnershipTest===true);
         records.value=investment.records.filter(reportIsActive);
         financeRecords.value=finance;
         transactions.value=sales;
