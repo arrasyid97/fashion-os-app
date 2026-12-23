@@ -10798,6 +10798,37 @@ async function fabricResetRequest(body){
     if(!res.ok){const e=new Error(result.message||'Reset gagal.');e.status=res.status;throw e;}
     return result;
 }
+const countDraft=ref([]),countFilter=ref('');
+const countShown=computed(()=>countDraft.value.filter(r=>r.name.toLowerCase().includes(countFilter.value.trim().toLowerCase())));
+const countChanges=computed(()=>countDraft.value.filter(r=>r.actualYard!==''&&r.actualYard!==r.expectedYard));
+watch(()=>currentUser.value?.uid,()=>{countDraft.value=[];countFilter.value='';});
+function startCount(){
+ countFilter.value='';
+ countDraft.value=state.gudangKain.map(f=>({name:[f.kodeKain||f.id,f.namaKain,f.warna].join(' · '),fabricId:f.id,expectedYard:Number(f.sisaYard),actualYard:''})).sort((a,b)=>b.expectedYard-a.expectedYard);
+}
+async function submitCount(){
+ const uid=currentUser.value?.uid;
+ if(!uid||!isSubscriptionActive.value||fabricResetBusy.value||isSavingFabric.value)return;
+ const rows=countChanges.value.map(({fabricId,expectedYard,actualYard})=>({fabricId,expectedYard,actualYard}));
+ if(!rows.length||rows.length>100||rows.some(r=>!Number.isFinite(r.actualYard)||r.actualYard<0)){alert('Pilih 1–100 gulung dan isi sisa yard minimal 0.');return;}
+ const total=k=>rows.reduce((sum,r)=>sum+r[k],0).toLocaleString('id-ID',{maximumFractionDigits:6});
+ if(!confirm('Simpan hasil cek fisik '+rows.length+' gulung termasuk yang tidak terlihat karena filter? Dari '+total('expectedYard')+' menjadi '+total('actualYard')+' yard. Pembelian dan inventaris barang jadi tetap.'))return;
+ fabricResetBusy.value=true;fabricCompletionError.value=false;fabricCompletionNotice.value='';
+ let saved=false;
+ try{
+ await fabricResetRequest({action:'physicalCount',operationId:crypto.randomUUID(),confirmPhysical:true,rows});
+ saved=true;
+ if(currentUser.value?.uid!==uid)return;
+ countDraft.value=[];
+ const snap=await getDocsFromServer(query(collection(db,'fabric_stock'),where('userId','==',uid)));
+        if(currentUser.value?.uid!==uid)return;
+        state.gudangKain=snap.docs.map(d=>({id:d.id,...d.data(),tanggalBeli:d.data().tanggalBeli?.toDate?.()||d.data().tanggalBeli}));
+        invalidateModuleCache('production');dataFetched.fabric=false;dataFetched.production=false;
+        
+ fabricCompletionNotice.value='Sisa fisik '+rows.length+' gulung diperbarui. Riwayat pembelian tetap.';
+ }catch(e){if(currentUser.value?.uid===uid){fabricCompletionError.value=true;fabricCompletionNotice.value=saved?'Sudah tersimpan. Muat ulang untuk melihat saldo terbaru.':e.message;}}
+ finally{fabricResetBusy.value=false;}
+}
 async function resetFabricToPurchase(){
     if(!currentUser.value||!isSubscriptionActive.value||fabricResetBusy.value||isSavingFabric.value)return;
     const uid=currentUser.value.uid;
@@ -20917,11 +20948,11 @@ SKU-BAJU-PUTIH-S"
     </button>
 </div>
                     <button @click="openProductionEntry" class="bg-indigo-600 text-white font-bold py-2.5 px-5 rounded-lg hover:bg-indigo-700 shadow transition-colors" :disabled="!isSubscriptionActive">
-    + Buat Batch Produksi
+    + Catat hasil potong
 </button>
                 </div>
 
-                <CombinationProduction ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
+                <CombinationProduction :key="currentUser?.uid" ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
                 <ProductionWorkReport ref="productionWorkReportRef" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                     <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
@@ -21242,7 +21273,20 @@ SKU-BAJU-PUTIH-S"
                     </article>
                 </div>
 
+<section class="mb-4 rounded-xl border border-indigo-200 bg-white p-4 text-sm space-y-3">
+<div class="flex justify-between items-center gap-3 flex-wrap"><div><h3 class="font-bold">Sisa kain fisik</h3><p class="text-slate-600">Produksi manual tidak memotong saldo ini. Catat hasil ukur setelah kain dipakai. Isi 0 untuk gulung habis.</p></div>
+<button type="button" class="font-bold bg-indigo-600 text-white rounded-lg p-3" @click="countDraft.length?countDraft=[]:startCount()" :disabled="fabricResetBusy||!isSubscriptionActive||!state.gudangKain.length">{{countDraft.length?'Batal':'Sesuaikan stok fisik'}}</button></div>
+<fieldset v-if="countDraft.length" :disabled="fabricResetBusy" class="space-y-3">
+<div class="flex flex-wrap gap-3"><input class="border p-2 rounded-lg" placeholder="Cari kode, kain atau warna" v-model="countFilter">
+<button type="button" class="text-red-700 font-semibold" @click="countShown.forEach(r=>r.actualYard=0)">Tandai habis semua hasil ({{countShown.length}})</button>
+<button type="button" @click="countDraft.forEach(r=>r.actualYard='')">Urungkan semua</button></div>
+<div class="max-h-80 overflow-auto"><table class="w-full text-left"><thead class="sticky top-0 bg-slate-100"><tr><th class="p-2">Gulung</th><th>Tercatat (yard)</th><th>Sisa fisik (yard)</th></tr></thead>
+<tbody><tr v-for="r in countShown" :key="r.fabricId" class="border-b"><td class="p-2">{{r.name}}</td><td>{{r.expectedYard.toLocaleString('id-ID',{maximumFractionDigits:6})}}</td><td><input class="w-28 border rounded-lg p-2" type="number" min="0" step="any" placeholder="Tetap" v-model.number="r.actualYard" :aria-label="r.name"></td></tr></tbody></table></div>
+<p>Kosongkan untuk mempertahankan saldo. Maksimal 100 perubahan sekali simpan.</p>
+<button type="button" class="rounded-lg bg-indigo-600 text-white font-bold p-3 disabled:opacity-50" :disabled="!countChanges.length||countChanges.length>100" @click="submitCount">Simpan {{countChanges.length}} perubahan</button></fieldset></section>
+<details class="mb-4"><summary class="cursor-pointer text-xs text-slate-500">Pemulihan khusus data uji</summary>
                 <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3"><div><p class="text-sm font-semibold text-amber-900">Reset stok fisik ke pembelian awal</p><p class="text-xs text-amber-800">Khusus apabila semua kain masih utuh dan pencatatan produksi sebelumnya hanya percobaan. Keuangan tidak berubah.</p></div><button type="button" @click="resetFabricToPurchase" :disabled="!isSubscriptionActive||fabricResetBusy||isSavingFabric" class="rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-semibold text-amber-900 disabled:opacity-50">{{fabricResetBusy?'Memeriksa / mereset…':'Reset seluruh stok kain'}}</button></div>
+</details>
                 <p v-if="fabricCompletionNotice" role="status" aria-live="polite" class="mb-4 rounded-lg p-3 text-sm" :class="fabricCompletionError ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'">{{ fabricCompletionNotice }}</p>
                 <div class="mb-5 flex flex-wrap gap-2" role="group" aria-label="Tampilan gudang kain">
                     <button @click="fabricWarehouseView = 'stock'" :aria-pressed="fabricWarehouseView === 'stock'" class="rounded-lg px-4 py-2 text-sm font-bold" :class="fabricWarehouseView === 'stock' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'">Stok aktif</button>

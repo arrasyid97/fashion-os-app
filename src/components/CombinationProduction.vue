@@ -10,7 +10,7 @@ import { basePattern, knownPatterns, resolvePattern, nextPattern, patternSizeLab
 const props=defineProps({userId:String,subscriptionActive:Boolean,mode:{type:String,default:'production'},models:{type:Array,default:()=>[]},settingsModelName:{type:String,default:''}});
 const emit=defineEmits(['changed','close','busy-change']);
 const data=ref({models:[],fabric:[],lots:[],batches:[]});
-const shown=ref(props.mode==='settings'&&!!props.settingsModelName),info=ref(false),busy=ref(false),error=ref(''),notice=ref(''),pending=ref(null),tab=ref('cut');
+const shown=ref(props.mode==='settings'&&!!props.settingsModelName),info=ref(false),busy=ref(false),error=ref(''),notice=ref(''),pending=ref(null),tab=ref('manual');
 const modelId=ref(''),products=ref([]),productId=ref(''),role=ref('main'),manualSewQty=ref(null),worker=ref('');
 const cutRows=ref([]),pickedSources=ref([]),batchRows=ref([]);
 const cutSessionInfo=ref(false);
@@ -164,6 +164,38 @@ const keyFor=(m,part)=>{if(!hasCombinationRecipe(m))return part==='main'?JSON.st
 const bulkVariants=computed(()=>[...selectableModels.value].sort((a,b)=>[a.namaModel,a.warna,a.ukuran].join(' ').localeCompare([b.namaModel,b.warna,b.ukuran].join(' '),'id',{numeric:true})));
 const uniqueValues=(models,field)=>[...new Set(models.map(m=>m[field]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'id',{numeric:true}));
 const bulkFamilies=computed(()=>uniqueValues(bulkVariants.value,'namaModel'));
+const actualFabric=ref(''),actualRate=ref(''),actualPanelRate=ref(''),actualFamily=ref('');
+const actualLines=ref([]);
+function addActual(mid=''){
+  actualLines.value.push({mid,qty:'',used:'',panel:'',panelQty:''});
+}
+addActual();
+const actualOptions=computed(()=>bulkVariants.value.filter(m=>m.namaModel===actualFamily.value));
+const actualModel=line=>actualOptions.value.find(m=>m.id===line.mid);
+const actualRecipe=line=>{const m=actualModel(line);return m&&hasCombinationRecipe(m)?m.combinationRecipe:null;};
+function changeActualFamily(name){
+  actualFamily.value=name;
+  actualLines.value=[];addActual();
+  const combo=actualOptions.value.find(hasCombinationRecipe);
+  if(combo)actualFabric.value=combo.combinationRecipe.mainFabric;
+}
+const actualCuts=computed(()=>actualLines.value.flatMap(line=>{
+  const m=actualModel(line),r=actualRecipe(line);
+  if(!m)return [];
+  const base={modelId:m.id,workerId:defaultWorker('cut')};
+  const rows=[];
+  if(line.used!==''||line.qty!=='')rows.push({...base,role:'main',fabric:actualFabric.value,color:m.warna,rate:actualRate.value,yard:line.used,qty:line.qty});
+  if(r&&(line.panel!==''||line.panelQty!==''))rows.push({...base,role:'panel',fabric:r.panelFabric,color:r.panelColor,rate:actualPanelRate.value,yard:line.panel,qty:line.panelQty});
+  return rows;
+}));
+const actualCost=computed(()=>actualCuts.value.reduce((sum,r)=>sum+Math.round(r.rate*r.yard),0));
+function saveActual(){
+  const rows=actualCuts.value;
+  if(!rows.length||actualLines.value.some(l=>!actualModel(l)||(l.used===''&&l.panel===''))||rows.some(r=>!r.workerId||!r.fabric.trim()||!(r.rate>0&&r.yard>0&&Number.isInteger(r.qty)&&r.qty>0))){
+    error.value='Pilih tukang potong dan varian. Lengkapi kain, harga, yard dan pcs untuk tiap baris atau hapus baris kosong.';return;
+  }
+  write({action:'manualCut',rows,workDate:cutDate.value},'Simpan '+rows.length+' potongan dengan biaya kain '+money(actualCost.value)+'? Saldo gudang tetap.');
+}
 const familyVariants=computed(()=>bulkVariants.value.filter(m=>!bulkFamily.value||m.namaModel===bulkFamily.value));
 const bulkSizes=computed(()=>uniqueValues(familyVariants.value,'ukuran'));
 const bulkColors=computed(()=>uniqueValues(familyVariants.value,'warna'));
@@ -576,7 +608,7 @@ async function openPanel(){
 }
 async function openForModel(mid){
     shown.value=true;
-    tab.value='cut';
+    tab.value='manual';
     if(busy.value)return;
     await reload();
     if(!data.value.models.some(m=>m.id===mid&&activeModel(m))){
@@ -584,6 +616,8 @@ async function openForModel(mid){
         return;
     }
     modelId.value=mid;
+changeActualFamily(data.value.models.find(m=>m.id===mid).namaModel);
+actualLines.value[0].mid=mid;
     if(entryMode.value==='bulk'&&!bulkIds.value.includes(mid))bulkIds.value=[mid,...bulkIds.value].slice(0,60);
     await loadProducts(mid).catch(e=>{error.value=e.message;});
 }
@@ -633,7 +667,8 @@ async function retry(){
         const result=await request(body);
         clearPending();
         notice.value='Pencatatan berhasil. Data tersimpan di server.';
-        if(body.action==='cut'||body.action==='cutMany'){cutRows.value=[];cutChecked.value=[];cutFilter.value='';pickedSources.value=[];if(body.action==='cutMany')notice.value='Berhasil menyimpan '+result.rows+' baris dari '+result.sources+' sumber kain dalam satu sesi.';}
+        if(body.action==='manualCut'){actualLines.value=[];addActual();notice.value='Hasil potong tersimpan. Lanjutkan ke Buat batch jahit. Stok Kain tetap.';}
+if(body.action==='cut'||body.action==='cutMany'){cutRows.value=[];cutChecked.value=[];cutFilter.value='';pickedSources.value=[];if(body.action==='cutMany')notice.value='Berhasil menyimpan '+result.rows+' baris dari '+result.sources+' sumber kain dalam satu sesi.';}
         if(body.action==='reserve'||body.action==='reserveMany'){manualSewQty.value=null;batchRows.value=[];sewChecked.value=[];sewFilter.value='';clearBulk();tab.value='batches';if(body.action==='reserveMany')notice.value='Berhasil membuat '+result.rows+' batch varian dalam satu sesi jahit.';}
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
         if(body.action==='finishMany'){massQc.value=null;qcChecked.value=[];notice.value=result.rows+' batch selesai. '+result.good+' pcs masuk inventaris; '+result.reject+' pcs tidak lolos.';}
@@ -721,7 +756,7 @@ function finish(){
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
         <template v-if="mode==='settings'"><h4 class="font-bold">Panduan spesifikasi produksi</h4><p>Pilih varian dari model yang sedang dikelola. Model bahan tunggal tidak memerlukan panel tambahan. Untuk model dengan komponen tambahan, spesifikasi panel berlaku pada semua warna dalam ukuran yang dipilih. Periksa ampar dalam cm (1 yard = 90 cm). Pengaturan tidak mengubah stok atau biaya historis.</p></template><template v-else><h4 class="font-bold">Panduan pengelolaan produksi</h4><p>Gunakan Input massal untuk memilih banyak model, warna dan ukuran sekaligus, atau mode satu model untuk detail stok. Dari tombol Buat Batch Produksi, model kombinasi otomatis membuka form batch jahit. Ringkasan biaya memakai saldo lot FIFO dan HPP final sesudah QC. Standar ampar menggunakan cm; 1 yard = 90 cm. Yard aktual tetap dicatat di Gudang Kain. Standar lama tidak dikonversi tanpa konfirmasi. Pembanding HPP standar bukan pengganti modal aktual.</p>
         <p>1. Atur model dan ukuran di Pengaturan. Warna jual adalah warna utama, bukan panel cream. Kode pola dibuat otomatis, dan identitas potongan menambahkan ukuran (contoh SALFA-V1-M). Gunakan versi yang sama untuk semua warna dengan ukuran dan pola panel yang sama. Satu set berarti seluruh bagian komponen untuk satu baju.</p>
-        <p>2. Catat potongan aktual dari Gudang Kain melalui menu ini. Pilih banyak sumber sekaligus dan tambahkan beberapa ukuran/warna ke daftar pemotongan, lalu simpan seluruh sesi. Jangan mencatat yard yang sama melalui potong kain biasa. Sisa kain belum dipotong tetap dalam yard.</p>
+        <p>2. Isi kain, harga per yard, varian, yard aktual dan hasil potong. Sesuaikan saldo fisik secara terpisah di Stok Kain.</p>
         <p>3. Misal 20 set Hitam + 30 set Cream. Alokasikan 20 baju, maka 10 cream tersisa. Untuk Mahogany 22 set, potong lagi minimal 12 cream. Sistem memakai lot lama dahulu (FIFO) dan hanya menggunakan potongan dengan bahan, warna, pola, model dan ukuran cocok.</p>
         <p>4. Tambahkan beberapa varian ke daftar batch jahit untuk pemaklun yang sama, setelah seluruh komponen tersedia. Saldo panel bersama dihitung untuk seluruh daftar. Potongan dialokasikan dan tidak bisa dipakai batch lain. Jika belum dijahit dan potongan utuh, batch dapat dibatalkan untuk mengembalikan saldo.</p>
         <p>5. Jika ada bagian cacat, cari kain di karung sisa produksi dulu, lalu sisa gulungan terbuka, baru gulungan baru. Karung tidak perlu kode roll; cocokkan bahan dan warna secara fisik. Jika sudah dibebankan dan tidak masih di saldo gudang, tidak ada biaya tambahan. Jika asal/modal tidak jelas, tandai belum terverifikasi. Jangan pilih karung untuk kain yang diketahui masih tercatat di gudang; gunakan sumber gudang yang sesuai. Sisa gulungan dan gulungan baru mengurangi saldo dan menambah modal batch.</p>
@@ -750,10 +785,34 @@ function finish(){
             <button type="button" :disabled="busy || !subscriptionActive || !pendingInScope" class="mt-2 font-bold text-indigo-600 disabled:opacity-50" @click="retry">Coba lagi permintaan yang sama</button>
         </div>
         <div v-if="mode==='production'" class="workspace-tabs">
-            <button v-for="t in [{id:'cut',name:'Pemotongan kain'+(cutRows.length?' ('+cutRows.length+')':'')},{id:'stock',name:'Stok potongan'},{id:'reserve',name:'Buat batch jahit'+(batchRows.length?' ('+batchRows.length+')':'')},{id:'batches',name:'Batch & hasil QC'}]" :key="t.id" type="button" class="workspace-tab" :class="tab===t.id?'is-active':''" @click="tab=t.id">{{ t.name }}</button>
+            <button v-for="t in [{id:'manual',name:'Pemotongan kain'},{id:'stock',name:'Stok potongan'},{id:'reserve',name:'Buat batch jahit'+(batchRows.length?' ('+batchRows.length+')':'')},{id:'batches',name:'Batch & hasil QC'}]" :key="t.id" type="button" class="workspace-tab" :class="tab===t.id?'is-active':''" @click="tab=t.id">{{ t.name }}</button>
             <button type="button" class="px-3 py-2 text-indigo-600 text-sm font-semibold" :disabled="busy" @click="reload">Muat ulang</button>
         </div>
-        <div v-if="mode==='production'&&(tab==='cut'||tab==='reserve')" class="space-y-4">
+        <section v-if="mode==='production'&&tab==='manual'" class="bulk-panel space-y-4 text-sm">
+<h4 class="font-bold text-lg">Catat hasil potong</h4>
+<p>Isi yard yang benar-benar terpakai. Saldo gudang tetap sampai Anda memperbaruinya di Stok Kain.</p>
+<fieldset :disabled="!canWrite" class="space-y-4">
+<div class="grid sm:grid-cols-3 gap-3">
+<label>Model<select class="block w-full rounded-lg border p-2" :value="actualFamily" @change="changeActualFamily($event.target.value)"><option value="">Pilih model</option><option v-for="f in bulkFamilies" :key="f">{{f}}</option></select></label>
+<label>Nama kain<input class="block w-full rounded-lg border p-2" v-model.trim="actualFabric" placeholder="Contoh Golden Crush"></label>
+<label>Harga kain / yard (Rp)<input class="block w-full rounded-lg border p-2" type="number" min="0" v-model.number="actualRate" placeholder="Contoh 22000"></label>
+<label>Tanggal potong<input class="block w-full rounded-lg border p-2" type="date" v-model="cutDate"></label>
+<label>Tukang potong<select class="block w-full rounded-lg border p-2" :value="defaultWorker('cut')" @change="cutter=$event.target.value"><option value="">{{cutters.length?'Pilih nama':'Tambahkan di Pengaturan'}}</option><option v-for="w in cutters" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
+<label v-if="actualLines.some(actualRecipe)">Harga panel / yard (Rp)<input class="block w-full rounded-lg border p-2" type="number" v-model.number="actualPanelRate"></label>
+</div>
+<div v-for="(line,i) in actualLines" :key="i" class="rounded-xl bg-slate-50 p-3 grid gap-3 sm:grid-cols-4 items-end">
+<label>Warna dan ukuran<select class="block w-full rounded-lg border p-2" v-model="line.mid" @change="line.panel='';line.panelQty=''"><option value="">Pilih varian</option><option v-for="m in actualOptions" :key="m.id" :value="m.id">{{m.warna}} · {{m.ukuran}}</option></select></label>
+<label>Yard terpakai<input class="block w-full rounded-lg border p-2" type="number" step="any" v-model.number="line.used"></label>
+<label>Hasil (pcs)<input class="block w-full rounded-lg border p-2" type="number" v-model.number="line.qty"></label>
+<button type="button" class="p-2 text-red-600" @click="actualLines.splice(i,1)">Hapus baris</button>
+<template v-if="actualRecipe(line)"><p>{{actualRecipe(line).panelFabric}} · {{actualRecipe(line).panelColor}}<br>Kosongkan jika memakai potongan panel lama.</p>
+<label>Yard panel<input type="number" step="any" class="block w-full rounded-lg border p-2" v-model.number="line.panel"></label>
+<label>Panel (set)<input type="number" class="block w-full rounded-lg border p-2" v-model.number="line.panelQty"></label></template>
+</div>
+<div class="flex flex-wrap justify-between items-center gap-3"><button type="button" class="font-bold text-indigo-600" @click="addActual()">+ Tambah varian</button>
+<strong>Biaya kain {{money(actualCost)}}</strong><button type="button" class="rounded-lg bg-indigo-600 text-white px-4 py-3 font-bold" @click="saveActual">Simpan hasil potong</button></div>
+</fieldset></section>
+<div v-if="mode==='production'&&(tab==='cut'||tab==='reserve')" class="space-y-4">
             <div class="workspace-metrics">
                 <div><span>Varian produksi</span><strong>{{ bulkVariants.length }}</strong></div>
                 <div><span>Baris pemotongan</span><strong>{{ cutRows.length }}</strong></div>
