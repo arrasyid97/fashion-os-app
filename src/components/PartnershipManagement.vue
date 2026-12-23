@@ -352,7 +352,6 @@ const profitSummary = computed(() => {
     const {payoutAmount:payout,soldHpp:hpp,operatingCosts:expenses,advertisingCosts,netProfit:profit,missingSummary,settledOrders}=calculation;
     const overlapping = reportDistributionOverlap(records.value,start,end);
     const validPeriod = !!start && !!end && start<=end && end<=today;
-    const partner = partners.value.find(item => item.id === selectedId);
     const shareDue = verification.value?.beneficiaries.find(x=>x.id===selectedId)?.due??0;
     const label = periodLabel(start, end);
     const paid = records.value.filter(item => item.investorId === selectedId && isProfitShareRecordForPeriod(item, start, end, label)).reduce((sum, item) => sum + amount(item.amountPaid ?? item.investorShare), 0);
