@@ -145,7 +145,13 @@ async function removePartnershipEntry({db,userId,input}){
    const [snap,payments,finance]=await Promise.all([tx.get(partner),...['investor_payments','keuangan'].map(c=>tx.get(db.collection(c).where('userId','==',userId)))]);
    const p=snap.data();
    const active=payments.docs.map(d=>d.data()).filter(x=>x.investorId===investorId&&R.reportIsActive(x));
-   if(!p||p.userId!==userId||Number(p.amount)!==amount)fail('Saldo awal pemodal sudah berbeda dari nominal catatan. Periksa data pemodal.');
+   if(p && p.userId!==userId)fail('Profil pemodal tidak dapat diakses.',403);
+   const reset=!!p && Number(p.amount)===amount;
+   const balance=p && p.amount!=null && money(Number(p.amount))
+    ? 'Rp'+Number(p.amount).toLocaleString('id-ID') : 'tidak teridentifikasi';
+   const effect=!p ? 'Profil pemodal sudah tidak ada. Profil lain tidak akan diubah.'
+    : reset ? 'Modal awal pada profil menjadi Rp0. Profil dan persentase bagi hasil tetap.'
+    : 'Saldo awal pada profil ('+balance+') berbeda dan tetap dipertahankan. Catatan lama ini akan dihapus dari riwayat.';
    if(active.some(x=>x.recordType==='principal_return'))fail('Modal sudah pernah dikembalikan. Periksa pengembalian sebelum menghapus modal awal.');
    if(active.filter(x=>x.recordType==='capital_contribution'&&(x.paymentMethod==='modal_awal'||x.note==='Modal awal kerja sama')).length!==1)fail('Periksa saldo modal, tanggal atau pengembalian modal terlebih dahulu.');
    const linked=finance.docs.filter(d=>{
@@ -155,10 +161,13 @@ async function removePartnershipEntry({db,userId,input}){
    if(linked.length>1)fail('Ada beberapa pemasukan modal awal yang terhubung. Periksa duplikat di Keuangan.');
    const target=linked[0],f=target?.data();
    if(target&&(f.userId!==userId||f.jenis!=='pemasukan'||!f.isCapitalPartnershipTransfer||Number(f.jumlah??f.amount)!==amount||R.reportDate(f.tanggal)!==input.date))fail('Tanggal atau nominal pemasukan modal tidak sesuai. Periksa Keuangan.');
-   if(preview)return {financeId:target?.id||'',detail:'Modal awal pemodal menjadi Rp0. Profil dan persentase bagi hasil tetap. '+(target?'Pemasukan awal yang terhubung ikut dihapus dari Keuangan.':'Tidak ada pemasukan awal yang terhubung. Hanya catatan modal yang dihapus. Periksa Keuangan secara terpisah.')};
-   if((target?.id||'')!==input.financeId)fail('Tautan Keuangan berubah. Buka ulang catatan.');
+   if(r.financeRecordId && target && target.id!==r.financeRecordId)fail('Tautan pemasukan berbeda. Periksa Keuangan.');
+   const reviewKey=hash([userId,paymentId,investorId,input.date,amount,!!p,p?.amount,reset,target?.id||'']);
+   const detail=effect+' '+(target?'Pemasukan terkait sebesar Rp'+amount.toLocaleString('id-ID')+' juga dihapus dari Keuangan.':'Tidak ada pemasukan terkait yang ditemukan. Keuangan tidak diubah.');
+   if(preview)return {financeId:target?.id||'',reviewKey,detail};
+   if((target?.id||'')!==input.financeId || input.reviewKey!==reviewKey)fail('Data berubah atau aplikasi belum diperbarui. Muat ulang halaman dan periksa kembali sebelum menghapus.');
    if(target)tx.update(target.ref,removed);
-   tx.update(partner,{amount:0,initialCapitalRemoved:true});
+   if(reset)tx.update(partner,{amount:0,initialCapitalRemoved:true});
   }
   tx.update(ref,removed);
   tx.set(lock,{revision:(Number(guard.data()?.revision)||0)+1,updatedAt:new Date()},{merge:true});
