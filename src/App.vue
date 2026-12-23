@@ -16,7 +16,7 @@ import BulkInventoryRegistration from './components/BulkInventoryRegistration.vu
 import BulkStockAdjustment from './components/BulkStockAdjustment.vue';
 import PartnershipManagement from './components/PartnershipManagement.vue';
 import FinanceValidation from './components/FinanceValidation.vue';
-import { isFabricComplete, asFabricDate, allocateFabricAdmin, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
+import { isFabricComplete, asFabricDate, stageFabricPurchase, planFabricSync, filterFabricHistory, summarizeFabricHistory, completeFabricStock, deleteFabricStocks } from './fabric-warehouse.js';
 import MarketplaceTransactionHistory from './components/MarketplaceTransactionHistory.vue';
 import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
 import OrderReturnForm from './components/OrderReturnForm.vue';
@@ -286,7 +286,7 @@ const fabricReceiptUploadTarget = ref(null);
 const fabricReceiptUploads = reactive({});
 const expandedFabricPurchaseGroups = ref([]);
 const fabricReceiptOpening = ref('');
-const fabricCompletionBusyIds = ref([]);
+
 const fabricDeletionBusyIds = ref([]);
 const fabricCompletionNotice = ref('');
 const fabricCompletionError = ref(false);
@@ -10669,14 +10669,10 @@ async function submitFabricPurchase() {
             };
             return { id: stockRef.id, ...row };
         });
-        const adminShares = allocateFabricAdmin(newRows);
-        newRows.forEach(row => {
-            row.biayaAdminBatch = adminShares.get(row.id);
-            const { id, ...record } = row;
-            batch.set(doc(db, 'fabric_stock', id), record);
-        });
+        const expense = stageFabricPurchase(batch,db,doc,newRows);
         await batch.commit();
         if (currentUser.value?.uid !== userId) return;
+        handleFabricShoppingUpdated({expense});
         const savedStockIds = new Set(newRows.map(row => row.id));
         state.gudangKain = [...newRows, ...state.gudangKain.filter(row => !savedStockIds.has(row.id))];
         await persistFabricInventoryCache();
@@ -10687,7 +10683,7 @@ async function submitFabricPurchase() {
         if (receiptFile) {
             void attachFabricReceiptAfterPurchase(receiptFile, purchaseId, newRows, userId);
         } else {
-            alert(`Pembelian kain tersimpan: ${newRows.length} warna/batch, ${savedTotalYard.toLocaleString('id-ID')} yard, ${formatCurrency(savedPurchaseTotal)}.`);
+            alert(`Pembelian dan pengeluaran tersimpan: ${newRows.length} warna/batch, ${savedTotalYard.toLocaleString('id-ID')} yard, ${formatCurrency(savedPurchaseTotal)}.`);
         }
     } catch (error) {
         console.error('Gagal menyimpan pembelian kain:', error);
@@ -10861,33 +10857,38 @@ async function resetFabricToPurchase(){
         if(currentUser.value?.uid===uid){fabricCompletionError.value=true;fabricCompletionNotice.value=e.message||'Reset belum terkonfirmasi. Muat ulang atau coba lagi.';}
     }finally{fabricResetBusy.value=false;}
 }
-async function completeFabricImmediately(rows) {
-    if (!currentUser.value || isSavingFabric.value) return;
-    const active = rows.filter(row => !isFabricComplete(row));
-    if (!active.length) return;
-    const userId = currentUser.value.uid;
-    isSavingFabric.value = true;
-    fabricCompletionBusyIds.value = active.map(row => row.id);
-    fabricCompletionError.value = false;
-    fabricCompletionNotice.value = 'Menyelesaikan ' + active.length + ' batch kain…';
-    try {
-        const result = await completeFabricStock({ db, doc, collection, runTransaction, userId,
-            rows: state.gudangKain, selectedIds: [...fabricCompletionBusyIds.value], date: new Date() });
-        if (currentUser.value?.uid !== userId) return;
-        const updated = new Map(result.rows.map(row => [row.id, row]));
-        state.gudangKain = state.gudangKain.map(row => updated.get(row.id) || row);
-        if (result.expense) state.keuangan = [result.expense, ...(state.keuangan || []).filter(row => row.id !== result.expense.id)];
-        await persistFabricInventoryCache();
-        fabricCompletionNotice.value = result.alreadyComplete ? 'Kain ini sudah selesai dan tidak dicatat ulang.' :
-            result.rows.length + ' batch dicatat keuangan. Saldo fisik tetap tersedia. ' + (result.expense ? 'Pengeluaran produksi sudah tercatat.' : 'Catatan pengeluaran yang sudah ada digunakan.');
-    } catch (error) {
-        if (currentUser.value?.uid === userId) {
-            fabricCompletionError.value = true;
-            fabricCompletionNotice.value = error.message || 'Kain belum berhasil diselesaikan. Coba lagi.';
+async function syncFabricHistory(){
+    const userId=currentUser.value?.uid;
+    if(!userId||!isSubscriptionActive.value||isSavingFabric.value)return;
+    isSavingFabric.value=true;
+    fabricCompletionError.value=false;
+    fabricCompletionNotice.value='Memeriksa riwayat pembelian dan pengeluaran…';
+    let count=0;
+    try{
+        const read=async name=>(await getDocsFromServer(query(collection(db,name),where('userId','==',userId)))).docs.map(d=>({...d.data(),id:d.id}));
+        const [rows,expenses]=await Promise.all([read('fabric_stock'),read('keuangan')]);
+        if(currentUser.value?.uid!==userId)return;
+        const {plans,review}=planFabricSync(rows,expenses);
+        const check=review.length?' Periksa kemungkinan duplikat atau data kurang lengkap di Keuangan. Kode yang dilewati: '+review.join(', '):'';
+        const sum=plans.reduce((n,p)=>n+p.total,0);
+        if(plans.length&&!confirm('Catat '+plans.length+' pembelian lama senilai '+formatCurrency(sum)+' sesuai tanggal beli? Laporan periode terkait akan berubah. Batalkan jika sudah dicatat manual.'+check)){
+            fabricCompletionNotice.value='Sinkronisasi dibatalkan.'+check;return;
         }
-    } finally {
-        fabricCompletionBusyIds.value = [];
-        isSavingFabric.value = false;
+        for(const plan of plans){
+            if(currentUser.value?.uid!==userId)return;
+            const result=await completeFabricStock({db,doc,collection,runTransaction,userId,rows,selectedIds:plan.selectedIds,date:plan.date,expectedTotal:plan.total});
+            if(currentUser.value?.uid!==userId)return;
+            if(result.expense){handleFabricShoppingUpdated(result);count++;}
+            const updates=new Map(result.rows.map(r=>[r.id,r]));
+            state.gudangKain=state.gudangKain.map(r=>updates.get(r.id)||r);
+        }
+        fabricCompletionNotice.value=(count?count+' pembelian lama masuk ke Keuangan.':'Tidak ada pembelian baru untuk dicatat.')+check;
+        fabricCompletionError.value=!!review.length;
+    }catch(e){
+        if(currentUser.value?.uid===userId){fabricCompletionError.value=true;fabricCompletionNotice.value=count+' pembelian berhasil dicatat. '+e.message+' Silakan ulangi sinkronisasi.';}
+    }finally{
+        if(currentUser.value?.uid===userId&&count)await persistFabricInventoryCache();
+        isSavingFabric.value=false;
     }
 }
 
@@ -21287,6 +21288,9 @@ SKU-BAJU-PUTIH-S"
 <details class="mb-4"><summary class="cursor-pointer text-xs text-slate-500">Pemulihan khusus data uji</summary>
                 <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3"><div><p class="text-sm font-semibold text-amber-900">Reset stok fisik ke pembelian awal</p><p class="text-xs text-amber-800">Khusus apabila semua kain masih utuh dan pencatatan produksi sebelumnya hanya percobaan. Keuangan tidak berubah.</p></div><button type="button" @click="resetFabricToPurchase" :disabled="!isSubscriptionActive||fabricResetBusy||isSavingFabric" class="rounded-lg border border-amber-400 bg-white px-3 py-2 text-sm font-semibold text-amber-900 disabled:opacity-50">{{fabricResetBusy?'Memeriksa / mereset…':'Reset seluruh stok kain'}}</button></div>
 </details>
+<div class="mb-4 rounded-xl bg-indigo-50 p-4 flex flex-wrap gap-3 items-center justify-between text-sm">
+<div><strong>Pengeluaran kain otomatis</strong><p>Pembelian baru masuk ke Keuangan sesuai tanggal beli, termasuk biaya admin. Untuk pembelian lama, periksa dan sinkronkan satu kali.</p></div>
+<button type="button" class="rounded-lg bg-white text-indigo-700 px-4 py-2 font-bold border disabled:opacity-50" :disabled="isSavingFabric||fabricResetBusy||!isSubscriptionActive" @click="syncFabricHistory">Sinkronkan pembelian lama</button></div>
                 <p v-if="fabricCompletionNotice" role="status" aria-live="polite" class="mb-4 rounded-lg p-3 text-sm" :class="fabricCompletionError ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'">{{ fabricCompletionNotice }}</p>
                 <div class="mb-5 flex flex-wrap gap-2" role="group" aria-label="Tampilan gudang kain">
                     <button @click="fabricWarehouseView = 'stock'" :aria-pressed="fabricWarehouseView === 'stock'" class="rounded-lg px-4 py-2 text-sm font-bold" :class="fabricWarehouseView === 'stock' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'">Stok aktif</button>
@@ -21374,8 +21378,8 @@ SKU-BAJU-PUTIH-S"
                                     <td class="px-4 py-4 text-right font-semibold text-indigo-700">{{ formatCurrency(fabricWarehouseView === 'history' ? group.totalPembayaran : group.nilaiSisa) }}</td>
                                     <td class="px-4 py-4 text-center whitespace-nowrap" @click.stop>
                                         <button @click="toggleFabricPurchaseGroup(group.key)" :aria-expanded="isFabricPurchaseGroupExpanded(group.key)" class="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">{{ isFabricPurchaseGroupExpanded(group.key) ? 'Tutup rincian ▲' : 'Lihat rincian ▼' }}</button>
-                                        <button v-if="group.activeRows.length" @click="completeFabricImmediately(group.activeRows)" :disabled="!isSubscriptionActive || isSavingFabric" class="mt-2 block w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ group.activeRows.some(row => fabricCompletionBusyIds.includes(row.id)) ? 'Menyelesaikan…' : 'Catat pengeluaran grup' }}</button>
-                                        <button v-else disabled class="mt-2 block w-full cursor-default rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">Pengeluaran tercatat</button>
+
+                                        <button v-if="!group.activeRows.length" disabled class="mt-2 block w-full cursor-default rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">Pengeluaran tercatat</button>
                                         <button type="button" @click="deleteFabricPurchaseGroup(group)" :disabled="!isSubscriptionActive || isSavingFabric || Boolean(fabricReceiptUploads[group.purchaseId])" class="mt-2 block w-full rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50">{{ group.allRows.some(row => fabricDeletionBusyIds.includes(row.id)) ? 'Menghapus…' : 'Hapus grup' }}</button>
                                     </td>
                                 </tr>
@@ -21395,8 +21399,8 @@ SKU-BAJU-PUTIH-S"
                                                         <td class="p-3 text-right font-semibold text-indigo-700">{{ formatCurrency(Math.max(0, Number(kain.sisaYard) || 0) * Math.max(0, Number(kain.hargaBeliPerYard) || 0)) }}</td>
                                                         <td class="p-3 text-center whitespace-nowrap">
                                                             <button v-if="Number(kain.sisaYard)>0" @click="openFabricCutModal(kain)" class="rounded bg-indigo-50 px-2 py-1.5 font-bold text-indigo-700 hover:bg-indigo-100" :disabled="!isSubscriptionActive || isSavingFabric || Number(kain.sisaYard) <= 0">Catat potong</button>
-                                                            <button v-if="!isFabricComplete(kain)" @click="completeFabricImmediately([kain])" :disabled="!isSubscriptionActive || isSavingFabric" class="ml-1 rounded bg-emerald-600 px-2 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{{ fabricCompletionBusyIds.includes(kain.id) ? 'Menyelesaikan…' : 'Catat pengeluaran' }}</button>
-                                                            <button v-else disabled class="cursor-default rounded bg-emerald-50 px-2 py-1.5 font-bold text-emerald-700">Selesai</button>
+
+                                                            <button v-if="isFabricComplete(kain)" disabled class="cursor-default rounded bg-emerald-50 px-2 py-1.5 font-bold text-emerald-700">Tercatat</button>
                                                             <button v-if="!isFabricComplete(kain)" @click="showModal('editKain', { ...kain, tanggalBeli: new Date(kain.tanggalBeli).toISOString().split('T')[0] })" class="ml-1 rounded bg-slate-100 px-2 py-1.5 font-bold hover:bg-slate-200" :disabled="!isSubscriptionActive || isSavingFabric">Edit</button>
                                                             <button type="button" @click="deleteKain(kain.id)" class="ml-1 px-1 font-bold text-red-600 hover:underline disabled:opacity-50" :disabled="!isSubscriptionActive || isSavingFabric || Boolean(fabricReceiptUploads[group.purchaseId])">{{ fabricDeletionBusyIds.includes(kain.id) ? 'Menghapus…' : 'Hapus' }}</button>
                                                         </td>
@@ -25651,7 +25655,7 @@ BAJU-PUTIH-M</pre>
                     <div class="flex items-center justify-between gap-3 text-sm text-slate-600"><dt>Biaya admin</dt><dd class="font-semibold">{{ formatCurrency(fabricPurchaseAdminFee) }}</dd></div>
                     <div class="flex items-center justify-between gap-3 font-bold text-indigo-950"><dt>Total pembayaran</dt><dd class="text-xl">{{ formatCurrency(fabricPurchasePaymentTotal) }}</dd></div>
                 </dl>
-                <p class="text-xs text-indigo-700 sm:col-span-2">Pengeluaran produksi dicatat ketika kain atau grup ditandai Selesai.</p>
+                <p class="text-xs text-indigo-700 sm:col-span-2">Total pembayaran otomatis masuk ke Keuangan sesuai tanggal pembelian. Saldo fisik tetap tersedia.</p>
             </div>
         </div>
         <div class="mt-5 flex justify-end gap-3 border-t pt-4">
