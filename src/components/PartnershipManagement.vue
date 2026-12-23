@@ -390,7 +390,7 @@ async function requestRemoval(preview){
   if(dialog.uid!==props.userId)return;
   if(preview&&!result.removed){
    if(!result.detail)throw Error('Server belum siap. Muat ulang halaman.');
-   dialog.detail=result.detail;dialog.payload.financeId=result.financeId;dialog.ready=true;return;
+   dialog.detail=result.detail;dialog.payload.financeId=result.financeId;dialog.payload.reviewKey=result.reviewKey;dialog.ready=true;return;
   }
   if(result.removed!==dialog.payload.paymentId)throw Error('Server belum mengonfirmasi penghapusan.');
   markSharedDirty('investment','finance');
