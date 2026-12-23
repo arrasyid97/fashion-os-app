@@ -188,7 +188,7 @@ async function inspectDispatchOrders({ db, userId, input }) {
         const snap = await db.collection('transactions').where('userId', '==', userId).where('marketplaceOrderId', 'in', lookup.slice(offset, offset + 30)).get();
         snap.docs.forEach(doc => existing.push({...doc.data(),version:cancellationVersion(doc),id:doc.id}));
     }
-    const alreadyRecorded = [], inTransit = [];
+    const alreadyRecorded = [], inTransit = [], pendingDates=[];
     const uncertain = [];
     orderIds.forEach(orderId => {
         const sameId = existing.filter(record => key(record.marketplaceOrderId) === key(orderId));
@@ -199,12 +199,35 @@ async function inspectDispatchOrders({ db, userId, input }) {
         else if (matching.length) {
             alreadyRecorded.push(orderId);
             const tx=matching[0];
-            if(matching.length===1 && String(tx.channelId)===channelId &&
-                ['','belumcair','waiting'].includes(key(tx.statusPencairan)) &&
-                reportOrderState(tx)==='pending') inTransit.push(orderId);
+            if(matching.length===1 && String(tx.channelId)===channelId && pendingOrder(tx)){
+                inTransit.push(orderId);
+                pendingDates.push({orderId,transactionId:tx.id,date:calendarDate(tx)});
+            }
         }
         else if (sameId.some(record => !platformOf(record.platform || record.channel) && String(record.channelId) !== channelId)) uncertain.push({ orderId, message: 'ID ada pada transaksi lama yang marketplace-nya belum jelas.' });
     });
-    return { alreadyRecorded, uncertain, reopenableOrders, inTransit };
+    return { alreadyRecorded, uncertain, reopenableOrders, inTransit, pendingDates };
 }
 module.exports.inspectDispatchOrders = inspectDispatchOrders;
+
+function pendingOrder(t){
+    return ['','belumcair','waiting'].includes(key(t.statusPencairan))&&reportOrderState(t)==='pending'&&!t.tanggalPencairan&&!t.tanggalDanaDilepas;
+}
+function calendarDate(t){
+    return dayKey(t.tanggalPesanan)||dayKey(t.tanggalTerkirim)||dayKey(t.tanggal)||dayKey(t.createdAt);
+}
+async function correctPendingDate({db,userId,input}){
+    const {transactionId:id,orderId,channelId,platform,date,previous}=input;
+    if(!userId||typeof id!=='string'||!id||id.includes('/')||!text(orderId)||!text(channelId)||!['shopee','tiktok'].includes(platform)||!date||dayKey(date)!==date||date>dayKey(new Date()))fail(400,'Periksa nomor dan tanggal pesanan.');
+    const ref=db.collection('transactions').doc(id);
+    return db.runTransaction(async tx=>{
+        const snap=await tx.get(ref),t=snap.data();
+        if(!t||t.userId!==userId||String(t.channelId)!==String(channelId)||platformOf(t.platform||t.channel)!==platform||text(t.marketplaceOrderId).toUpperCase()!==text(orderId).toUpperCase())fail(409,'Pesanan tidak cocok dengan toko atau nomor yang dipilih.');
+        if(!pendingOrder(t)||t.stockDeductionApplied===false||calendarDate(t)!==previous)fail(409,'Status atau tanggal sudah berubah. Baca ulang pesanan.');
+        const shipped=dayKey(t.tanggalTerkirim);
+        if(shipped&&date>shipped)fail(400,'Tanggal pesanan tidak boleh melewati tanggal pengiriman '+shipped+'.');
+        tx.update(ref,{tanggalPesanan:date,previousOrderDate:previous,orderDateCorrectedAt:new Date()});
+        return {date};
+    });
+}
+module.exports.correctPendingDate=correctPendingDate;

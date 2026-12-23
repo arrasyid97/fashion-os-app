@@ -79,7 +79,11 @@
                 </div>
                 <div class="overflow-x-auto"><table class="w-full min-w-[840px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">ID pesanan / resi</th><th class="p-3">SKU, warna, ukuran</th><th class="p-3 text-right">Pcs</th><th class="p-3">Status</th><th class="p-3 text-center">Aksi</th></tr></thead><tbody class="divide-y divide-slate-100">
                     <tr v-for="order in visibleOrders" :key="order.key" :class="isDeferred(order) ? 'bg-amber-50/50' : ''">
-                        <td class="p-3 align-top"><p class="break-all font-mono font-semibold">{{ order.orderId }}</p><p v-if="order.createdAt" class="mt-1 text-xs text-slate-500">Tanggal pesanan: {{order.createdAt}}</p><p v-for="id in order.trackingNumbers" :key="id" class="mt-1 text-xs text-slate-500">{{ id }}</p></td>
+                        <td class="p-3 align-top"><p class="break-all font-mono font-semibold">{{ order.orderId }}</p><p v-if="order.createdAt" class="mt-1 text-xs text-slate-500">Tanggal di tabel: {{order.createdAt}}</p>
+<div v-if="savedDates.has(order.key)" class="mt-2 text-xs text-indigo-700">
+<p>Nomor ini sudah tercatat di Konfirmasi pada {{savedDates.get(order.key).date||'tanggal yang belum tersedia'}}.</p>
+<button type="button" v-if="importDate&&importDate!==savedDates.get(order.key).date" class="mt-2 rounded-lg border border-indigo-200 p-2 font-semibold" @click="correctOrderDate(order)" :disabled="busy||checking||loadingFile||!subscriptionActive">Koreksi tanggal ke {{importDate}}</button>
+</div><p v-for="id in order.trackingNumbers" :key="id" class="mt-1 text-xs text-slate-500">{{ id }}</p></td>
                         <td class="p-3 align-top"><div v-for="item in order.items" :key="item.key" class="mb-3 last:mb-0"><p class="font-semibold text-slate-800">{{ item.sellerSku || item.name || 'SKU kosong' }}</p><p class="mt-1 text-xs text-slate-500">{{ item.color }} · {{ item.size }} · {{ item.qty }} pcs</p><p class="mt-1 text-xs text-slate-600">{{ item.lineRevenue == null ? 'Harga belum tersedia' : (order.simple?'Omzet harga master Rp':'Omzet ekspor Rp')+item.lineRevenue.toLocaleString('id-ID') }}</p><p v-if="item.product" class="mt-1 text-xs text-emerald-700">Inventaris: {{ item.product.name }} · {{ item.product.color }} · {{ item.product.size }} · stok {{ item.product.stock }}</p><p v-for="issue in (isConfirmed(order) ? [] : item.issues)" :key="issue" class="mt-1 text-xs text-red-600">{{ issue }}</p>
                             <button v-if="!isConfirmed(order) && !order.excludedReason" @click="openMapping(order, item)" :disabled="busy" class="mt-1 text-xs font-semibold text-indigo-700 hover:underline">{{ item.product ? 'Ubah pencocokan' : 'Cocokkan produk Inventaris' }}</button>
                             <div v-if="mappingKey === order.key + ':' + item.key" class="mt-2 space-y-2 rounded-lg bg-slate-50 p-2"><input v-model="mappingSearch" :disabled="busy" placeholder="Cari SKU / nama / warna / ukuran" class="w-full rounded border p-2 text-xs"><select :value="overrides[mappingKey] || item.product?.id || ''" :disabled="busy" @change="setMapping($event.target.value)" class="w-full rounded border p-2 text-xs"><option value="">Pilih produk yang benar</option><option v-for="product in mappingOptions" :key="product.id" :value="product.id">{{ product.sku }} · {{ product.modelName }} · {{ product.color }} · {{ product.size }}</option></select><button @click="mappingKey = ''" class="text-xs font-semibold text-slate-600">Tutup pencocokan</button></div>
@@ -152,9 +156,23 @@ const pageCount = computed(() => Math.max(1, Math.ceil(filteredOrders.value.leng
 const mappingOptions = computed(() => props.products.map(product => dispatchProductInfo(product, models.value)).filter(product => !mappingSearch.value || dispatchKey([product.sku, product.modelName, product.color, product.size].join(' ')).includes(dispatchKey(mappingSearch.value))).slice(0, 200));
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
+const savedDates=ref(new Map());
+async function correctOrderDate(order){
+    const saved=savedDates.value.get(order.key),date=importDate.value;
+    if(!saved||!date||date===saved.date||busy.value||checking.value||loadingFile.value)return;
+    if(!window.confirm('Ubah tanggal pesanan '+order.orderId+' dari '+(saved.date||'tanpa tanggal')+' menjadi '+date+' di kalender Konfirmasi? Stok dan tanggal pengiriman tetap.'))return;
+    const uid=props.userId;
+    busy.value=true;error.value='';
+    try{
+        await apiRequest({action:'correct_pending_date',transactionId:saved.transactionId,orderId:order.orderId,previous:saved.date,date});
+        if(uid!==props.userId)return;
+        savedDates.value.set(order.key,{...saved,date});
+        message.value='Tanggal pesanan '+order.orderId+' diperbarui menjadi '+date+'. Stok tetap.';
+    }catch(e){error.value=e.message;}finally{busy.value=false;}
+}
 function resetQueue() {
     sizeFixes.value={}; missingSizes.value=[];
-    queueRevision++; checkVersion++; checking.value=false; verified.value=false; inTransit.value=new Set(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map();
+    queueRevision++; checkVersion++; checking.value=false; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map();
     rawOrders.value=[]; deferred.value=[]; confirmed.value=[]; completedHere.value=[]; overrides.value={};
     completedThisRun.value=0; serverErrors.value={}; warnings.value=[]; idOnlyRows.value=[]; error.value=''; message.value=''; fileError.value='';
     search.value=''; searchMessage.value=''; suggestionIndex.value=-1; mappingKey.value=''; mappingSearch.value='';
@@ -197,11 +215,12 @@ async function apiRequest(body) {
 async function checkExisting() {
     if (!rawOrders.value.length || !channelId.value || !props.userId) return;
     const uid = props.userId; const channel = channelId.value; const revision = queueRevision; const version = ++checkVersion;
-    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; inTransit.value=new Set(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map(); serverErrors.value = {};
+    const pending = [...rawOrders.value]; checking.value = true; verified.value=false; inTransit.value=new Set(); savedDates.value=new Map(); confirmed.value=[]; completedHere.value=[]; reopenVersions.value=new Map(); serverErrors.value = {};
     try {
         for (let offset = 0; offset < pending.length; offset += 200) {
             const data = await apiRequest({ action: 'check', orderIds: pending.slice(offset, offset + 200).map(order => order.orderId) });
             if (uid !== props.userId || channel !== channelId.value || revision !== queueRevision || version !== checkVersion) return;
+            for(const info of data.pendingDates||[])savedDates.value.set(dispatchKey(info.orderId),info);
             for(const id of data.inTransit||[])inTransit.value.add(dispatchKey(id));
             rememberConfirmed(data.alreadyRecorded.map(dispatchKey));
             for(const row of data.reopenableOrders||[])reopenVersions.value.set(dispatchKey(row.orderId),row.version);

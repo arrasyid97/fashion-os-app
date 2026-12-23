@@ -49,24 +49,26 @@
         <div class="mt-5 rounded-2xl border border-red-100 bg-white p-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div><h3 class="font-bold text-slate-900">Pesanan belum terselesaikan</h3><p class="mt-1 text-sm text-slate-500">Kalender menandai tanggal pesanan yang masih menunggu konfirmasi dana.</p></div>
-                <input type="month" v-model="calendarMonth" @change="selectFirstPendingDay" class="rounded-lg border border-slate-300 p-2 text-sm">
+                <input type="search" v-model="pendingSearch" placeholder="Cari nomor di semua tanggal" class="min-w-64 rounded-lg border p-2 text-sm">
+<button type="button" :disabled="pendingLoading" @click="loadPendingTransactions" class="text-sm font-bold text-indigo-700">Perbarui daftar</button>
+<input type="month" v-model="calendarMonth" @change="selectFirstPendingDay" class="rounded-lg border border-slate-300 p-2 text-sm">
             </div>
             <div class="mt-4 grid grid-cols-7 gap-1 text-center text-xs font-semibold text-slate-500"><span v-for="day in weekDays" :key="day">{{ day }}</span></div>
             <div class="mt-1 grid grid-cols-7 gap-1">
-                <button v-for="day in calendarDays" :key="day.key" type="button" @click="selectedPendingDay=day.key" :disabled="!day.key" class="min-h-12 rounded-lg border p-1 text-sm" :class="[day.inMonth ? 'border-slate-200 text-slate-800' : 'border-transparent text-slate-300', day.count ? 'bg-red-50 font-bold text-red-700' : 'bg-white', selectedPendingDay===day.key ? 'ring-2 ring-indigo-500' : '']">
+                <button v-for="day in calendarDays" :key="day.key" type="button" @click="pendingSearch='';selectedPendingDay=day.key" :disabled="!day.key" class="min-h-12 rounded-lg border p-1 text-sm" :class="[day.inMonth ? 'border-slate-200 text-slate-800' : 'border-transparent text-slate-300', day.count ? 'bg-red-50 font-bold text-red-700' : 'bg-white', selectedPendingDay===day.key ? 'ring-2 ring-indigo-500' : '']">
                     <span>{{ day.number }}</span><span v-if="day.count" class="block text-[10px]">{{ day.count }} tertunda</span>
                 </button>
             </div>
             <p v-if="pendingLoading" class="mt-3 text-sm text-slate-500">Memuat pesanan tertunda…</p>
             <div v-else class="mt-4">
-                <h4 class="font-semibold text-slate-800">{{ selectedPendingDay || 'Pilih tanggal' }} · {{ selectedPendingTransactions.length }} pesanan</h4>
+                <h4 class="font-semibold text-slate-800">{{ pendingSearch.trim()?'Semua tanggal':(selectedPendingDay || 'Pilih tanggal') }} · {{ selectedPendingTransactions.length }} pesanan</h4>
                 <div v-if="selectedPendingTransactions.length" class="mt-2 divide-y rounded-lg border border-slate-200">
                     <div v-for="tx in selectedPendingTransactions" :key="tx.id" class="flex flex-wrap items-center justify-between gap-3 p-3">
-                        <div><p class="font-mono text-sm font-semibold">{{ tx.marketplaceOrderId || 'ID tidak tersedia' }}</p><p class="text-xs text-slate-500">{{ tx.channel || tx.channelId }} · HPP {{ formatCurrency(transactionHpp(tx)) }}</p></div>
+                        <div><p class="font-mono text-sm font-semibold">{{ tx.marketplaceOrderId || 'ID tidak tersedia' }}</p><p class="text-xs text-slate-500">{{ pendingDateKey(tx) }} · {{ tx.channel || tx.channelId }} · HPP {{ formatCurrency(transactionHpp(tx)) }}</p></div>
                         <div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-amber-400 px-3 py-1 text-xs font-semibold text-amber-900 disabled:opacity-50" :disabled="!!cancelling||settlementBusy||!subscriptionActive||!tx.marketplaceOrderId" @click="cancelOrder(tx)">{{ cancelling===tx.id?'Memproses…':'Batalkan pesanan' }}</button><button type="button" :disabled="!!cancelling||settlementBusy" @click="markLost(tx.marketplaceOrderId, tx.channelId)" class="rounded border border-red-300 px-3 py-1 text-xs font-semibold text-red-700">Konfirmasi hilang</button></div>
                     </div>
                 </div>
-                <p v-else class="mt-2 text-sm text-slate-500">Tidak ada pesanan tertunda pada tanggal ini.</p>
+                <p v-else class="mt-2 text-sm text-slate-500">{{pendingSearch.trim()?'Nomor tidak ditemukan di daftar tertunda.':'Tidak ada pesanan tertunda pada tanggal ini.'}}</p>
                 <p v-if="cancelError" role="alert" class="mt-3 text-sm text-red-700">{{cancelError}}</p>
 <p v-if="resolutionMessage" class="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{ resolutionMessage }}</p>
                 <p class="mt-3 text-xs text-slate-500">Batalkan hanya pesanan yang belum diserahkan ke kurir. Retur dicatat melalui Penanganan Pesanan. Pesanan yang sudah diretur otomatis keluar dari daftar konfirmasi ini.</p>
@@ -82,8 +84,8 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { db, auth } from '../firebase.js';
 
 import {isReturnedOrder} from '../order-return.js';
-import {loadSalesV4,markSharedDirty} from '../shared-read-v4.js';
-import { doc, runTransaction } from 'firebase/firestore';
+import {markSharedDirty} from '../shared-read-v4.js';
+import { doc, runTransaction, getDocsFromServer, query, collection, where } from 'firebase/firestore';
 
 const props = defineProps({
     platform: {type:String,required:true},
@@ -216,7 +218,8 @@ const calendarDays = computed(() => {
         return { key, number: date.getDate(), inMonth: date.getMonth() === month - 1, count: counts.get(key) || 0 };
     });
 });
-const selectedPendingTransactions = computed(() => pendingTransactions.value.filter(tx => pendingDateKey(tx) === selectedPendingDay.value));
+const pendingSearch=ref('');
+const selectedPendingTransactions = computed(() => pendingTransactions.value.filter(tx => pendingSearch.value.trim()?String(tx.marketplaceOrderId||'').toUpperCase().includes(pendingSearch.value.trim().toUpperCase()):pendingDateKey(tx) === selectedPendingDay.value));
 const text = value => String(value ?? '').trim();
 const norm = value => text(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 function localDateKey(date) { const y = date.getFullYear(); const m = String(date.getMonth() + 1).padStart(2, '0'); const d = String(date.getDate()).padStart(2, '0'); return y + '-' + m + '-' + d; }
@@ -230,22 +233,24 @@ function transactionHpp(tx) {
     return Number(tx.totalHpp) || (tx.items || []).reduce((sum, item) => sum + (Number(item.hpp) || 0) * (Number(item.qty) || 0), 0);
 }
 function applyPendingSnapshot(all) {
-    pendingTransactions.value=all.filter(tx=>matchesPlatform(tx)&&!isReturnedOrder(tx)&&['','belumcair','waiting'].includes(norm(tx.statusPencairan))).sort((a,b)=>(pendingDateKey(a)||'').localeCompare(pendingDateKey(b)||''));
-    if(!selectedPendingTransactions.value.length){const first=pendingTransactions.value.map(pendingDateKey).find(key=>key.startsWith(calendarMonth.value));if(first)selectedPendingDay.value=first;}
+    pendingTransactions.value=all.filter(tx=>matchesPlatform(tx)&&!tx.tanggalPencairan&&!tx.tanggalDanaDilepas&&!tx.deleted&&!tx.isDeleted&&!tx.konfirmasiSuksesCairManual&&!isReturnedOrder(tx)&&![tx.status,tx.orderOutcome,tx.statusDataMarketplace].some(v=>['cancelled','canceled','batal','dibatalkan','hilang','lost','deleted','sudahcair','idsuksesterkonfirmasi'].includes(norm(v)))&&['','belumcair','waiting'].includes(norm(tx.statusPencairan))).sort((a,b)=>(pendingDateKey(a)||'').localeCompare(pendingDateKey(b)||''));
+    if(!pendingSearch.value.trim()&&!selectedPendingTransactions.value.length){const first=pendingTransactions.value.map(pendingDateKey).find(key=>key.startsWith(calendarMonth.value));if(first)selectedPendingDay.value=first;}
 }
 let pendingGeneration=0;
 async function loadPendingTransactions() {
     const uid=props.userId,g=++pendingGeneration;
     if(!uid){pendingTransactions.value=[];return;}
     pendingLoading.value=true;
-    try{const rows=await loadSalesV4(uid);if(g===pendingGeneration&&uid===props.userId)applyPendingSnapshot(rows);}
+    try{const result=await getDocsFromServer(query(collection(db,'transactions'),where('userId','==',uid)));
+        const rows=result.docs.map(d=>({...d.data(),id:d.id}));if(g===pendingGeneration&&uid===props.userId)applyPendingSnapshot(rows);}
     catch(error){if(g===pendingGeneration)resolutionMessage.value=error.message||'Pesanan belum dapat dimuat.';}
     finally{if(g===pendingGeneration)pendingLoading.value=false;}
 }
 function onPendingFocus(){if(!document.hidden)void loadPendingTransactions();}
-watch(()=>props.userId,loadPendingTransactions);
+watch([()=>props.userId,()=>props.platform],()=>{pendingSearch.value='';pendingTransactions.value=[];void loadPendingTransactions();});
 onBeforeUnmount(()=>{pendingGeneration++;window.removeEventListener('focus',onPendingFocus);document.removeEventListener('visibilitychange',onPendingFocus);});
 function selectFirstPendingDay() {
+    pendingSearch.value='';
     const first = pendingTransactions.value.map(pendingDateKey).find(key => key.startsWith(calendarMonth.value));
     selectedPendingDay.value = first || calendarMonth.value + '-01';
 }
