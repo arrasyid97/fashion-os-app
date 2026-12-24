@@ -12,9 +12,9 @@
                     <select v-model="channelId" :disabled="Boolean(rawOrders.length) || busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5 disabled:bg-slate-50"><option value="" disabled>Pilih toko {{ platformName }}</option><option v-for="channel in channels" :key="channel.id" :value="String(channel.id)">{{ channel.name }}</option></select>
                     <span v-if="!channels.length" class="mt-1 block text-xs text-amber-700">Tambahkan marketplace {{ platformName }} di Pengaturan terlebih dahulu.</span>
                 </label>
-                <label class="text-sm font-semibold text-slate-700">Tanggal pesanan
+                <label class="text-sm font-semibold text-slate-700">Tanggal pesanan dikirim
                     <input type="date" v-model="importDate" @change="resetQueue" :max="today()" :disabled="busy || loadingFile || checking" class="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2.5">
-                    <span class="mt-1 block text-xs font-normal text-slate-500">{{platform==='shopee'?'Kosongkan untuk memperkirakan tanggal dari 6 angka awal nomor Shopee. Periksa tanggal di tabel. Jika diisi, satu tanggal berlaku untuk semua baris.':'Tanggal yang dipilih berlaku untuk semua baris. Wajib untuk tabel lima kolom.'}}</span>
+                    <span class="mt-1 block text-xs font-normal text-slate-500">{{platform==='shopee'?'Tanggal ini berlaku untuk semua baris di Riwayat Transaksi. Jika kosong, periksa tanggal per baris yang diperkirakan dari nomor Shopee.':'Tanggal yang dipilih berlaku untuk semua baris. Wajib untuk tabel lima kolom.'}}</span>
                 </label>
             </div>
             <label class="mt-4 block text-sm font-semibold">Tempel pesanan dari Google Sheets
@@ -38,7 +38,7 @@
             </details>
             <section v-if="verified&&corrections.length" class="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
 <strong>{{corrections.length}} pesanan sudah ada dengan tanggal berbeda</strong>
-<p class="my-1">Simpan tanggal yang benar untuk memindahkan pesanan di kalender Konfirmasi. Stok dan tanggal kirim tetap.</p>
+<p class="my-1">Simpan tanggal yang benar untuk memindahkan pesanan di kalender Konfirmasi. Tanggal di Riwayat Transaksi ikut diperbarui. Stok tetap.</p>
 <div v-for="order in corrections" :key="order.key" class="mt-2 flex flex-wrap items-center justify-between gap-2">
 <span>{{order.orderId}} · {{savedDates.get(order.key).date||'Tanpa tanggal'}} → {{importDate}}</span>
 <button type="button" class="rounded-lg bg-indigo-600 text-white px-4 py-2 font-bold" :disabled="busy||checking||loadingFile||!subscriptionActive" @click="correctOrderDate(order)">Simpan tanggal {{importDate}}</button>
@@ -308,7 +308,7 @@ async function confirmOrders() {
     const reopening=candidates.value.filter(o=>reopenVersions.value.has(o.key));
     if(reopening.length&&!window.confirm('Impor ulang '+reopening.length+' pesanan yang pernah dibatalkan ('+reopening.reduce((n,o)=>n+o.qty,0)+' pcs) bersama pesanan siap kirim lainnya? Pastikan pesanan ini benar-benar jadi dikirim. Stok akan dipotong sesuai tabel.'))return;
     const uid = props.userId; const selected = [...candidates.value]; busy.value = true; error.value = ''; message.value = ''; completedThisRun.value = 0;
-    const confirmedDate = today();
+    const confirmedDate = importDate.value || today();
     const batchId = 'DISPATCH-' + Date.now(); let duplicates = 0;
     try {
         for (let offset = 0; offset < selected.length; offset += 20) {
