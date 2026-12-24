@@ -579,11 +579,11 @@ async function exportAds(){
    }
   }
   const book=X.utils.book_new(),keys=['Platform','Toko','Model'];
-  function sheet(name,head,body){
+  const sheet=(name,head,body)=>{
    const ws=X.utils.aoa_to_sheet([head,...body]);
    ws['!cols']=head.map((h,i)=>({wch:Math.min(60,Math.max(15,h.length+3,...body.slice(0,100).map(row=>String(row[i]??'').length+2)))}));
    ws['!autofilter']={ref:ws['!ref']};
-   for(const [k,v] of Object.entries(ws))if(v.t==='n')v.z=Number.isInteger(v.v)?'#,##0':'#,##0.00';
+   for(const v of Object.values(ws))if(v.t==='n')v.z=Number.isInteger(v.v)?'#,##0':'#,##0.00';
    X.utils.book_append_sheet(book,ws,name);
   }
   sheet('Ringkasan',[...keys,'Mulai','Catatan terakhir','Hari diisi','Cakupan s.d. '+today,'Biaya iklan','Tayangan','Klik','CPC','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pcs','Pcs belum cair','Pcs cair'],summaryRows);
