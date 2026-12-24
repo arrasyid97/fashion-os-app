@@ -28,6 +28,8 @@ function settings(input={}) {
     const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
     s.mode=input.mode==='max'?'max':'target';
     if(['on','off','na','unknown'].includes(input.rapidBoost))s.rapidBoost=input.rapidBoost;
+    s.growthLimit=amount(input.growthLimit??50,'Batas kenaikan',10,50);
+    if(s.growthLimit%10)fail('Pilih batas kenaikan 10 sampai 50% dengan kelipatan 10.');
     s.stage='auto';
     s.launchDays=amount(input.launchDays??7,'Hari tes produk baru',3,30);
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
@@ -78,6 +80,20 @@ function summarizeTrends(rows,asOf,today='') {
         if(comparable&&(!current.uniform||!previous.uniform))note+=' Pengaturan berubah dalam periode; bandingkan dengan hati-hati.';
         return {n,current,previous,comparable,growth,profitGrowth,note};
     });
+}
+// Compare two settled weeks. Stock is a temporary scenario, never a historical daily metric.
+function selectGrowth(result,stock){
+    const plan=result.growth;
+    if(!plan||!plan.options.length)return result;
+    const checked=Number.isSafeInteger(stock)&&stock>=0;
+    const choice=checked&&plan.options.find(o=>o.stockNeeded<=stock);
+    const base=result.current;
+    if(!choice)return {...result,cap:base.cap,base:base.base,choice:null,
+        action:checked?'Pertahankan anggaran':'Cek stok sebelum menaikkan anggaran',
+        reason:checked?'Stok siap jual belum cukup untuk kenaikan terkecil selama tujuh hari.':'Masukkan stok yang tersedia untuk model dan toko ini. Kurangi pesanan yang sudah dipesan dan alokasi toko lain.'};
+    return {...result,choice,cap:choice.cap,base:base.base===base.cap?choice.cap:base.base,
+        action:'Uji naik anggaran '+choice.percent+'%',
+        reason:'Penjualan dan laba terjaga. Uji satu kenaikan selama tujuh hari penuh. Pertahankan target dan setelan lain. Evaluasi ulang sebelum menaikkan lagi.'};
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
@@ -231,13 +247,41 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         if(changeTarget(1,'Biaya iklan per pcs memburuk tanpa pertumbuhan cukup atau laba aktual merugi. Uji target lebih selektif; anggaran tetap. Evaluasi tujuh hari.'))return finish();
         if(reduceBudget()){action='Uji turunkan anggaran';reason='Biaya dan penjualan tidak seimbang. Pada Max Delivery atau tanpa target, kurangi anggaran bertahap.';return finish();}
     }
-    const constrained=platform==='tiktok'?a.serapan>=.8:a.early>=3&&a.serapan>=.9;
+    const constrained=platform==='tiktok'?a.serapan>=.8:a.serapan>=.9;
     const efficient=a.cpa!==null&&b.cpa!==null&&a.cpa<=b.cpa*1.1;
-    const growthRoom=a.per>=base.target&&a.profit>=b.profit&&roomPerDay>base.cap&&base.cap<maxCap&&!latestActualUnder;
+    const floor=Math.max(1,base.target);
+    const growthRoom=a.per>=floor&&b.per>=floor&&a.profit>=b.profit&&roomPerDay>base.cap&&base.cap<maxCap&&!latestActualUnder;
     if(constrained&&a.qty>=b.qty&&efficient&&growthRoom){
-        const proposed=Math.floor(Math.min(base.cap*(1+step),roomPerDay,maxCap)/1000)*1000;
-        if(proposed>base.cap){cap=proposed;if(platform==='tiktok'||base.base===base.cap)budget=proposed;action='Uji naik anggaran';reason='Anggaran menjadi hambatan, penjualan dan efisiensi terjaga, serta laba aktual pada pengaturan ini mendukung. Target tetap.';return finish();}
+        if(!same(previousSet,base))return hold('Pertahankan setelan','Tunggu dua pekan dengan anggaran, target dan mode yang sama sebelum menambah anggaran.');
+        if([...prev,...w].some(r=>r.spend>r.cap))return hold('Periksa batas harian','Ada biaya melebihi batas yang dicatat. Cocokkan anggaran dengan marketplace.');
+        const growthPct=100*(a.qty-b.qty)/b.qty;
+        const limit=base.growthLimit??50;
+        const options=[];
+        const blocks=[];
+        for(const percent of [50,40,30,20,10]){
+            const proposed=Math.floor(base.cap*(100+percent)/100);
+            const stockNeeded=Math.ceil(a.qty*(100+percent)/100);
+            const simulated=a.profit+a.spend-7*proposed;
+            const required=percent===50?Math.max(20000,floor):floor;
+            const block=percent>limit?'Batas kenaikan pilihanmu':
+                proposed>maxCap?'Melebihi batas anggaran harian':
+                proposed<=base.cap?'Nominal terlalu kecil':
+                growthPct<(percent-10)/2?'Pertumbuhan pcs belum mencapai '+((percent-10)/2)+'%':
+                percent>=30&&(a.serapan<.9||b.serapan<.9)?'Serapan perlu 90% di kedua pekan':
+                percent>=30&&a.cpa>b.cpa?'Biaya per pcs naik':
+                percent===50&&Math.min(a.per,b.per)<required?'Laba kedua pekan perlu minimal Rp20.000/pcs dan memenuhi target':
+                proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':null;
+            if(block)blocks.push({percent,block});
+            else options.push({percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty});
+        }
+        const result=finish();
+        result.growth={options,blocks,growthPct,limit,floor};
+        if(!options.length)return {...result,action:'Pertahankan anggaran',reason:blocks[blocks.length-1].block+'.'};
+        return selectGrowth(result,meta.stock);
     }
+    if(constrained&&a.qty>=b.qty&&efficient&&base.cap<maxCap&&!growthRoom)
+        return hold('Pertahankan anggaran','Kenaikan perlu laba per pcs sesuai target di kedua pekan, total laba tidak turun, serta ruang biaya untuk tambahan anggaran.');
+    if(constrained&&base.cap>=maxCap)return hold('Batas anggaran tercapai','Batas maksimal harian yang kamu tetapkan tetap berlaku.');
     const slow=a.qty<=b.qty*1.05;
     const underDelivery=a.serapan!==null&&a.serapan<.5&&b.serapan!==null&&b.serapan<.65;
     if(underDelivery&&slow&&hasTarget&&a.positiveDays>=3&&roomPerDay>=base.cap&&!latestActualUnder){
@@ -245,7 +289,6 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     }
     if(latestActualUnder){reason='Laba aktual belum mencapai target sisa. Jika penjualan bertumbuh, jangan buru-buru memperketat target; pantau biaya serta pencairan berikutnya.';return finish();}
     if(underDelivery&&slow){reason=targetMode?'Penayangan rendah bisa terkait target ketat, stok, permintaan atau materi iklan. Ruang laba aktual belum cukup untuk melonggarkan target; periksa rekomendasi marketplace.':'Max Delivery tidak memiliki Target ROI yang bisa diturunkan. Periksa materi, stok, permintaan dan alokasi anggaran.';return finish();}
-    if(constrained&&!growthRoom){reason='Anggaran terpakai tinggi, tetapi laba aktual pada pengaturan ini belum cukup untuk menambah risiko. Pertahankan sambil menunggu pencairan.';return finish();}
     reason=growing||actualImproved?'Penjualan atau laba berkembang. Pertahankan momentum, jangan mengubah pengaturan hanya untuk mengejar angka target.':'Belum ada bukti kuat untuk mengubah pengaturan. Prioritaskan tren jangka panjang dan evaluasi berkala.';
     return finish();
 }
@@ -341,4 +384,4 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
     for(const row of history)if(row.logged&&posted.has(row.date)){row.expensePosted=true;row.expenseAmount=posted.get(row.date);}
     return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
 }
-module.exports={adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};
+module.exports={selectGrowth,adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};
