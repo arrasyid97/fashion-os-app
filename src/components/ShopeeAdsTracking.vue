@@ -17,7 +17,7 @@
       <article class="panel"><small>Total pcs kumulatif<button type="button" class="help-btn" aria-label="Bantuan Total pcs kumulatif" @click.stop.prevent="openHelp('total')">?</button></small><strong>{{Number(data.cumulative||0).toLocaleString('id-ID')}} pcs</strong></article>
       <article class="panel"><small>Pcs menurut tanggal pesanan<button type="button" class="help-btn" aria-label="Bantuan Pcs tanggal ini" @click.stop.prevent="openHelp('qty')">?</button></small><strong>{{day.qty}}</strong><small>{{count(day.orderCount)}} pesanan · {{day.pendingQty}} pcs belum cair · {{day.settledQty}} pcs cair</small></article>
       <article class="panel"><small>Omzet produk<button type="button" class="help-btn" aria-label="Bantuan Omzet produk" @click.stop.prevent="openHelp('revenue')">?</button></small><strong>{{rp(day.omzet)}}</strong><small>HPP {{day.missingCost?'belum lengkap':rp(day.hpp)}}</small></article>
-      <article class="panel"><small>Biaya iklan / pcs<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pcs" @click.stop.prevent="openHelp('cpa')">?</button></small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pesanan" @click.stop.prevent="openHelp('cpo')">?</button></small><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}<button type="button" class="help-btn" aria-label="Bantuan Omzet / iklan" @click.stop.prevent="openHelp('ratio')">?</button></small></article>
+      <article class="panel"><small>Biaya iklan / pcs<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pcs" @click.stop.prevent="openHelp('cpa')">?</button></small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pesanan" @click.stop.prevent="openHelp('cpo')">?</button></small><small>ROAS aktual {{actualRoas(day)}}<button type="button" class="help-btn" aria-label="Bantuan ROAS aktual" @click.stop.prevent="openHelp('ratio')">?</button></small></article>
     </div>
     <div class="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-950">
       <p>Pesanan yang dikonfirmasi dikirim langsung dihitung meski belum cair. Laba aktual mengikuti pencairan.</p>
@@ -167,7 +167,8 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 </details>
 </section>
 <strong class="text-indigo-700">{{advice.action}}</strong><p>{{advice.reason}}</p>
-        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran sebelum tambahan</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
+        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran sebelum tambahan</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div><div><dt>ROAS aktual · 7 hari</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
+        <p class="text-xs text-slate-600">ROAS aktual = omzet produk terkirim ÷ biaya iklan terpakai. Termasuk penjualan organik. Tanda — muncul jika data belum lengkap atau biaya iklan nol.</p>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
         <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
         <div v-if="data.trends?.length" class="space-y-3">
@@ -180,7 +181,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
               <b>{{i===0?'Periode terpilih':'Periode sebelumnya'}}</b>
               <p class="text-xs text-slate-500">{{w.start}} — {{w.end}}</p>
               <p>{{w.days}}/{{w.n}} hari tercatat · {{count(w.orders)}} pesanan · {{count(w.qty)}} pcs</p>
-              <p>Omzet {{rp(w.omzet)}} · Iklan {{rp(w.spend)}}</p>
+              <p>Omzet {{rp(w.omzet)}} · Iklan {{rp(w.spend)}}</p><p class="font-semibold text-indigo-700">ROAS aktual {{actualRoas(w,selectedTrend.n)}}</p>
               <p>Biaya/pesanan {{rp(w.cpo)}} · Biaya/pcs {{rp(w.cpa)}}</p>
               <p>Laba aktual {{rp(w.profit)}}</p>
               <p class="text-xs mt-1">{{w.todayPartial?'Hari masih berjalan':w.complete?'Catatan tersedia':'Data belum lengkap'}}</p>
@@ -212,11 +213,11 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
       </div>
       <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
       <div class="ads-history"><table><thead><tr>
-        <th>Tanggal</th><th>Penjualan</th><th>Omzet</th><th>Iklan</th><th>Biaya iklan</th><th>Interaksi</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
+        <th>Tanggal</th><th>Penjualan</th><th>Omzet / ROAS aktual</th><th>Iklan</th><th>Biaya iklan</th><th>Interaksi</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
         <td data-title="Tanggal"><button class="text-indigo-700 underline" @click="date=r.date">{{r.date.split('-').reverse().join('/')}}</button><small v-if="platform==='shopee'&&r.logged">Akselerasi {{boostLabel(r.settings?.rapidBoost)}}</small></td>
         <td data-title="Penjualan">{{count(r.orderCount)}} pesanan<small>{{count(r.qty)}} pcs</small></td>
-        <td data-title="Omzet">{{rp(r.omzet)}}</td>
+        <td data-title="Omzet">{{rp(r.omzet)}}<small>ROAS {{actualRoas(r)}}</small></td>
         <td data-title="Iklan">{{r.logged?rp(r.spend):'Belum diisi'}}</td>
         <td data-title="Biaya iklan">{{rp(r.cpo)}} / pesanan<small>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}} / pcs</small></td>
         <td data-title="Interaksi">{{count(r.views)}} tayangan<small>{{count(r.clicks)}} klik · {{count(r.cart)}} keranjang</small></td>
@@ -294,6 +295,11 @@ const review=computed(()=>data.value?.analysis.evaluation);
 const usageWeek=computed(()=>data.value?.analysis.utilization?.[0]);
 const usagePercent=v=>Number.isFinite(v)?(v*100).toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
 const trendDays=ref(7);
+function actualRoas(row,days=1){
+ if(!row||row.duplicate||row.missingPriceQty||!Number.isFinite(row.omzet)||!(row.spend>0))return '—';
+ if(row.days!=null?row.days!==days:!row.logged)return '—';
+ return (row.omzet/row.spend).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2})+'×';
+}
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
@@ -331,7 +337,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
     "Biaya iklan terpakai dibagi jumlah ID pesanan unik untuk model ini. Contoh Rp36.000 / 5 pesanan = Rp7.200. Ini rata-rata seluruh pesanan, bukan biaya konversi iklan murni dari marketplace."
   ],
   "ratio": [
-    "Omzet / iklan",
+    "ROAS aktual",
     "Omzet seluruh penjualan tercatat dibagi biaya iklan. Bukan ROAS atau ROI resmi marketplace karena termasuk penjualan organik."
   ],
   "daily": [
