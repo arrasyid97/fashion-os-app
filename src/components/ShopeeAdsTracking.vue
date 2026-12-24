@@ -66,8 +66,6 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
             <label v-if="platform==='tiktok'">Mode GMV Max<button type="button" class="help-btn" aria-label="Bantuan Mode GMV Max" @click.stop.prevent="openHelp('mode')">?</button><select v-model="form.settings.mode" class="field"><option value="target">Target ROI</option><option value="max">Max Delivery</option></select></label>
             <label v-if="platform==='shopee'?form.settings.rapidBoost!=='na':form.settings.mode!=='max'">{{platform==='shopee'?'Target ROAS':'Target ROI'}}<button type="button" class="help-btn" aria-label="Bantuan Target ROAS / ROI" @click.stop.prevent="openHelp('target')">?</button><input v-model.number="form.settings.roas" class="field" type="number" min="0.01" step="0.01"></label>
             <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)<button type="button" class="help-btn" aria-label="Bantuan Fase produk otomatis" @click.stop.prevent="openHelp('phase')">?</button></p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
-            <label>Batas biaya tes produk baru<button type="button" class="help-btn" aria-label="Bantuan Batas biaya tes produk baru" @click.stop.prevent="openHelp('test')">?</button><input v-model.number="form.settings.maxTest" class="field" type="number" min="1" required></label>
-            <label>Batas rugi aktual<button type="button" class="help-btn" aria-label="Bantuan Batas rugi aktual" @click.stop.prevent="openHelp('loss')">?</button><input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" required></label>
             <label>Target sisa / pcs<button type="button" class="help-btn" aria-label="Bantuan Target sisa / pcs" @click.stop.prevent="openHelp('profitTarget')">?</button><input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
 </details><details class="daily-options"><summary>Pengaturan lanjutan<span>Periode tes, batas anggaran dan riwayat penjualan</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-2">
@@ -359,14 +357,6 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   "phase": [
     "Fase produk otomatis",
     "Sistem menilai fase produk dari usia riwayat, jumlah penjualan, dan tren. Produk baru mendapat kesempatan pengujian dengan batas risiko. Fase berikutnya: validasi/adaptasi, pertumbuhan, stabil, atau penurunan. Tidak perlu dipilih sendiri."
-  ],
-  "test": [
-    "Batas biaya tes produk baru",
-    "Jumlah maksimal biaya iklan yang kamu izinkan untuk pengujian awal. Misalnya Rp175.000. Ini bukan jumlah kerugian bersih; jika batas tercapai, sistem menyarankan pemeriksaan sebelum menambah pengeluaran."
-  ],
-  "loss": [
-    "Batas rugi aktual",
-    "Batas kerugian yang kamu toleransi pada periode evaluasi. Jika laba aktual lengkap menunjukkan kerugian melampaui batas, sistem menyarankan jeda dan pemeriksaan. Bukan otomatis mematikan iklan."
   ],
   "profitTarget": [
     "Target sisa / pcs",
