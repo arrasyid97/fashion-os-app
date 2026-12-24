@@ -59,7 +59,11 @@
 </details><details class="daily-options"><summary>Pengaturan lanjutan<span>Periode tes, batas anggaran dan riwayat penjualan</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-2">
             <label>Hari awal pengujian<button type="button" class="help-btn" aria-label="Bantuan Hari awal pengujian" @click.stop.prevent="openHelp('launchDays')">?</button><input v-model.number="form.settings.launchDays" class="field" type="number" min="3" max="30" required></label>
             <label>Batas maksimal anggaran<button type="button" class="help-btn" aria-label="Bantuan Batas maksimal anggaran" @click.stop.prevent="openHelp('manualCap')">?</button><input v-model.number="form.settings.manualCap" class="field" type="number" min="0"></label>
-            <label>Perubahan anggaran (%)<button type="button" class="help-btn" aria-label="Bantuan Perubahan anggaran (%)" @click.stop.prevent="openHelp('step')">?</button><input v-model.number="form.settings.step" class="field" type="number" min="1" max="20" required></label>
+            <label>Batas kenaikan per evaluasi
+<select v-model.number="form.settings.growthLimit" class="field">
+<option v-for="v in [10,20,30,40,50]" :key="v" :value="v">Maksimal {{v}}%</option>
+</select></label>
+<label>Langkah penurunan anggaran dan perubahan target (%)<button type="button" class="help-btn" aria-label="Bantuan langkah perubahan" @click.stop.prevent="openHelp('step')">?</button><input v-model.number="form.settings.step" class="field" type="number" min="1" max="20" required></label>
             <label>Pcs sebelum tercatat di OS<button type="button" class="help-btn" aria-label="Bantuan Pcs sebelum tercatat di OS" @click.stop.prevent="openHelp('prior')">?</button><input v-model.number="form.settings.priorQty" class="field" type="number" min="0" required></label>
 </div></details>
 
@@ -97,8 +101,33 @@
 </div>
 <p class="text-xs text-slate-500">Termasuk penjualan organik. Perbedaan hasil bisa dipengaruhi stok dan promo.</p>
 </div></div>
-<p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><strong class="text-indigo-700">{{data.analysis.action}}</strong><p>{{data.analysis.reason}}</p>
-        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(data.analysis.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(data.analysis.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
+<p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><section v-if="advice.growth" class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm space-y-3">
+<div class="flex justify-between items-center gap-2"><b>Simulasi anggaran</b><span class="text-xs">Maks. +{{advice.growth.limit}}%</span></div>
+<div class="grid grid-cols-2 gap-2">
+<div><small>Penjualan mingguan</small><b>{{pct(advice.growth.growthPct)}}</b></div>
+<div><small>Serapan pekan ini</small><b>{{(advice.week.serapan*100).toFixed(1)}}%</b></div>
+</div>
+<p v-if="growthDirty" class="text-amber-900">Simpan perubahan untuk memperbarui simulasi.</p>
+<template v-else-if="advice.growth.options.length">
+<p>Untuk uji +{{advice.growth.options[0].percent}}% siapkan minimal {{advice.growth.options[0].stockNeeded}} pcs selama 7 hari, termasuk ukuran dan warna yang laku.</p>
+<label class="block font-semibold">Stok siap jual untuk toko ini (pcs)
+<input v-model.number="stockCheck" type="number" min="0" step="1" inputmode="numeric" class="field" placeholder="Hanya untuk simulasi" :disabled="busy"></label>
+<p v-if="stockCheck!==''&&(!Number.isSafeInteger(stockCheck)||stockCheck<0)" class="text-red-700">Masukkan jumlah pcs bulat minimal 0.</p>
+<div v-if="advice.choice" class="bg-white rounded-lg p-3 space-y-1">
+<small>Anggaran harian saat ini → usulan</small>
+<strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
+<p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
+<p>Simulasi laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
+<p class="text-xs text-slate-600">Jika seluruh anggaran terpakai sementara penjualan, pencairan dan HPP sama dengan pekan terakhir. Hasil aktual bisa berbeda.</p>
+</div></template>
+<details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
+<p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs</p>
+<p v-for="o in advice.growth.blocks" :key="o.percent" class="mt-1">+{{o.percent}}% · {{o.block}}</p>
+<p class="mt-2 text-xs">Stok diperkirakan dari pcs pekan terakhir ditambah persentase kenaikan. Stok simulasi tidak mengubah inventaris.</p>
+</details>
+</section>
+<strong class="text-indigo-700">{{advice.action}}</strong><p>{{advice.reason}}</p>
+        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
         <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
         <div v-if="data.trends?.length" class="space-y-3">
@@ -181,6 +210,15 @@ const day=computed(()=>data.value?.rows.find(r=>r.date===date.value)||{});
 const rp=v=>v===null||v===undefined?'—':'Rp'+Math.round(v).toLocaleString('id-ID');
 const count=v=>v===null||v===undefined?'—':Number(v).toLocaleString('id-ID');
 const boostLabel=v=>({on:'Aktif',off:'Nonaktif',na:'Tidak tersedia'})[v]||'Belum dicek';
+const stockCheck=ref('');
+const growthDirty=computed(()=>{
+ const saved=data.value?.analysis.current;
+ if(!saved)return false;
+ const fields=['lossLimit','launchDays','cap','roas','manualCap','target','growthLimit','mode','rapidBoost','base'];
+ return form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
+ fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({launchDays:7,growthLimit:50,mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
+});
+const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
 const review=computed(()=>data.value?.analysis.evaluation);
 const trendDays=ref(7);
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
@@ -284,8 +322,8 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
     "Batas tertinggi anggaran harian yang kamu izinkan untuk rekomendasi. Kosongkan bila tidak menetapkan batas tambahan. Berbeda dari batas harian yang sedang berlaku."
   ],
   "step": [
-    "Perubahan anggaran (%)",
-    "Ukuran langkah perubahan pengaturan yang kamu inginkan. Mesin evaluasi sekarang membatasi saran perubahan normal hingga 10% per langkah untuk mengurangi risiko. Saran kembali ke pengaturan sebelumnya bisa berbeda."
+    "Langkah penyesuaian",
+    "Kenaikan anggaran mengikuti performa dengan batas tersendiri. Penurunan reguler dan penyesuaian ROAS atau ROI dibatasi maksimal 10% per langkah. Pemulihan setelan lama bisa berbeda."
   ],
   "prior": [
     "Pcs sebelum tercatat di OS",
@@ -360,8 +398,9 @@ async function api(action,extra={}){
  const result=await response.json();if(!response.ok)throw Error(result.message||'Permintaan gagal.');return result;
 }
 async function load(){
+ stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,growthLimit:r.current.growthLimit??50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
