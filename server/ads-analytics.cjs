@@ -166,7 +166,35 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const alert=last.logged&&last.spend>last.cap?'Pemakaian melebihi batas tercatat. Periksa anggaran di marketplace.':
         last.condition==='Saldo habis'?'Saldo habis. Periksa saldo toko.':
         last.condition==='Tambahan tidak jalan'?'Periksa tambahan anggaran Shopee.':'';
-    const finish=()=>({evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
+    // Spend coverage is independent of order settlement and campaign conditions.
+    function usage(days,until=end){
+        const period=Array.from({length:days},(_,i)=>map.get(shift(until,i+1-days)));
+        const logged=period.filter(r=>r?.logged&&Number.isSafeInteger(r.spend)&&r.spend>=0&&Number.isSafeInteger(r.cap)&&r.cap>0);
+        const n=logged.length,paid=sum(logged,'spend'),limit=sum(logged,'cap');
+        const rates=logged.map(r=>r.spend/r.cap);
+        const series=logged.map(r=>r.spend);
+        return {days,n,paid,limit,ratio:n?paid/limit:null,avg:n?paid/n:null,avgLimit:n?limit/n:null,
+            min:n?Math.min(...series):null,max:n?Math.max(...series):null,
+            near:rates.filter(v=>v>=.9).length,over:rates.filter(v=>v>1).length,
+            spread:n?Math.round((Math.max(...rates)-Math.min(...rates))*100):null,
+            zeros:logged.filter(r=>r.spend===0).length};
+    }
+    const utilization=[usage(7),usage(14),usage(30)];
+    const u=utilization[0],prior=usage(7,shift(end,-7));
+    const nearLimit=u.near>=4&&u.ratio>=.9;
+    const lowBoth=u.ratio<.7&&prior.ratio<.7;
+    const variable=u.spread>=30;
+    const usageNote=u.n<7?'Belum ada tujuh hari penuh. Hari kosong tidak dihitung sebagai Rp0.':
+        u.over?'Ada pemakaian di atas batas. Cocokkan batas harian dengan laporan.':
+        u.paid===0?'Tidak ada pemakaian selama tujuh hari. Cek status iklan dan saldo.':
+        nearLimit?'Pemakaian sering mendekati batas. Periksa laba sebelum menambah anggaran.':
+        (variable?'Serapan harian berfluktuasi. ':'')+
+        (prior.n===7&&lowBoth?'Selama dua pekan batas jauh di atas pemakaian. Cek trafik, saldo, stok dan target.':
+        'Batas masih longgar. Tidak perlu menghabiskan sisa anggaran.');
+    const trialSpend=Math.min(u.limit,Math.round(u.paid*1.1));
+    const trial=u.n===7&&!u.over&&u.paid>0&&trialSpend>u.paid&&a.actualComplete&&a.complete&&consistent&&a.qty>0?
+        {paid:trialSpend,profit:a.profit-(trialSpend-u.paid),per:(a.profit-(trialSpend-u.paid))/a.qty}:null;
+    const finish=()=>({utilization,usageNote,trial,evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
     if(launch){phase='Produk baru / pengujian';phaseReason='Riwayat masih pendek atau penjualan awal sedikit. Batas tes tetap berlaku setelah hari tes berakhir.';}
     else if(compare&&a.qty>b.qty*1.05&&a.cpa!==null&&(b.cpa===null||a.cpa<=b.cpa*1.15)){phase='Pertumbuhan';phaseReason='Penjualan meningkat; biaya per pcs masih terkendali.';}
     else if(compare&&(a.qty<b.qty*.85||a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.25&&a.qty<=b.qty*1.1)){phase='Penurunan';phaseReason='Performa melemah dalam dua periode pembanding, bukan karena satu hari buruk.';}
@@ -195,6 +223,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         'Pertahankan setelan sampai ada dua pekan lengkap untuk dibandingkan.');
     if(!a.actualComplete||!b.actualComplete)
         return hold('Tunggu pencairan','Lengkapi laba aktual kedua pekan sebelum mengubah anggaran, target atau akselerasi.');
+    if(u.over||prior.over)return hold('Periksa batas harian','Ada pemakaian di atas batas selama 14 hari. Periksa laporan sebelum mengubah setelan.');
     if(!a.spend||!b.spend)return hold('Periksa pemakaian','Perlu pemakaian iklan di kedua pekan untuk membandingkan hasil.');
     if(platform==='shopee'){
         if(boost==='unknown'||priorBoost==='unknown')
@@ -220,10 +249,11 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         return hold('Sampel belum cukup','Perlu minimal 5 pcs dan 3 hari penjualan per pekan. Periksa biaya dan pesanan sebelum menambah anggaran.');
     if(!same(previousSet,base)&&!capOnlyChange&&!targetOnlyChange)
         return hold('Pisahkan perubahan','Bandingkan dua pekan dengan hanya satu perubahan setelan agar hasilnya bisa dinilai.');
+    if(lowBoth&&a.profit<=0)return hold('Periksa produk dan biaya','Iklan kurang terserap dan laba tidak positif. Periksa HPP, harga, potongan, stok dan materi iklan sebelum menambah trafik.');
     if(platform==='shopee'&&hasTarget&&same(previousSet,base)&&!launch){
         if(boost==='on'&&a.per<base.target&&b.per<base.target&&a.cpa>=b.cpa)
             return hold('Uji matikan akselerasi','Laba per pcs di bawah target dua pekan dan biaya per pcs tidak turun. Uji tujuh hari dengan target dan anggaran tetap.');
-        if(boost==='off'&&a.serapan!==null&&b.serapan!==null&&a.serapan<0.5&&b.serapan<0.65&&a.qty<=b.qty&&a.per>=base.target&&b.per>=base.target&&
+        if(boost==='off'&&!variable&&a.serapan!==null&&b.serapan!==null&&a.serapan<0.5&&b.serapan<0.65&&a.qty<=b.qty&&a.per>=base.target&&b.per>=base.target&&
            [a,b].every(z=>z.profit-z.spend*(1/0.7-1)>=base.target*z.qty))
             return hold('Uji aktifkan akselerasi','Serapan rendah dua pekan. Simulasi kenaikan biaya pada omzet tetap masih memenuhi target per pcs. Cek stok dan uji tujuh hari tanpa mengubah setelan lain.');
     }
@@ -247,13 +277,13 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         if(changeTarget(1,'Biaya iklan per pcs memburuk tanpa pertumbuhan cukup atau laba aktual merugi. Uji target lebih selektif; anggaran tetap. Evaluasi tujuh hari.'))return finish();
         if(reduceBudget()){action='Uji turunkan anggaran';reason='Biaya dan penjualan tidak seimbang. Pada Max Delivery atau tanpa target, kurangi anggaran bertahap.';return finish();}
     }
-    const constrained=platform==='tiktok'?a.serapan>=.8:a.serapan>=.9;
+    const constrained=nearLimit;
     const efficient=a.cpa!==null&&b.cpa!==null&&a.cpa<=b.cpa*1.1;
     const floor=Math.max(1,base.target);
     const growthRoom=a.per>=floor&&b.per>=floor&&a.profit>=b.profit&&roomPerDay>base.cap&&base.cap<maxCap&&!latestActualUnder;
     if(constrained&&a.qty>=b.qty&&efficient&&growthRoom){
         if(!same(previousSet,base))return hold('Pertahankan setelan','Tunggu dua pekan dengan anggaran, target dan mode yang sama sebelum menambah anggaran.');
-        if([...prev,...w].some(r=>r.spend>r.cap))return hold('Periksa batas harian','Ada biaya melebihi batas yang dicatat. Cocokkan anggaran dengan marketplace.');
+
         const growthPct=100*(a.qty-b.qty)/b.qty;
         const limit=base.growthLimit??50;
         const options=[];
@@ -262,6 +292,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
             const proposed=Math.floor(base.cap*(100+percent)/100);
             const stockNeeded=Math.ceil(a.qty*(100+percent)/100);
             const simulated=a.profit+a.spend-7*proposed;
+            const projectedSpend=Math.min(7*proposed,Math.round(a.spend*(100+percent)/100));
             const required=percent===50?Math.max(20000,floor):floor;
             const block=percent>limit?'Batas kenaikan pilihanmu':
                 proposed>maxCap?'Melebihi batas anggaran harian':
@@ -272,7 +303,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
                 percent===50&&Math.min(a.per,b.per)<required?'Laba kedua pekan perlu minimal Rp20.000/pcs dan memenuhi target':
                 proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':null;
             if(block)blocks.push({percent,block});
-            else options.push({percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty});
+            else options.push({percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty,projectedSpend,projectedProfit:a.profit+a.spend-projectedSpend});
         }
         const result=finish();
         result.growth={options,blocks,growthPct,limit,floor};
@@ -284,11 +315,17 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     if(constrained&&base.cap>=maxCap)return hold('Batas anggaran tercapai','Batas maksimal harian yang kamu tetapkan tetap berlaku.');
     const slow=a.qty<=b.qty*1.05;
     const underDelivery=a.serapan!==null&&a.serapan<.5&&b.serapan!==null&&b.serapan<.65;
-    if(underDelivery&&slow&&hasTarget&&a.positiveDays>=3&&roomPerDay>=base.cap&&!latestActualUnder){
+    if(!constrained&&variable)
+        return hold('Pertahankan batas harian','Selisih serapan tertinggi dan terendah mencapai '+u.spread+' poin persentase. Cek hari promo, stok dan saldo. Jangan menaikkan batas berdasarkan satu hari ramai.');
+    if(underDelivery&&slow&&same(previousSet,base)&&b.per>=base.target&&hasTarget&&a.positiveDays>=3&&roomPerDay>=base.cap&&!latestActualUnder){
         if(changeTarget(-1,'Anggaran kurang terserap dalam dua periode dan penjualan melambat. Uji target lebih longgar; bahkan jika anggaran terpakai penuh, riwayat laba aktual masih memberi ruang. Anggaran tetap.'))return finish();
     }
     if(latestActualUnder){reason='Laba aktual belum mencapai target sisa. Jika penjualan bertumbuh, jangan buru-buru memperketat target; pantau biaya serta pencairan berikutnya.';return finish();}
     if(underDelivery&&slow){reason=targetMode?'Penayangan rendah bisa terkait target ketat, stok, permintaan atau materi iklan. Ruang laba aktual belum cukup untuk melonggarkan target; periksa rekomendasi marketplace.':'Max Delivery tidak memiliki Target ROI yang bisa diturunkan. Periksa materi, stok, permintaan dan alokasi anggaran.';return finish();}
+    if(!constrained){
+        if(lowBoth&&slow&&hasTarget)return hold('Periksa target dan trafik','Target mungkin terlalu ketat. Periksa tayangan, klik, stok dan materi iklan. Uji hanya satu perubahan setelah penyebabnya lebih jelas.');
+        return hold('Pertahankan batas harian',growing?'Penjualan naik tanpa perlu menambah batas. Pantau laba per pcs.':'Anggaran belum menjadi kendala yang jelas. Pantau laba dan biaya per pcs tanpa mengejar serapan penuh.');
+    }
     reason=growing||actualImproved?'Penjualan atau laba berkembang. Pertahankan momentum, jangan mengubah pengaturan hanya untuk mengejar angka target.':'Belum ada bukti kuat untuk mengubah pengaturan. Prioritaskan tren jangka panjang dan evaluasi berkala.';
     return finish();
 }
