@@ -25,12 +25,12 @@ const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
 const initial={base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
-    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:10,minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
+    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:10,minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:0};
     s.mode=input.mode==='max'?'max':'target';
     if(['on','off','na','unknown'].includes(input.rapidBoost))s.rapidBoost=input.rapidBoost;
     s.growthLimit=50;
     s.stage='auto';
-    s.launchDays=amount(input.launchDays??7,'Hari tes produk baru',3,30);
+    s.launchDays=7;
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
     if(s.roas!==null&&(!Number.isFinite(s.roas)||s.roas<=0||s.roas>1000))fail('Target ROAS tidak valid.');
     if(s.cap<s.base||s.base<1||s.lossLimit<1||s.maxTest<1||s.manualCap!==null&&s.manualCap<s.base)fail('Periksa batas harian, budget awal dan batas tes.');
@@ -125,8 +125,8 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const recent=rows.filter(r=>r.date<=end&&r.logged).sort((x,y)=>y.date.localeCompare(x.date));
     const first=meta.firstLog||recent[recent.length-1]?.date;
     const age=first?Math.floor((Date.parse(end)-Date.parse(first))/86400000)+1:0;
-    const qtyAll=Number.isFinite(meta.cumulative)?meta.cumulative-(asOf===today?(last.qty||0):0):sum(rows.filter(r=>r.date<=end),'qty')+(base.priorQty||0);
-    const launch=qtyAll<30&&(age<=(base.launchDays||7)||qtyAll<10||recent.length<3);
+    const qtyAll=Number.isFinite(meta.cumulative)?meta.cumulative-(asOf===today?(last.qty||0):0):sum(rows.filter(r=>r.date<=end),'qty');
+    const launch=qtyAll<30&&(age<=7||qtyAll<10||recent.length<3);
     const launchSpend=Number.isFinite(meta.totalSpend)?meta.totalSpend-(asOf===today?(last.spend||0):0):sum(recent,'spend');
     const launchBudget=base.maxTest||175000;
     let actual=null,actualPrevious=null,best=null,comparableActual=null;
@@ -424,6 +424,6 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         posted.set(dayKey(r.adsDate||r.tanggal),Number(r.jumlah??r.amount));
     }
     for(const row of history)if(row.logged&&posted.has(row.date)){row.expensePosted=true;row.expenseAmount=posted.get(row.date);}
-    return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
+    return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
 }
 module.exports={selectGrowth,adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};
