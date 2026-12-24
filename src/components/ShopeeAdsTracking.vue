@@ -202,19 +202,22 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <p class="font-semibold text-emerald-800">Penghasilan otomatis dari Konfirmasi Pesanan Berhasil <button type="button" class="help-btn" aria-label="Bantuan penghasilan otomatis" @click.stop.prevent="openHelp('autoIncome')">?</button></p>
         <p class="mt-1 text-slate-700">Tidak perlu impor penghasilan lagi di sini. Laba diperbarui dari pesanan yang sudah dikonfirmasi cair saat halaman dimuat.</p>
         <p class="mt-1 text-xs text-slate-600">{{data.autoCount||0}} pesanan dengan dana cair tercatat · {{data.mixed||0}} pesanan campuran belum dapat dibagi per model · {{data.payoutMismatch||0}} pesanan dengan selisih sumber dana.</p>
-        <button type="button" class="mt-2 rounded-lg border bg-white px-3 py-2 text-sm font-semibold" :disabled="busy" @click="load">Perbarui data pencairan</button>
       </div>
     </div>
     <div class="panel">
       <h3 class="font-bold">Riwayat 30 hari<button type="button" class="help-btn" aria-label="Bantuan Riwayat 30 hari" @click.stop.prevent="openHelp('history')">?</button></h3>
+      <div class="my-2 text-sm text-slate-700">
+        <p><b>Estimasi laba dari omzet</b> = omzet harga jual − HPP − biaya iklan. Potongan marketplace belum dihitung.</p>
+        <p><b>Laba aktual</b> = dana dilepas yang sudah dikonfirmasi − HPP − biaya iklan. Tampil setelah semua pesanan hari itu lengkap dan hari berakhir.</p>
+      </div>
       <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Geser tabel ke samping untuk melihat semua kolom. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
       <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr>
-        <th>Tanggal</th><th v-if="platform==='shopee'">Akselerasi</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Laba aktual</th><th>Pengeluaran</th>
+        <th>Tanggal</th><th v-if="platform==='shopee'">Akselerasi</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
         <td><button class="text-indigo-700 underline" @click="date=r.date">{{r.date}}</button></td><td v-if="platform==='shopee'">{{r.logged?boostLabel(r.settings?.rapidBoost):'—'}}</td>
         <td>{{count(r.orderCount)}}</td><td>{{count(r.qty)}}</td><td>{{rp(r.omzet)}}</td><td>{{r.logged?rp(r.spend):'Belum diisi'}}</td>
         <td>{{rp(r.cpo)}}</td><td>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}}</td>
-        <td>{{count(r.views)}}</td><td>{{count(r.clicks)}}</td><td>{{count(r.cart)}}</td><td>{{r.logged&&r.final?rp(r.profit):'Belum lengkap'}}</td>
+        <td>{{count(r.views)}}</td><td>{{count(r.clicks)}}</td><td>{{count(r.cart)}}</td><td>{{rp(r.estimatedProfit)}}</td><td>{{r.pendingQty ? r.pendingQty+' pcs belum cair' : r.missingPayout ? 'Nominal belum ada' : !r.logged ? 'Iklan belum diisi' : !r.qty ? '—' : r.final ? rp(r.profit) : r.date===today ? 'Hari berjalan' : 'Periksa rincian'}}</td>
         <td>
           <span v-if="!r.logged" class="text-slate-400">—</span>
           <span v-else-if="r.expensePosted&&r.expenseAmount===r.spend" class="text-xs font-semibold text-emerald-700">Sudah dicatat</span>
