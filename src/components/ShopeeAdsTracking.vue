@@ -68,11 +68,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
             <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)<button type="button" class="help-btn" aria-label="Bantuan Fase produk otomatis" @click.stop.prevent="openHelp('phase')">?</button></p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
             <label>Target sisa / pcs<button type="button" class="help-btn" aria-label="Bantuan Target sisa / pcs" @click.stop.prevent="openHelp('profitTarget')">?</button><input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
-</details><details class="daily-options"><summary>Pengaturan lanjutan<span>Fashion OS menghitung saran perubahan anggaran dan target dari performa iklan.</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-2">
-            <label>Hari awal pengujian<button type="button" class="help-btn" aria-label="Bantuan Hari awal pengujian" @click.stop.prevent="openHelp('launchDays')">?</button><input v-model.number="form.settings.launchDays" class="field" type="number" min="3" max="30" required></label>
-            <label>Batas maksimal anggaran<button type="button" class="help-btn" aria-label="Bantuan Batas maksimal anggaran" @click.stop.prevent="openHelp('manualCap')">?</button><input v-model.number="form.settings.manualCap" class="field" type="number" min="0"></label>
-            <label>Pcs sebelum tercatat di OS<button type="button" class="help-btn" aria-label="Bantuan Pcs sebelum tercatat di OS" @click.stop.prevent="openHelp('prior')">?</button><input v-model.number="form.settings.priorQty" class="field" type="number" min="0" required></label>
-</div></details>
+</details>
 
 <details class="daily-options"><summary>Metrik tambahan · opsional<span>Tayangan, klik dan keranjang</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></details></fieldset>
 <div class="flex flex-wrap items-center gap-2"><button class="primary flex-1" :disabled="busy||!subscriptionActive">{{day.logged?'Simpan perubahan':'Simpan biaya harian'}}</button></div>
@@ -272,9 +268,9 @@ const stockCheck=ref('');
 const growthDirty=computed(()=>{
  const saved=data.value?.analysis.current;
  if(!saved)return false;
- const fields=['lossLimit','launchDays','cap','roas','manualCap','target','mode','rapidBoost','base'];
+ const fields=['lossLimit','cap','roas','target','mode','rapidBoost','base'];
  return form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
- fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({launchDays:7,mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
+ fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
 });
 const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
 const review=computed(()=>data.value?.analysis.evaluation);
@@ -299,7 +295,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   ],
   "total": [
     "Total pcs kumulatif",
-    "Jumlah pcs model yang tercatat hingga tanggal pilihan, ditambah jumlah pcs sebelum dicatat di OS. Tidak ada batas 10.000 pcs."
+    "Jumlah pcs dari pesanan valid di toko ini hingga tanggal yang dipilih. Pesanan yang belum diimpor belum terhitung."
   ],
   "qty": [
     "Pcs tanggal ini",
@@ -356,22 +352,6 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   "profitTarget": [
     "Target sisa / pcs",
     "Target sisa dari penghasilan bersih marketplace dikurangi HPP dan biaya iklan per pcs, sebelum operasional umum. Contoh Rp10.000. Hanya target evaluasi, bukan potongan keuangan."
-  ],
-  "advanced": [
-    "Lanjutan",
-    "Pengaturan opsional untuk mengendalikan pengujian dan perubahan anggaran. Tidak harus diisi ulang setiap hari."
-  ],
-  "launchDays": [
-    "Hari awal pengujian",
-    "Patokan waktu awal memberi kesempatan produk baru. Lewat batas ini tidak otomatis berarti produk sudah matang; jumlah penjualan dan data juga diperiksa."
-  ],
-  "manualCap": [
-    "Batas maksimal anggaran",
-    "Batas tertinggi anggaran harian yang kamu izinkan untuk rekomendasi. Kosongkan bila tidak menetapkan batas tambahan. Berbeda dari batas harian yang sedang berlaku."
-  ],
-  "prior": [
-    "Pcs sebelum tercatat di OS",
-    "Masukkan jumlah pcs model ini yang terjual sebelum dicatat di Fashion OS untuk toko terpilih. Isi 0 jika tidak ada. Jangan menghitung dua kali penjualan yang sudah ada."
   ],
   "extra": [
     "Data tambahan",
@@ -444,7 +424,7 @@ async function api(action,extra={}){
 async function load(){
  stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',launchDays:7,...r.current,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
@@ -478,7 +458,7 @@ async function save(){
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
  busy.value=true;error.value='';message.value='';
  try{
-  const result=await api('save',form.value);
+  const result=await api('save',{...form.value,settings:{...form.value.settings,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap==null?null:Math.max(form.value.settings.manualCap,form.value.settings.base)}});
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
