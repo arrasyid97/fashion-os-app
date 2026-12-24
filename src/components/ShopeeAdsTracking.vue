@@ -45,11 +45,24 @@
 <p class="text-xs text-slate-600 mt-2">Catat sesuai Shopee. Setelan terakhir dipakai untuk hari baru sampai kamu mengubahnya. Ini tidak mengubah iklan di Shopee.</p>
 <p v-if="form.settings.rapidBoost==='on' && form.settings.roas>0" class="mt-2 text-xs text-indigo-800">Target {{form.settings.roas}} dapat disesuaikan hingga {{Number((form.settings.roas*0.7).toFixed(2))}} oleh Shopee. Hasil aktual bisa berbeda.</p>
 </div>
-<details class="daily-options"><summary>Anggaran dan target<span>Batas harian {{rp(form.settings.cap)}} · {{platform==='shopee'?'ROAS':form.settings.mode==='max'?'Max Delivery':'ROI'}} {{platform==='tiktok'&&form.settings.mode==='max'?'':form.settings.roas||'belum diatur'}}</span></summary>
+<details class="daily-options"><summary>Anggaran dan target<span>{{hasExtraBudget?'Batas total':'Anggaran harian'}} {{form.settings.cap===''?'belum diisi':rp(form.settings.cap)}} · {{platform==='shopee'?'ROAS':form.settings.mode==='max'?'Max Delivery':'ROI'}} {{platform==='tiktok'&&form.settings.mode==='max'?'':form.settings.roas||'belum diatur'}}</span></summary>
 <p class="text-xs text-slate-500 mt-2">Periksa saat pertama kali mencatat atau jika ada perubahan. Nilai awal mengikuti riwayat atau setelan bawaan aplikasi. Pengaturan ini hanya untuk analisis.</p>
           <div class="grid gap-3 mt-3 sm:grid-cols-2">
-            <label v-if="platform==='shopee'">Budget awal<button type="button" class="help-btn" aria-label="Bantuan Budget awal" @click.stop.prevent="openHelp('base')">?</button><input v-model.number="form.settings.base" class="field" type="number" min="1" required></label>
-            <label>{{platform==='shopee'?'Batas harian':'Anggaran harian GMV Max'}}<button type="button" class="help-btn" aria-label="Bantuan Batas harian / anggaran GMV Max" @click.stop.prevent="openHelp('cap')">?</button><input v-model.number="form.settings.cap" class="field" type="number" min="1" required></label>
+<div v-if="platform==='shopee'" class="sm:col-span-2 space-y-3">
+<label class="block font-semibold">Anggaran harian Shopee (Rp)
+<input v-model.number="dailyBudget" type="number" inputmode="numeric" min="1" step="1" required class="field" placeholder="Contoh 100000"></label>
+<p class="text-xs text-slate-600">Isi sesuai anggaran di Shopee. Ubah hanya jika anggaran berubah. Biaya terpakai tetap dicatat terpisah.</p>
+<label class="flex items-center gap-2 text-sm cursor-pointer">
+<input type="checkbox" class="h-4 w-4 accent-indigo-600" :checked="hasExtraBudget" @change="toggleExtraBudget($event.target.checked)">
+Saya memakai tambahan anggaran otomatis di Shopee</label>
+<div v-if="hasExtraBudget" class="rounded-lg bg-indigo-50 p-3 space-y-2">
+<label class="block font-semibold">Batas total setelah tambahan (Rp)
+<input v-model.number="form.settings.cap" class="field" type="number" inputmode="numeric" :min="(dailyBudget||0)+1" step="1" required placeholder="Contoh 150000"></label>
+<p class="text-xs">Masukkan batas total, termasuk anggaran awal. Misalnya Rp100.000 ditambah Rp50.000, isi 150000. Serapan dihitung dari batas total.</p>
+<p v-if="form.settings.cap!==''&&form.settings.cap<=dailyBudget" class="text-red-700 text-xs">Batas total harus lebih besar dari anggaran harian.</p>
+</div>
+</div>
+<label v-else>Anggaran harian GMV Max<button type="button" class="help-btn" aria-label="Bantuan anggaran GMV Max" @click.stop.prevent="openHelp('cap')">?</button><input v-model.number="form.settings.cap" class="field" type="number" min="1" required></label>
             <label v-if="platform==='tiktok'">Mode GMV Max<button type="button" class="help-btn" aria-label="Bantuan Mode GMV Max" @click.stop.prevent="openHelp('mode')">?</button><select v-model="form.settings.mode" class="field"><option value="target">Target ROI</option><option value="max">Max Delivery</option></select></label>
             <label v-if="platform==='shopee'?form.settings.rapidBoost!=='na':form.settings.mode!=='max'">{{platform==='shopee'?'Target ROAS':'Target ROI'}}<button type="button" class="help-btn" aria-label="Bantuan Target ROAS / ROI" @click.stop.prevent="openHelp('target')">?</button><input v-model.number="form.settings.roas" class="field" type="number" min="0.01" step="0.01"></label>
             <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)<button type="button" class="help-btn" aria-label="Bantuan Fase produk otomatis" @click.stop.prevent="openHelp('phase')">?</button></p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
@@ -155,7 +168,7 @@
 </details>
 </section>
 <strong class="text-indigo-700">{{advice.action}}</strong><p>{{advice.reason}}</p>
-        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
+        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran sebelum tambahan</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
         <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
         <div v-if="data.trends?.length" class="space-y-3">
@@ -234,6 +247,30 @@ const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakar
 const today=p.year+'-'+p.month+'-'+p.day;
 const channels=ref([]),models=ref([]),channel=ref(''),model=ref(''),date=ref(today),busy=ref(false),error=ref(''),message=ref(''),data=ref(null);
 const form=ref({settings:{},spend:'',condition:''});
+const hasExtraBudget=ref(false);
+const previousCap=ref(null);
+function loadBudget(settings){
+ hasExtraBudget.value=props.platform==='shopee'&&Number(settings.cap)>Number(settings.base);
+ previousCap.value=hasExtraBudget.value?settings.cap:null;
+}
+const dailyBudget=computed({
+ get:()=>form.value.settings.base,
+ set:value=>{
+  form.value.settings.base=value;
+  if(!hasExtraBudget.value)form.value.settings.cap=value;
+ }
+});
+function toggleExtraBudget(enabled){
+ const settings=form.value.settings;
+ if(!enabled){
+  previousCap.value=settings.cap;
+  settings.cap=settings.base;
+ }else{
+  settings.cap=previousCap.value>settings.base?previousCap.value:'';
+ }
+ hasExtraBudget.value=enabled;
+}
+
 const day=computed(()=>data.value?.rows.find(r=>r.date===date.value)||{});
 const rp=v=>v===null||v===undefined?'—':'Rp'+Math.round(v).toLocaleString('id-ID');
 const count=v=>v===null||v===undefined?'—':Number(v).toLocaleString('id-ID');
@@ -306,10 +343,6 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   "settings": [
     "Pengaturan iklan",
     "Masukkan pengaturan yang benar-benar berlaku di marketplace pada tanggal pilihan. Jangan memasukkan angka saran sebelum kamu benar-benar menerapkannya."
-  ],
-  "base": [
-    "Budget awal",
-    "Shopee: budget dasar sebelum penambahan otomatis. Contoh Rp25.000, sementara batas hariannya Rp100.000."
   ],
   "cap": [
     "Batas harian / anggaran GMV Max",
@@ -430,7 +463,7 @@ async function api(action,extra={}){
 async function load(){
  stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,growthLimit:r.current.growthLimit??50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',launchDays:7,...r.current,growthLimit:r.current.growthLimit??50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
@@ -456,6 +489,10 @@ function showInvalid(event){
 }
 async function save(){
  if(busy.value||!props.subscriptionActive)return;
+ const {base,cap}=form.value.settings;
+ if(props.platform==='shopee'&&(!Number.isSafeInteger(base)||base<1||!Number.isSafeInteger(cap)||(hasExtraBudget.value?cap<=base:cap!==base))){
+  error.value='Periksa anggaran harian dan batas total di Anggaran dan target.';return;
+ }
  const spend=form.value.spend,savedBoost=form.value.settings.rapidBoost;
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
  busy.value=true;error.value='';message.value='';
@@ -464,7 +501,7 @@ async function save(){
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
-  if(error.value||!day.value.logged||day.value.spend!==spend|| (props.platform==='shopee'&&(day.value.settings?.rapidBoost||'unknown')!==savedBoost)){
+  if(error.value||!day.value.logged||day.value.spend!==spend|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
    error.value='Server menerima catatan. Muat ulang untuk memeriksa nominal sebelum membukukan biaya.';return;
   }
   message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';
