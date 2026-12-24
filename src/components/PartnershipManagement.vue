@@ -6,23 +6,23 @@
 <p class="text-xs font-semibold uppercase tracking-wide text-indigo-700">Kerja Sama Modal</p>
 <h3 class="text-xl font-bold mt-1">{{removal.title}}</h3>
 </div>
-<div v-if="removal.payload.kind==='initial'" class="rounded-xl bg-slate-50 border border-slate-200 p-4">
+<div v-if="removal.payload.kind==='history'" class="rounded-xl bg-slate-50 border border-slate-200 p-4">
 <div class="font-semibold break-words">{{removal.name}}</div>
-<div class="text-sm text-slate-600">Modal awal · {{removal.dateLabel}}</div>
+<div class="text-sm text-slate-600">{{removal.typeLabel}} · {{removal.dateLabel}}</div>
 <div class="mt-1 text-2xl font-bold tabular-nums">{{currency(removal.payload.amount)}}</div>
 </div>
 <p v-else class="text-sm">{{removal.label}}</p>
-<div v-if="removal.ready && removal.payload.kind==='initial'" class="space-y-2 text-sm">
+<div v-if="removal.ready && removal.payload.kind==='history'" class="space-y-2 text-sm">
 <h4 class="font-semibold">Dampak penghapusan</h4>
 <dl class="divide-y rounded-xl border px-3">
-<div class="py-2 flex justify-between gap-3"><dt>Riwayat modal</dt><dd class="font-semibold text-red-700">Catatan dihapus</dd></div>
-<div class="py-2 flex justify-between gap-3"><dt>Keuangan</dt><dd class="font-semibold text-right">{{removal.payload.financeId ? 'Pemasukan terkait dihapus' : 'Tidak berubah'}}</dd></div>
+<div class="py-2 flex justify-between gap-3"><dt>Riwayat</dt><dd class="font-semibold text-red-700">Catatan dihapus</dd></div>
+<div class="py-2 flex justify-between gap-3"><dt>Keuangan</dt><dd class="font-semibold text-right">Tidak berubah</dd></div>
 </dl>
 </div>
 <p class="text-sm leading-relaxed text-slate-700" role="status">{{removal.detail}}</p>
 <p v-if="removal.error" role="alert" class="text-red-700 text-sm">{{removal.error}}</p>
 <div class="flex gap-2 justify-end"><button type="button" class="rounded-lg border px-4 py-2" :disabled="saving" @click="removal=null">{{removal.ready?'Batal':'Tutup'}}</button>
-<button v-if="removal.ready" type="button" class="bg-red-700 text-white rounded-lg px-4 py-2" :disabled="saving" @click="requestRemoval(false)">{{removal.payload.kind==='initial'?'Hapus catatan modal':'Hapus data uji'}}</button></div>
+<button v-if="removal.ready" type="button" class="bg-red-700 text-white rounded-lg px-4 py-2" :disabled="saving" @click="requestRemoval(false)">{{removal.payload.kind==='history'?'Hapus dari riwayat':'Hapus data uji'}}</button></div>
 </section></div>
 </Teleport>
     <div class="min-h-screen bg-slate-50 p-4 sm:p-8" @click.capture="resetGuardedAction">
@@ -154,7 +154,7 @@
 <p class="text-xs text-slate-600">{{e.catatan||e.model||e.channel}}</p>
 </div></div></details>
 <details v-if="testPayments.length"><summary class="cursor-pointer">Bagi hasil uji yang dikecualikan ({{testPayments.length}})</summary>
-<div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="text-red-700 font-semibold" @click="removeEntry(row,'test')">Hapus data uji</button></div></details>
+<div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="text-red-700 font-semibold" @click="removeEntry(row,'testHistory')">Hapus data uji</button></div></details>
 <p v-if="periodEnd>=today" class="rounded-lg bg-indigo-50 p-3">Untuk validasi, pilih periode yang sudah berakhir. <button type="button" v-if="periodStart<=yesterday" class="font-bold text-indigo-800" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></p>
 <p v-if="reviewNotice" role="status" class="rounded-lg bg-slate-100 p-2">{{reviewNotice}}</p>
 </section>
@@ -279,7 +279,7 @@
                     <div v-if="historyRecords.length" class="mt-4 max-h-[28rem] divide-y divide-slate-100 overflow-y-auto">
                         <article v-for="entry in historyRecords" :key="entry.id" class="flex items-start justify-between gap-3 py-3">
                             <div><p class="font-semibold text-slate-800">{{ recordTitle(entry) }}</p><p class="mt-1 text-xs text-slate-500">{{ entry.beneficiaryName || entry.investorName || partnerName(entry.investorId) }} · {{ displayDate(entry.paymentDate) }}<span v-if="entry.period"> · {{ entry.period }}</span></p><p v-if="entry.note" class="mt-1 text-xs text-slate-500">{{ entry.note }}</p></div>
-<div class="text-right">                            <strong class="whitespace-nowrap text-sm" :class="entry.recordType === 'capital_contribution' ? 'text-emerald-700' : 'text-slate-800'">{{ currency(entry.amountPaid || entry.amount || entry.investorShare || 0) }}</strong><button v-if="entry.recordType==='capital_contribution'&&entry.note==='Modal awal kerja sama'" class="block text-xs text-red-700 font-semibold" type="button" :disabled="saving||loading||verifying||!subscriptionActive" @click="removeEntry(entry,'initial')">Hapus modal awal</button></div>
+<div class="text-right">                            <strong class="whitespace-nowrap text-sm" :class="entry.recordType === 'capital_contribution' ? 'text-emerald-700' : 'text-slate-800'">{{ currency(entry.amountPaid || entry.amount || entry.investorShare || 0) }}</strong><button class="block text-xs text-red-700 font-semibold" type="button" :disabled="saving||loading||verifying||!subscriptionActive" @click="removeEntry(entry,'history')">Hapus dari riwayat</button></div>
                         </article>
                     </div>
                     <p v-else class="mt-3 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Belum ada catatan modal atau pembayaran yang tercatat.</p>
@@ -456,7 +456,7 @@ function removeEntry(row,kind){
  if(saving.value)return;
  const value=Number(row.amountPaid??row.investorShare??row.amount??row.totalPayment);
  const date=reportDate(row.paymentDate||row.requestDate);
- removal.value={name:row.investorName||partnerName(row.investorId),dateLabel:date?new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date(date+'T00:00:00+07:00')):'Tanggal tidak tersedia',uid:props.userId,title:kind==='initial'?'Hapus modal awal':'Hapus pembayaran uji',
+ removal.value={typeLabel:recordTitle(row),name:row.investorName||partnerName(row.investorId),dateLabel:date?new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date(date+'T00:00:00+07:00')):'Tanggal tidak tersedia',uid:props.userId,title:kind==='history'?'Hapus dari riwayat':'Hapus pembayaran uji',
  label:[row.beneficiaryName||row.investorName||partnerName(row.investorId),row.period||displayDate(row.paymentDate),currency(value)].join(' · '),
  payload:{paymentId:row.id,kind,investorId:String(row.investorId||''),amount:value,date:reportDate(row.paymentDate||row.requestDate)}};
  requestRemoval(true);
@@ -474,11 +474,11 @@ async function requestRemoval(preview){
   }
   if(result.removed!==dialog.payload.paymentId)throw Error('Server belum mengonfirmasi penghapusan.');
   dialog.confirmed=true;
-  markSharedDirty('investment','finance');
+  markSharedDirty('investment');
   await loadData();
   if(dialog.uid!==props.userId)return;
-  if(loadError.value||[...records.value,...testPayments.value].some(r=>r.id===result.removed))throw Error(loadError.value||'Daftar belum diperbarui. Klik Muat ulang data.');
-  dialog.title='Catatan sudah dihapus';dialog.detail='Catatan sudah tidak muncul dalam daftar aktif maupun data uji.';
+  if(loadError.value||[...historyRecords.value,...testPayments.value].some(r=>r.id===result.removed))throw Error(loadError.value||'Daftar belum diperbarui. Klik Muat ulang data.');
+  dialog.title='Catatan sudah dihapus';dialog.detail='Baris dihapus dari riwayat. Keuangan dan perhitungan modal tidak berubah.';
   reviewNotice.value=dialog.detail;
  }catch(e){
   if(dialog.confirmed){
@@ -505,7 +505,7 @@ async function changeTest(row,archive){
     }catch(e){reviewNotice.value=e.message;}finally{saving.value=false;}
 }
 
-const historyRecords = computed(() => records.value.filter(item => ['capital_contribution', 'profit_share', 'owner_profit_share', 'principal_return'].includes(item.recordType) || (!item.recordType && item.investorId)).sort((a, b) => dateKey(toDate(b.paymentDate || b.requestDate)).localeCompare(dateKey(toDate(a.paymentDate || a.requestDate)))));
+const historyRecords = computed(() => records.value.filter(row=>!row.historyHidden).filter(item => ['capital_contribution', 'profit_share', 'owner_profit_share', 'principal_return'].includes(item.recordType) || (!item.recordType && item.investorId)).sort((a, b) => dateKey(toDate(b.paymentDate || b.requestDate)).localeCompare(dateKey(toDate(a.paymentDate || a.requestDate)))));
 const profitSummary = computed(() => {
     const selectedId = reportPartnerId.value;
     const start = periodStart.value;
@@ -607,7 +607,7 @@ async function loadData() {
         const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid,true),loadFinanceV4(uid),loadSalesV4(uid)]);
         if(uid!==props.userId)return;
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
-        testPayments.value=investment.records.filter(r=>!r.deleted&&r.partnershipTest===true);
+        testPayments.value=investment.records.filter(r=>!r.deleted&&!r.historyHidden&&r.partnershipTest===true);
         records.value=investment.records.filter(reportIsActive);
         financeRecords.value=finance;
         transactions.value=sales;
