@@ -57,6 +57,7 @@ function releaseRows(records){
 }
 function reportIncomeCoverage(t,record){
  if(reportChannel(t)!==reportChannel(record)||!reportChannel(t))return false;
+ if((record.settlementBatchId||t.settlementBatchId)&&record.settlementBatchId!==t.settlementBatchId)return false;
  if(record.bookingStart){
   if(reportDate(t.periodePencairanMulai)!==record.bookingStart||reportDate(t.periodePencairanSelesai)!==record.bookingEnd)return false;
  }else if(t.separateReleaseDate)return false;
