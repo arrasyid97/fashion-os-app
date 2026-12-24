@@ -41,7 +41,7 @@ function settings(input={}) {
 const statusKey=v=>norm(v).replace(/[^a-z0-9]/g,'');
 const returned=t=>t.returnCompleted===true||statusKey(t.orderOutcome)==='returned'||[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(statusKey(v)));
 const inactive=t=>t.deleted===true||t.isDeleted===true||['deleted','dihapus','void','nonaktif'].includes(statusKey(t.status));
-const confirmed=t=>t.konfirmasiSuksesCairManual===true||['sudahcair','id_sukses_terkonfirmasi','idsuksesterkonfirmasi','cocok'].includes(statusKey(t.statusDataMarketplace))||statusKey(t.statusPencairan)==='sudahcair';
+const confirmed=t=>t.konfirmasiSuksesCairManual===true||statusKey(t.statusPencairan)==='sudahcair';
 const same=(a,b)=>a&&b&&(a.rapidBoost||'unknown')===(b.rapidBoost||'unknown')&&a.base===b.base&&a.cap===b.cap&&a.roas===b.roas&&(a.mode||'target')===(b.mode||'target');
 function summarizeTrends(rows,asOf,today='') {
     const map=new Map(rows.map(r=>[r.date,r]));
@@ -417,20 +417,23 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         cumulative+=qty;day.qty+=qty;if(missingCost){day.missingCost=true;day.unresolved=true;}else day.hpp+=hpp;day.activeCount++;
         for(const i of selected){if(Number.isSafeInteger(i.omzetProduk)&&i.omzetProduk>=0)day.omzet+=i.omzetProduk;else day.missingPriceQty+=Number(i.qty)||0;}
         if(!actualDate)day.shipDateQty=(day.shipDateQty||0)+qty;
-        if(rs.length||confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
+        const rawPayout=t.totalDanaDilepasRincian??t.penghasilanBersihMarketplace;
+        const payout=typeof rawPayout==='number'||(typeof rawPayout==='string'&&rawPayout.trim())?Number(rawPayout):NaN;
+        if(!confirmed(t)){day.pendingQty+=qty;continue;}
+        if(!Number.isSafeInteger(payout)||payout<0){day.missingPayout=true;continue;}
+        day.settledQty+=qty;
         if(missingCost)continue;
         // An existing settlement can predate the refund. Do not claim final profit.
         if(sale.partial&&(t.returnAfterSettlement!==false||!confirmed(t)||rs.length))continue;
         let net=null;
-        const orderPayout=confirmed(t)&&Number.isSafeInteger(t.totalDanaDilepasRincian)&&t.totalDanaDilepasRincian>=0;
-        if(orderPayout)autoCount++;
+        autoCount++;
         // Retain legacy detailed reports, but use only one income source.
         const reportNet=rs.length?rs.reduce((n,r)=>n+r.net,0):null;
-        if(orderPayout&&rs.length&&reportNet!==t.totalDanaDilepasRincian){
+        if(rs.length&&reportNet!==payout){
             payoutMismatch++;day.unresolved=true;continue;
         }
-        if(!isMixed&&rs.length)net=rs.reduce((n,r)=>n+r.net-r.topup,0);
-        else if(isMixed&&rs.length){
+        if(!isMixed)net=payout;
+        else if(rs.length){
             let valid=true,total=0;
             for(const r of rs){
                 const parts=r.parts||[];
@@ -439,14 +442,13 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
                     const matches=items.filter(i=>(p.skuId&&i.platformSkuId===p.skuId)||(p.productId&&i.platformProductId===p.productId));
                     const names=[...new Set(matches.map(i=>modelOf(i,ctx)))];
                     if(names.length!==1||!names[0]){valid=false;break;}
-                    if(names[0]===model)total+=p.net-p.topup;
+                    if(names[0]===model)total+=p.net;
                 }
                 if(!valid)break;
             }
             if(valid)net=total;else {mixed++;day.unresolved=true;}
-        } else if(orderPayout){
-            if(isMixed){mixed++;day.unresolved=true;}
-            else net=t.totalDanaDilepasRincian; // Daily spend is deducted below; no settlement checkbox required.
+        } else {
+            mixed++;day.unresolved=true;
         }
         if(net!==null){day.actualCount++;day.actualNet+=net;if(d>=shift(date,-89)){marginQty+=qty;marginHpp+=hpp;marginNet+=net;}}
     }
@@ -463,7 +465,8 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const final=day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        rows.push({...day,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-source.spend:null;
+        rows.push({...day,estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
     const history=rows.slice(-30);
     const posted=new Map();
