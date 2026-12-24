@@ -1,6 +1,8 @@
 <template>
 <section class="ad-workspace mx-auto max-w-7xl space-y-4 p-3 sm:p-6">
-<header class="ad-heading"><div><h2>Pendataan iklan</h2><p>Catat biaya harian dan pantau performa per model.</p></div><span>{{brand}}</span></header>
+<header class="ad-heading"><div><h2>Pendataan iklan</h2><p>Catat biaya harian dan pantau performa per model.</p></div><div class="flex flex-wrap items-center gap-3"><span class="text-sm font-semibold">{{brand}}</span>
+<button type="button" class="rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50" :disabled="busy||exportingAds" @click="exportAds">{{exportingAds?'Menyiapkan Excel…':'Ekspor semua iklan (.xlsx)'}}</button></div></header>
+<p class="text-xs text-slate-600" role="status">{{exportNotice||'Ekspor mencakup seluruh riwayat tersimpan Shopee dan TikTok dari semua toko dan model. Simpan perubahan sebelum ekspor.'}}</p>
   <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800 whitespace-pre-line">{{error}}</p>
   <p v-if="message" role="status" class="rounded-lg bg-emerald-50 p-3 text-emerald-800">{{message}}</p>
   <div class="ad-filter grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-3">
@@ -521,6 +523,90 @@ async function save(){
   }
   message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';
  }catch(e){error.value=e.message;}finally{busy.value=false;}
+}
+const exportingAds=ref(false),exportNotice=ref('');
+async function exportAds(){
+ if(exportingAds.value)return;
+ exportingAds.value=true;
+ exportNotice.value='Menyiapkan laporan semua toko dan model…';
+ try{
+  const uid=props.userId;
+  const [all,X]=await Promise.all([loadMonitorV4(uid),import('xlsx')]);
+  if(!uid||uid!==props.userId)throw Error('Akun berubah. Silakan buka ulang halaman.');
+  if(!all.logs.length){exportNotice.value='Belum ada catatan iklan tersimpan.';return;}
+  const groups=new Map(),dailyRows=[],summaryRows=[],raw=[];
+  const ratio=(a,b)=>Number.isFinite(a)&&b>0?a/b:null;
+  const pct=(a,b)=>ratio(a,b)===null?null:100*a/b;
+  for(const log of all.logs){
+   const key=JSON.stringify([log.platform,String(log.channelId),log.model]);
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(log);
+  }
+  for(const logs of groups.values()){
+   logs.sort((a,b)=>a.date.localeCompare(b.date));
+   const {platform,channelId,model}=logs[0],ctx=analytics.adsContext(props.settingsData,String(channelId),platform);
+   const id=[platform==='shopee'?'Shopee':'TikTok',ctx.channel?.name||String(channelId),model];
+   const byDate=new Map(logs.map(l=>[l.date,l]));
+   for(const l of logs){
+    const s=l.settings||{};
+    raw.push([...id,l.date,l.spend,l.views,l.clicks,l.cart,l.condition,s.base,s.cap,s.mode,s.roas,s.rapidBoost,s.target,s.margin,s.lossLimit,s.minTest,s.maxTest,String(channelId)]);
+   }
+   const first=logs[0].date,last=logs[logs.length-1].date;
+   if(!ctx.channel||!ctx.models.includes(model)||byDate.size!==logs.length){
+    summaryRows.push([...id,first,last,logs.length,'Cek data asli • toko/model tidak aktif atau tanggal ganda']);continue;
+   }
+   const rows=[];
+   const reportRows=all.reports.filter(l=>l.platform===platform);
+   for(let end=last>today?last:today;end>=first;){
+    const result=analytics.calculateAds({ctx,model,date:end,today,platform,transactions:all.transactions,logRows:logs,reportRows,expenses:all.expenses});
+    const start=result.rows.reduce((d,r)=>r.date<d?r.date:d,end);
+    rows.push(...result.rows.filter(r=>r.date>=first));
+    const next=new Date(start+'T00:00:00Z');
+    next.setUTCDate(next.getUTCDate()-1);
+    end=next.toISOString().slice(0,10);
+    await new Promise(resolve=>setTimeout(resolve,0));
+   }
+   rows.sort((a,b)=>a.date.localeCompare(b.date));
+   const recorded=rows.filter(r=>r.logged);
+   if(recorded.length!==logs.length)throw Error('Jumlah catatan tidak cocok. Coba muat ulang.');
+   const sum=k=>recorded.every(r=>Number.isFinite(r[k]))?recorded.reduce((n,r)=>n+r[k],0):null;
+   const spend=sum('spend'),clicks=sum('clicks'),qty=sum('qty'),revenue=recorded.some(r=>r.duplicate)?null:sum('omzet');
+   summaryRows.push([...id,first,last,logs.length,rows.length-logs.length+' hari belum diisi',spend,sum('views'),clicks,ratio(spend,clicks),sum('cart'),sum('orderCount'),qty,revenue,ratio(revenue,spend),ratio(spend,qty),sum('pendingQty'),sum('settledQty')]);
+   for(const r of rows){
+    const s=r.settings,cost=r.logged?r.spend:null;
+    const status=[!r.logged&&'Belum diisi',r.date===today&&'Hari berjalan',r.pendingQty&&'Belum cair',r.missingPayout&&'Dana belum lengkap',r.missingPriceQty&&'Harga belum lengkap',r.missingCost&&'HPP belum lengkap',r.duplicate&&'Duplikat',r.unresolved&&'Perlu diperiksa',r.shipDateQty&&'Pakai tanggal kirim'].filter(Boolean).join(' • ');
+    dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(cost,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(cost,s.cap),s.mode,s.roas,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount]);
+   }
+  }
+  const book=X.utils.book_new(),keys=['Platform','Toko','Model'];
+  function sheet(name,head,body){
+   const ws=X.utils.aoa_to_sheet([head,...body]);
+   ws['!cols']=head.map((h,i)=>({wch:Math.min(60,Math.max(15,h.length+3,...body.slice(0,100).map(row=>String(row[i]??'').length+2)))}));
+   ws['!autofilter']={ref:ws['!ref']};
+   for(const [k,v] of Object.entries(ws))if(v.t==='n')v.z=Number.isInteger(v.v)?'#,##0':'#,##0.00';
+   X.utils.book_append_sheet(book,ws,name);
+  }
+  sheet('Ringkasan',[...keys,'Mulai','Catatan terakhir','Hari diisi','Cakupan s.d. '+today,'Biaya iklan','Tayangan','Klik','CPC','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pcs','Pcs belum cair','Pcs cair'],summaryRows);
+  sheet('Harian',[...keys,'Tanggal','Status','Biaya iklan','Tayangan','Klik','CPC','CTR (%)','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pesanan','Iklan per pcs','Pcs belum cair','Pcs cair','HPP','Estimasi laba','Laba aktual','Kondisi','Anggaran awal','Batas harian','Serapan (%)','Mode','Target ROAS atau ROI','Akselerasi','Iklan dibukukan','Dana teralokasi','Pesanan teralokasi'],dailyRows);
+  sheet('Data asli',[...keys,'Tanggal','Biaya iklan','Tayangan','Klik','Keranjang','Kondisi','Anggaran awal','Batas harian','Mode','Target ROAS atau ROI','Kode akselerasi','Target laba per pcs','Margin','Batas rugi','Tes minimum','Tes maksimum','ID toko'],raw);
+  sheet('Panduan',['Keterangan','Cara membaca laporan Fashion OS'],[
+   ['Tanggal laporan',today],['Ringkasan','Hanya hari yang diisi, termasuk hari ini jika dicatat.'],
+   ['Harian','Sejak catatan pertama tiap model di toko sampai hari ini.'],
+   ['Data asli','Semua catatan tersimpan termasuk toko atau model lama.'],
+   ['Sel kosong','Tidak tersedia, belum lengkap atau pembagi nol.'],
+   ['Mata uang','Semua nominal dalam rupiah. CTR dan serapan dalam persen.'],
+   ['ROAS aktual','Omzet terkirim termasuk organik dibagi biaya iklan.'],
+   ['CPC dan CTR','Biaya dibagi klik. CTR adalah klik dibagi tayangan × 100.'],
+   ['Estimasi laba','Omzet dikurangi HPP dan iklan sebelum potongan platform.'],
+   ['Laba aktual','Dana teralokasi dikurangi HPP dan iklan setelah lengkap.'],
+   ['Dana teralokasi','Bisa parsial. Periksa jumlah pesanan dan pcs belum cair.'],
+   ['Tanggal','Tanggal pesanan atau tanggal kirim jika tidak tersedia.']
+  ]);
+  if(uid!==props.userId)throw Error('Akun berubah. Buka ulang halaman.');
+  X.writeFile(book,'Fashion-OS-Iklan-'+today+'.xlsx',{compression:true});
+  exportNotice.value='Laporan siap diunduh • '+raw.length+' catatan tersimpan dari '+groups.size+' kombinasi toko dan model.';
+ }catch(e){exportNotice.value='Ekspor gagal. '+e.message;}
+ finally{exportingAds.value=false;}
 }
 </script>
 <style scoped>
