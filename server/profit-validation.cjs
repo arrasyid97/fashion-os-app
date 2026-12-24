@@ -120,57 +120,22 @@ module.exports.markTestDistribution=markTestDistribution;
 async function removePartnershipEntry({db,userId,input}){
  const {paymentId,confirmed,amount,investorId,kind}=input;
  const preview=input.preview===true;
- if(!userId||(!preview&&confirmed!==true)||typeof paymentId!=='string'||!paymentId||paymentId.includes('/')||!money(amount)||!['initial','test'].includes(kind))fail('Pilih catatan yang ingin dihapus.',400);
+ if(!userId||(!preview&&confirmed!==true)||typeof paymentId!=='string'||!paymentId||paymentId.includes('/')||!money(amount)||!['history','testHistory'].includes(kind))fail('Pilih catatan yang ingin dihapus.',400);
  const ref=db.collection('investor_payments').doc(paymentId);
- const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
  return db.runTransaction(async tx=>{
-  const [row,user,guard]=await Promise.all([tx.get(ref),tx.get(db.collection('users').doc(userId)),tx.get(lock)]);
+  const [row,user]=await Promise.all([tx.get(ref),tx.get(db.collection('users').doc(userId))]);
   subscription(user.data()||{});
   const r=row.data();
   if(r?.userId===userId&&r.deleted)return {removed:paymentId,already:true};
   if(!r||r.userId!==userId||String(r.investorId||'')!==investorId||Number(r.amountPaid??r.investorShare??r.amount??r.totalPayment)!==amount||dayOf(r)!==input.date)fail('Catatan telah berubah. Muat ulang data.');
-  const removed={deleted:true,status:'deleted',deletedAt:new Date(),partnershipTest:false};
-  if(kind==='test'){
-   if(!r.partnershipTest||r.status!=='nonaktif'||r.recordType==='capital_contribution'||r.recordType==='principal_return')fail('Hanya pembayaran uji yang sudah dikecualikan dapat dihapus.');
-   if(preview)return {detail:'Hapus pembayaran uji dari daftar? '+(r.financeRecordId?'Catatan uji terkait di Keuangan ikut dihapus.':'Tidak ada perubahan di Keuangan.'),financeId:r.financeRecordId||''};
-   if((r.financeRecordId||'')!==input.financeId)fail('Tautan berubah. Buka ulang catatan.');
-   if(r.financeRecordId){
-    const fRef=db.collection('keuangan').doc(r.financeRecordId),f=(await tx.get(fRef)).data();
-    if(!f||f.userId!==userId||!f.partnershipTest||f.status!=='nonaktif'||f.paymentRecordId!==paymentId||!f.isProfitDistribution||Number(f.jumlah??f.amount)!==amount)fail('Catatan Keuangan terkait tidak cocok.');
-    tx.update(fRef,removed);
-   }
-  }else{
-   if(!investorId||investorId.includes('/')||!R.reportIsActive(r)||r.recordType!=='capital_contribution'||r.note!=='Modal awal kerja sama'||!amount)fail('Modal awal tidak sesuai.');
-   const partner=db.collection('investors').doc(investorId);
-   const [snap,payments,finance]=await Promise.all([tx.get(partner),...['investor_payments','keuangan'].map(c=>tx.get(db.collection(c).where('userId','==',userId)))]);
-   const p=snap.data();
-   const active=payments.docs.map(d=>d.data()).filter(x=>x.investorId===investorId&&R.reportIsActive(x));
-   if(p && p.userId!==userId)fail('Profil pemodal tidak dapat diakses.',403);
-   const reset=!!p && Number(p.amount)===amount;
-   const balance=p && p.amount!=null && money(Number(p.amount))
-    ? 'Rp'+Number(p.amount).toLocaleString('id-ID') : 'tidak teridentifikasi';
-   const effect=!p ? 'Profil pemodal sudah tidak ada. Profil lain tidak akan diubah.'
-    : reset ? 'Modal awal pada profil menjadi Rp0. Profil dan persentase bagi hasil tetap.'
-    : 'Saldo awal pada profil ('+balance+') berbeda dan tetap dipertahankan. Catatan lama ini akan dihapus dari riwayat.';
-   if(active.some(x=>x.recordType==='principal_return'))fail('Modal sudah pernah dikembalikan. Periksa pengembalian sebelum menghapus modal awal.');
-   if(active.filter(x=>x.recordType==='capital_contribution'&&(x.paymentMethod==='modal_awal'||x.note==='Modal awal kerja sama')).length!==1)fail('Periksa saldo modal, tanggal atau pengembalian modal terlebih dahulu.');
-   const linked=finance.docs.filter(d=>{
-    const x=d.data();
-    return R.reportIsActive(x)&&x.investorId===investorId&&(String(x.catatan||'').startsWith('Modal awal dari ')||d.id===r.financeRecordId);
-   });
-   if(linked.length>1)fail('Ada beberapa pemasukan modal awal yang terhubung. Periksa duplikat di Keuangan.');
-   const target=linked[0],f=target?.data();
-   if(target&&(f.userId!==userId||f.jenis!=='pemasukan'||!f.isCapitalPartnershipTransfer||Number(f.jumlah??f.amount)!==amount||R.reportDate(f.tanggal)!==input.date))fail('Tanggal atau nominal pemasukan modal tidak sesuai. Periksa Keuangan.');
-   if(r.financeRecordId && target && target.id!==r.financeRecordId)fail('Tautan pemasukan berbeda. Periksa Keuangan.');
-   const reviewKey=hash([userId,paymentId,investorId,input.date,amount,!!p,p?.amount,reset,target?.id||'']);
-   const detail=effect+' '+(target?'Pemasukan terkait sebesar Rp'+amount.toLocaleString('id-ID')+' juga dihapus dari Keuangan.':'Tidak ada pemasukan terkait yang ditemukan. Keuangan tidak diubah.');
-   if(preview)return {financeId:target?.id||'',reviewKey,detail};
-   if((target?.id||'')!==input.financeId || input.reviewKey!==reviewKey)fail('Data berubah atau aplikasi belum diperbarui. Muat ulang halaman dan periksa kembali sebelum menghapus.');
-   if(target)tx.update(target.ref,removed);
-   if(reset)tx.update(partner,{amount:0,initialCapitalRemoved:true});
-  }
-  tx.update(ref,removed);
-  tx.set(lock,{revision:(Number(guard.data()?.revision)||0)+1,updatedAt:new Date()},{merge:true});
+  if(r.historyHidden===true)return {removed:paymentId,already:true};
+  if(kind==='testHistory'){
+   if(!r.partnershipTest||r.status!=='nonaktif')fail('Catatan uji sudah berubah.');
+  }else if(!R.reportIsActive(r)||!(['capital_contribution','profit_share','owner_profit_share','principal_return'].includes(r.recordType)||(!r.recordType&&r.investorId)))fail('Catatan riwayat sudah berubah.');
+  const reviewKey=hash([userId,paymentId,kind,amount,investorId,input.date,'history-only']);
+  if(preview)return {reviewKey,financeId:'',detail:'Hanya baris ini yang dihapus dari riwayat. Transaksi Keuangan, saldo, modal dan perhitungan bagi hasil tetap sama.'};
+  if(input.reviewKey!==reviewKey)fail('Periksa kembali riwayat sebelum menghapus.');
+  tx.update(ref,{historyHidden:true,historyHiddenAt:new Date()});
   return {removed:paymentId};
  });
  function dayOf(r){return R.reportDate(r.paymentDate||r.requestDate);}
