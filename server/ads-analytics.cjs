@@ -356,6 +356,30 @@ function adsContext(data,channelId,platform){
  return {channel,channels,models,modelById:new Map((data.modelProduk||[]).map(m=>[String(m.id),text(m.namaModel)]))};
 }
 function modelOf(item,ctx){return ctx.modelById.get(String(item.model_id||item.modelProdukId||item.modelId||''))||ctx.models.find(m=>norm(m)===norm(item.namaModel||item.nama||item.modelName))||'';}
+// Match historical returns to original SKU lines without mutating the order.
+function remainingSale(t){
+    const original=t.items||[];
+    if(!Array.isArray(t.returnedBySku)||!t.returnedBySku.length||t.returnCompleted===true||
+       [t.status,t.statusPencairan,t.orderOutcome].some(v=>['dibatalkan','batal','cancelled','canceled','hilang','baranghilang','lost'].includes(statusKey(v))))return {items:original};
+    const left=new Map();
+    for(const r of t.returnedBySku){
+        const qty=Number(r.qty),sku=text(r.sku);
+        if(!sku||!Number.isSafeInteger(qty)||qty<0)return {invalid:true,items:original};
+        left.set(sku,(left.get(sku)||0)+qty);
+    }
+    const items=[];
+    let removed=0;
+    for(const item of original){
+        const sku=text(item.sku),q=Number(item.qty),pending=left.get(sku)||0;
+        if(!pending){items.push(item);continue;}
+        if(!Number.isSafeInteger(q)||q<1)return {invalid:true,items:original};
+        const n=Math.min(q,pending),qty=q-n;
+        left.set(sku,pending-n);removed+=n;
+        if(qty)items.push({...item,qty,omzetProduk:Number.isSafeInteger(item.omzetProduk)?Math.round(item.omzetProduk*qty/q):null});
+    }
+    if([...left.values()].some(Boolean))return {invalid:true,items:original};
+    return {items,partial:removed>0&&items.length>0,empty:removed>0&&!items.length};
+}
 function calculateAds({ctx,model,date,today,platform,transactions,logRows,reportRows,expenses}){
  if(!ctx.channel||!ctx.models.includes(model))fail('Pilih toko dan model yang tersedia di Pengaturan.');
  reportRows=reportRows.filter(r=>String(r.channelId)===ctx.channel.id);
@@ -368,7 +392,7 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
     const shippedDates=new Map();const daily=new Map();let cumulative=0,unmatched=0,mixed=0,autoCount=0,payoutMismatch=0;let marginNet=0,marginHpp=0,marginQty=0;
     const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,orderCount:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
     for(const [key,txs] of grouped){
-        const t=txs[0],items=t.items||[],rs=allReports.get(key)||[];
+        const t=txs[0],sale=remainingSale(t),items=sale.items,rs=allReports.get(key)||[];
         const selected=items.filter(i=>modelOf(i,ctx)===model);
         const selectedAny=txs.some(tx=>(tx.items||[]).some(i=>modelOf(i,ctx)===model));
         if(!selectedAny)continue;
@@ -377,21 +401,26 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const shipped=dayKey(t.tanggalTerkirim)||dayKey(t.tanggal);const d=actualDate||shipped;if(!d||d>date)continue;
         const day=getDay(d);
         if(txs.length!==1){day.duplicate=true;day.unresolved=true;continue;}
+        if(sale.invalid){day.unresolved=true;continue;}
+        if(sale.empty||(sale.partial&&!selected.length))continue;
+        const excluded=!sale.partial&&returned(t);
         const qty=selected.reduce((n,i)=>n+(Number(i.qty)||0),0),hpp=selected.reduce((n,i)=>n+(Number(i.hpp)||0)*(Number(i.qty)||0),0);
         if(!qty){day.unresolved=true;continue;}
         // Count distinct, confirmed non-returned orders per model, even if HPP is incomplete.
-        if(!returned(t)){
+        if(!excluded){
             day.orderCount++;
             if(shipped===date)shippedDates.set(d,(shippedDates.get(d)||0)+qty);
         }
         const missingCost=selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0);
-        const isMixed=items.some(i=>modelOf(i,ctx)!==model);
-        if(returned(t)){day.unresolved=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
+        const isMixed=(t.items||[]).some(i=>modelOf(i,ctx)!==model);
+        if(excluded){day.unresolved=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
         cumulative+=qty;day.qty+=qty;if(missingCost){day.missingCost=true;day.unresolved=true;}else day.hpp+=hpp;day.activeCount++;
         for(const i of selected){if(Number.isSafeInteger(i.omzetProduk)&&i.omzetProduk>=0)day.omzet+=i.omzetProduk;else day.missingPriceQty+=Number(i.qty)||0;}
         if(!actualDate)day.shipDateQty=(day.shipDateQty||0)+qty;
         if(rs.length||confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
         if(missingCost)continue;
+        // An existing settlement can predate the refund. Do not claim final profit.
+        if(sale.partial&&(t.returnAfterSettlement!==false||!confirmed(t)||rs.length))continue;
         let net=null;
         const orderPayout=confirmed(t)&&Number.isSafeInteger(t.totalDanaDilepasRincian)&&t.totalDanaDilepasRincian>=0;
         if(orderPayout)autoCount++;
