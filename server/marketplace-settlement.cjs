@@ -31,19 +31,17 @@ function match(order,hits,channel,start,end){
  return {t,update,qty,hpp,already};
 }
 async function settlement({db,userId,input}){
- const channelId=text(input.channelId),platform=input.platform,start=dayKey(input.start),end=dayKey(input.end),save=input.action==='settlement_confirm';
- if(!userId||!channelId||!['shopee','tiktok'].includes(platform)||!start||!end||start>end||end>dayKey(new Date()))fail(400,'Toko atau periode pencairan tidak valid.');
- if(!Array.isArray(input.orders)||!input.orders.length||input.orders.length>400)fail(400,'Gunakan 1–400 pesanan per file.');
- const orders=input.orders.map(o=>({orderId:text(o.orderId),net:o.net,releaseDate:text(o.releaseDate),sourceDate:text(o.sourceDate)}));
- if(orders.some(o=>!/^[a-z0-9_-]{1,120}$/i.test(o.orderId)||!Number.isSafeInteger(o.net)||o.net<0)||new Set(orders.map(o=>o.orderId.toUpperCase())).size!==orders.length)fail(400,'ID pesanan atau dana tidak valid/duplikat.');
- const total=orders.reduce((n,o)=>n+o.net,0);
- if(!Number.isSafeInteger(total)||total<=0)fail(400,'Total pencairan harus positif.');
- if(save&&(input.officialTotal===''||input.officialTotal===null||input.officialTotal===undefined||Number(input.officialTotal)!==total))fail(400,'Total resmi pencairan tidak sama dengan jumlah rincian.');
- const hash=digest(orders.map(o=>[o.orderId.toUpperCase(),o.net]).sort((a,b)=>a[0].localeCompare(b[0])));
+ const channelId=text(input.channelId),platform=input.platform,save=input.action==='settlement_confirm';
+ if(input.byOrder!==true)fail(409,'Muat ulang halaman untuk konfirmasi berdasarkan nomor pesanan.');
+ if(!userId||!channelId||!['shopee','tiktok'].includes(platform))fail(400,'Pilih toko yang sesuai.');
+ if(!Array.isArray(input.orders)||!input.orders.length||input.orders.length>400)fail(400,'Gunakan 1–400 pesanan.');
+ const orders=input.orders.map(o=>({orderId:text(o.orderId),net:o.net,releaseDate:text(o.releaseDate)}));
+ if(orders.some(o=>!/^[a-z0-9_-]{1,120}$/i.test(o.orderId))||new Set(orders.map(o=>o.orderId.toUpperCase())).size!==orders.length)fail(400,'Nomor pesanan tidak valid atau ganda.');
+ const today=dayKey(new Date());
  const work=async tx=>{
   const get=ref=>tx?tx.get(ref):ref.get();
   const settings=await get(db.collection('settings').doc(userId));
-  const channel=(settings.data()?.marketplaces||[]).find(m=>String(m.id)===channelId&&platformOf(m.name)===platform);
+  const channel=(settings.data()?.marketplaces||[]).find(m=>String(m.id)===channelId&&(platformOf(m.platform)||platformOf(m.name))===platform);
   if(!channel)fail(400,'Toko tidak sesuai dengan akun.');
   const found=new Map(),ids=[...new Set(orders.flatMap(o=>[o.orderId,o.orderId.toUpperCase(),o.orderId.toLowerCase()]))];
   for(let i=0;i<ids.length;i+=30){
@@ -51,36 +49,57 @@ async function settlement({db,userId,input}){
    for(const d of snap.docs){const t=d.data();if(String(t.channelId)===channelId)found.set(d.id,{...t,id:d.id});}
   }
   const index=new Map();for(const t of found.values()){const k=text(t.marketplaceOrderId).toUpperCase();if(!index.has(k))index.set(k,[]);index.get(k).push(t);}
-  const matched=[],rows=orders.map(o=>{try{const m=match(o,index.get(o.orderId.toUpperCase())||[],channel,start,end);matched.push(m);return {orderId:o.orderId,releaseDate:o.releaseDate,net:o.net,qty:m.qty,hpp:m.hpp,already:m.already,items:m.t.items.map(i=>({nama:i.nama||'',sku:i.sku||'',warna:i.warna||i.color||'',ukuran:i.ukuran||i.varian||i.variant||'',qty:i.qty}))};}catch(e){return {orderId:o.orderId,releaseDate:o.releaseDate,net:o.net,error:e.message};}});
-  const summaries=await get(db.collection('keuangan').where('userId','==',userId).where('channelId','==',channelId));
-  const overlaps=summaries.docs.map(d=>({...d.data(),id:d.id})).filter(r=>r.isMarketplaceIncomeReport===true&&r.status!=='nonaktif'&&r.status!=='deleted').filter(r=>{const a=dayKey(r.periodeMulai)||dayKey(r.tanggal),b=dayKey(r.periodeSelesai)||dayKey(r.tanggal);return !a||!b||a<=end&&b>=start;});
-  if(overlaps.length>1)fail(409,'Beberapa ringkasan pencairan lama bertumpang tindih; periksa Keuangan.');
-  const old=overlaps[0];
-  if(old&&(dayKey(old.periodeMulai)!==start||dayKey(old.periodeSelesai)!==end||Number(old.jumlah??old.amount??old.nominal)!==total||old.settlementFileHash&&old.settlementFileHash!==hash))fail(409,'Periode pencairan tumpang tindih atau total berbeda dari catatan lama. Gunakan periode yang tepat; tidak ada data disimpan.');
-  // Legacy summaries can be enriched only if the exact previous confirmed order set is preserved.
-  if(old&&!old.settlementFileHash){
-   const existing=await get(db.collection('transactions').where('userId','==',userId).where('channelId','==',channelId));
-   const previous=existing.docs.map(d=>d.data()).filter(t=>!bad(t)&&key(t.statusPencairan)==='sudahcair'&&t.periodePencairanMulai===start&&t.periodePencairanSelesai===end);
-   const expected=new Set(orders.map(o=>o.orderId.toUpperCase()));
-   if(previous.some(t=>!expected.has(text(t.marketplaceOrderId).toUpperCase())))fail(409,'File belum mencakup seluruh ID yang sudah dikonfirmasi untuk periode lama.');
+
+  const skipped=[],rows=[],issues=[],matched=[];
+  for(const o of orders){
+   const hits=index.get(o.orderId.toUpperCase())||[];
+   const t=hits[0];
+   if(hits.length!==1){issues.push({orderId:o.orderId,error:t?'Nomor ganda di toko':'Tidak ditemukan di toko ini'});continue;}
+   if(t.konfirmasiSuksesCairManual===true||key(t.statusPencairan)==='sudahcair'||t.settlementBatchId){
+    skipped.push(o.orderId);continue;
+   }
+   if(t.tanggalDanaDilepas||t.tanggalPencairan){issues.push({orderId:o.orderId,error:"Tanggal pencairan sudah tercatat. Periksa status transaksi."});continue;}
+   if(bad(t)||t.archived||t.deletedAt||t.stockDeductionApplied===false){
+    issues.push({orderId:o.orderId,error:'Pesanan tidak aktif, dibatalkan, diretur, atau stok belum dikonfirmasi'});continue;
+   }
+   const row={...o,items:(t.items||[]).map(i=>({nama:i.nama||i.sku||'',qty:i.qty,warna:i.warna||'',ukuran:i.ukuran||i.varian||''}))};
+   if(!Number.isSafeInteger(o.net)||o.net<0||!o.releaseDate){
+    if(save)fail(400,'Lengkapi dana dan tanggal cair setiap pesanan.');
+    rows.push(row);continue;
+   }
+   try{
+    if(o.releaseDate>today)throw Error('Tanggal cair tidak boleh di masa depan.');
+    const m=match(o,hits,channel,o.releaseDate,o.releaseDate);
+    matched.push(m);rows.push({...row,qty:m.qty,hpp:m.hpp});
+   }catch(e){issues.push({orderId:o.orderId,error:e.message});}
   }
-  if(!save)return {rows,total};
-  if(rows.some(r=>r.error))fail(409,'Perbaiki semua pesanan yang belum cocok sebelum menyimpan.');
-  const financeId=old?.id||'marketplace-income-file-'+digest([userId,channelId,start,end]);
-  const ref=db.collection('keuangan').doc(financeId);
-  const existingFinance=await get(ref);
-  if(existingFinance.exists&&existingFinance.data().userId!==userId)fail(403,'Ringkasan bukan milik akun ini.');
-  const record={id:financeId,userId,jenis:'pemasukan_lain',kategori:'Penghasilan Marketplace',jumlah:total,amount:total,nominal:total,tanggal:new Date(end+'T12:00:00+07:00'),periodeMulai:start,periodeSelesai:end,channel:channel.name,channelId:channel.id,sumber:'ringkasan_pencairan_file',catatan:'Total dana dilepas dari file pesanan, satu kali per toko dan periode.',status:'aktif',isMarketplaceIncomeReport:true,settlementFileHash:hash};
-  if(orders.some(o=>o.releaseDate<start)){
-   const amounts=new Map();
-   for(const o of orders)amounts.set(o.releaseDate,(amounts.get(o.releaseDate)||0)+o.net);
-   record.releaseBreakdown=Array.from(amounts,([date,amount])=>({date,amount}));
-   record.catatan='Pencatatan dana marketplace. Tanggal cair mengikuti setiap pesanan.';
+  if(!save)return {rows,skipped,issues};
+  if(skipped.length||issues.length||matched.length!==orders.length)fail(409,issues[0]?.orderId?issues[0].orderId+' · '+issues[0].error:'Riwayat berubah. Periksa ulang daftar agar pesanan tidak dihitung dua kali.');
+  const total=orders.reduce((n,o)=>n+o.net,0);
+  if(!Number.isSafeInteger(total)||total<=0||total!==input.officialTotal||input.confirmed!==true)fail(400,'Periksa dan konfirmasi total pesanan baru.');
+  const groups=new Map();
+  for(const m of matched){
+   const d=m.update.tanggalDanaDilepas;
+   if(!groups.has(d))groups.set(d,[]);
+   groups.get(d).push(m);
   }
-  const transactions=[];
-  for(const m of matched){if(m.already)continue;tx.update(db.collection('transactions').doc(m.t.id),m.update);const t={...m.t,...m.update};for(const field of ['tanggal','tanggalTerkirim','shipmentConfirmedAt','createdAt'])if(t[field]?.toDate)t[field]=t[field].toDate();transactions.push(t);}
-  tx.set(ref,record,{merge:true});
-  return {transactions,keuanganRecord:record,count:orders.length,total};
+  const keuanganRecords=[],transactions=[];
+  for(const [date,group] of groups){
+   const id='settled-orders-'+digest([userId,channelId,date,group.map(m=>m.t.id).sort()]);
+   const ref=db.collection('keuangan').doc(id);
+   if((await get(ref)).exists)fail(409,'Pencairan tersebut sudah tercatat. Periksa kembali riwayat.');
+   const amount=group.reduce((n,m)=>n+m.update.totalDanaDilepasRincian,0);
+   keuanganRecords.push({id,userId,channelId:channel.id,channel:channel.name,jenis:'pemasukan_lain',kategori:'Penghasilan Marketplace',jumlah:amount,amount,nominal:amount,tanggal:new Date(date+'T12:00:00+07:00'),periodeMulai:date,periodeSelesai:date,settlementBatchId:id,isMarketplaceIncomeReport:true,status:'aktif',sumber:'ringkasan_pencairan_file',catatan:'Dana dilepas untuk '+group.length+' pesanan baru.'});
+   for(const m of group)m.update.settlementBatchId=id;
+  }
+  for(const record of keuanganRecords)tx.set(db.collection('keuangan').doc(record.id),record);
+  for(const m of matched){
+   tx.update(db.collection('transactions').doc(m.t.id),m.update);
+   const t={...m.t,...m.update};
+   for(const field of ['tanggal','tanggalTerkirim','shipmentConfirmedAt','createdAt'])if(t[field]?.toDate)t[field]=t[field].toDate();
+   transactions.push(t);
+  }
+  return {transactions,keuanganRecords,count:transactions.length,total};
  };
  return save?db.runTransaction(work):work(null);
 }
