@@ -25,11 +25,10 @@ const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
 const initial={base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
-    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
+    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:10,minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
     s.mode=input.mode==='max'?'max':'target';
     if(['on','off','na','unknown'].includes(input.rapidBoost))s.rapidBoost=input.rapidBoost;
-    s.growthLimit=amount(input.growthLimit??50,'Batas kenaikan',10,50);
-    if(s.growthLimit%10)fail('Pilih batas kenaikan 10 sampai 50% dengan kelipatan 10.');
+    s.growthLimit=50;
     s.stage='auto';
     s.launchDays=amount(input.launchDays??7,'Hari tes produk baru',3,30);
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
@@ -94,6 +93,11 @@ function selectGrowth(result,stock){
     return {...result,choice,cap:choice.cap,base:base.base===base.cap?choice.cap:base.base,
         action:'Uji naik anggaran '+choice.percent+'%',
         reason:'Penjualan dan laba terjaga. Uji satu kenaikan selama tujuh hari penuh. Pertahankan target dan setelan lain. Evaluasi ulang sebelum menaikkan lagi.'};
+}
+function weeklyAdjustment(a,b) {
+    const severe = a.profit < 0 || a.qty <= b.qty * .8 ||
+        (b.cpa > 0 && a.cpa >= b.cpa * 1.3);
+    return severe ? .10 : .05;
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
@@ -200,9 +204,10 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     else if(compare&&(a.qty<b.qty*.85||a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.25&&a.qty<=b.qty*1.1)){phase='Penurunan';phaseReason='Performa melemah dalam dua periode pembanding, bukan karena satu hari buruk.';}
     else if(compare){phase='Stabil';phaseReason='Performa relatif stabil berdasarkan dua periode tujuh hari.';}
     else{phase='Validasi / adaptasi';phaseReason='Produk sudah melewati fase awal, tetapi pembanding atau pengaturan baru belum cukup untuk menyimpulkan tren.';}
-    const step=Math.min(.1,Math.max(.01,(base.step||10)/100));
+    // Compare complete weeks. Legacy manual percentages do not drive advice.
+    const step=weeklyAdjustment(a,b);
     const changeTarget=(direction,why)=>{if(!hasTarget)return false;const next=Math.min(1000,Math.max(.01,Math.round(base.roas*(1+direction*step)*100)/100));if(next===base.roas)return false;roas=next;action='Uji '+(direction>0?'naikkan ':'turunkan ')+targetName;reason=why;return true;};
-    const reduceBudget=()=>{const proposed=Math.max(1000,Math.floor(base.cap*(1-step)/1000)*1000);if(proposed>=base.cap)return false;cap=proposed;budget=Math.min(base.base,cap);return true;};
+    const reduceBudget=()=>{const proposed=Math.max(1000,Math.round(base.cap*(1-step)));if(proposed>=base.cap)return false;cap=proposed;budget=Math.min(base.base,cap);return true;};
     const latestActualUnder=actualFresh&&actual.per<base.target;
     const targetOnlyChange=compare&&previousSet.base===base.base&&previousSet.cap===base.cap&&(previousSet.mode||'target')===(base.mode||'target')&&Number.isFinite(previousSet.roas)&&previousSet.roas!==base.roas;
     const capOnlyChange=compare&&previousSet.roas===base.roas&&(previousSet.mode||'target')===(base.mode||'target')&&previousSet.cap!==base.cap&&(previousSet.base===base.base||platform==='tiktok'||previousSet.base===previousSet.cap&&base.base===base.cap);
@@ -285,7 +290,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         if(!same(previousSet,base))return hold('Pertahankan setelan','Tunggu dua pekan dengan anggaran, target dan mode yang sama sebelum menambah anggaran.');
 
         const growthPct=100*(a.qty-b.qty)/b.qty;
-        const limit=base.growthLimit??50;
+        const limit=50;
         const options=[];
         const blocks=[];
         for(const percent of [50,40,30,20,10]){
@@ -294,7 +299,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
             const simulated=a.profit+a.spend-7*proposed;
             const projectedSpend=Math.min(7*proposed,Math.round(a.spend*(100+percent)/100));
             const required=percent===50?Math.max(20000,floor):floor;
-            const block=percent>limit?'Batas kenaikan pilihanmu':
+            const block=
                 proposed>maxCap?'Melebihi batas anggaran harian':
                 proposed<=base.cap?'Nominal terlalu kecil':
                 growthPct<(percent-10)/2?'Pertumbuhan pcs belum mencapai '+((percent-10)/2)+'%':
