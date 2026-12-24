@@ -35,7 +35,7 @@
 <p v-if="!datesReady" class="text-amber-800">Pilih tanggal dana dilepas dalam periode pencairan di atas.</p>
 </div>
 <label class="block text-sm font-semibold">Total resmi dana dilepas dari ringkasan marketplace<input v-model.number="officialTotal" type="number" min="0" step="1" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2" placeholder="Cocokkan dengan total rincian"></label>
-            <p class="text-xs text-slate-500">Tempel seluruh rincian untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika data sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
+            <p class="text-xs text-slate-500">Tempel hingga 400 pesanan. Jika rentang ini berada dalam periode yang sudah tercatat, hanya pesanan baru yang ditambahkan. Isi total resmi sesuai rincian yang ditempel, termasuk pesanan lama yang ikut ditempel. Penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika data sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
             <button type="button" @click="inspectSettlement" :disabled="settlementBusy||!selectedMarketplaceId||!datesReady||!validSettlementPeriod" class="rounded-lg bg-indigo-600 px-4 py-2 font-semibold text-white disabled:bg-slate-300">{{settlementBusy?'Memproses…':'Periksa pesanan di Fashion OS'}}</button>
             <p v-if="settlementError" role="alert" class="whitespace-pre-line rounded-lg bg-red-50 p-3 text-sm text-red-700">{{settlementError}}</p>
             <p v-if="settlementMessage" class="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{{settlementMessage}}</p>
@@ -44,6 +44,11 @@
                 <div class="rounded-lg bg-slate-50 p-3">Dana dari teks<br><b>{{formatCurrency(settlementData.total)}}</b></div>
                 <div class="rounded-lg bg-slate-50 p-3">Pcs cocok<br><b>{{settlementRows.reduce((s,r)=>s+(r.qty||0),0)}}</b></div>
                 <div class="rounded-lg bg-slate-50 p-3">Total HPP cocok<br><b>{{formatCurrency(settlementRows.reduce((s,r)=>s+(r.hpp||0),0))}}</b></div>
+            </div>
+            <div v-if="mergeInfo&&settlementRows.length&&!settlementRows.some(r=>r.error)" class="space-y-1 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-950">
+              <strong>Periode pencairan {{mergeInfo.periodStart}} s.d. {{mergeInfo.periodEnd}}</strong>
+              <p>{{mergeInfo.addedCount}} pesanan baru · {{settlementRows.length-mergeInfo.addedCount}} sudah tercatat</p>
+              <p>Dana sebelumnya {{formatCurrency(mergeInfo.oldTotal)}} + tambahan {{formatCurrency(mergeInfo.added)}} = <b>{{formatCurrency(mergeInfo.mergedTotal)}}</b> untuk {{mergeInfo.orderCount}} pesanan.</p>
             </div>
             <div v-if="settlementRows.length" class="overflow-x-auto rounded-lg border">
                 <table class="w-full min-w-[720px] text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">No Pesanan</th><th class="p-3">Tanggal dana dilepas</th><th class="p-3">Produk / varian</th><th class="p-3">Qty</th><th class="p-3">HPP</th><th class="p-3">Dana dilepas</th><th class="p-3">Hasil</th></tr></thead>
@@ -123,7 +128,7 @@ async function cancelOrder(tx){
         if(uid!==props.userId)return;
         markSharedDirty('sales','products');
         pendingTransactions.value=pendingTransactions.value.filter(row=>row.id!==tx.id);
-        settlementRows.value=[];
+        settlementRows.value=[];mergeInfo.value=null;previewHash.value='';
         emit('cancelled',{...result,transaction:{...tx,...result.transaction,tanggal:tx.tanggal}});
         resolutionMessage.value=result.alreadyCancelled?'Pesanan sudah dibatalkan. Stok tidak ditambah lagi.':'Pesanan '+tx.marketplaceOrderId+' dibatalkan. '+result.restoredQty+' pcs kembali ke inventaris.';
         await loadPendingTransactions();
@@ -133,11 +138,12 @@ async function cancelOrder(tx){
 const selectedMarketplaceId=ref('');
 const sharedDay=ref('');
 const payoutPeriodStart=ref(localDateKey(new Date())),payoutPeriodEnd=ref(localDateKey(new Date()));
+const mergeInfo=ref(null),previewHash=ref('');
 const payoutText=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
 const validSettlementPeriod=computed(()=>!!payoutPeriodStart.value&&!!payoutPeriodEnd.value&&payoutPeriodStart.value<=payoutPeriodEnd.value&&payoutPeriodEnd.value<=localDateKey(new Date()));
-const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&validSettlementPeriod.value&&datesReady.value&&settlementRows.value.length===settlementData.value.orders.length&&!settlementRows.value.some(r=>r.error)&&officialTotal.value!==''&&Number(officialTotal.value)===settlementData.value.total);
-watch([()=>props.userId],()=>{sharedDay.value='';settlementData.value=null;settlementRows.value=[];payoutText.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
-watch([selectedMarketplaceId,payoutPeriodStart,payoutPeriodEnd],()=>{sharedDay.value='';settlementRows.value=[];settlementMessage.value='';officialTotal.value='';});
+const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&validSettlementPeriod.value&&datesReady.value&&!!previewHash.value&&settlementRows.value.length===settlementData.value.orders.length&&!settlementRows.value.some(r=>r.error)&&officialTotal.value!==''&&Number(officialTotal.value)===settlementData.value.total);
+watch([()=>props.userId],()=>{sharedDay.value='';settlementData.value=null;settlementRows.value=[];mergeInfo.value=null;previewHash.value='';payoutText.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
+watch([selectedMarketplaceId,payoutPeriodStart,payoutPeriodEnd],()=>{sharedDay.value='';settlementRows.value=[];mergeInfo.value=null;previewHash.value='';settlementMessage.value='';officialTotal.value='';});
 function releaseDay(raw,format,start,end,line){
  const match=raw.trim().match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?$/i);
  const fail=msg=>{throw Error('Baris '+line+' · '+msg);};
@@ -214,7 +220,7 @@ function parsePayoutText(source,platform,format,start,end,common=''){
 const datesReady=computed(()=>!!settlementData.value&&settlementData.value.orders.every(o=>o.releaseDate&&o.releaseDate>=payoutPeriodStart.value&&o.releaseDate<=payoutPeriodEnd.value));
 watch(payoutText,()=>{sharedDay.value='';},{flush:'sync'});
 watch([payoutText,dateOrder,payoutPeriodStart,payoutPeriodEnd,sharedDay],([value,format,start,end,common])=>{
- settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';
+ settlementData.value=null;settlementRows.value=[];mergeInfo.value=null;previewHash.value='';settlementError.value='';settlementMessage.value='';officialTotal.value='';
  if(!value.trim())return;
  try{settlementData.value=parsePayoutText(value,props.platform,format,start,end,common);}
  catch(error){settlementError.value=error.message;}
@@ -222,18 +228,18 @@ watch([payoutText,dateOrder,payoutPeriodStart,payoutPeriodEnd,sharedDay],([value
 async function settlementRequest(action){
  const user=auth.currentUser;if(!user||user.uid!==props.userId)throw Error('Silakan masuk kembali.');
  const token=await user.getIdToken();
- const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,platform:settlementData.value.platform,channelId:String(selectedMarketplaceId.value),start:payoutPeriodStart.value,end:payoutPeriodEnd.value,orders:settlementData.value.orders,officialTotal:officialTotal.value})});
+ const response=await fetch('/api/confirm-marketplace-dispatch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,platform:settlementData.value.platform,channelId:String(selectedMarketplaceId.value),start:payoutPeriodStart.value,end:payoutPeriodEnd.value,orders:settlementData.value.orders,officialTotal:officialTotal.value,previewHash:previewHash.value})});
  const result=await response.json();if(!response.ok)throw Error(result.message||'Pencairan gagal diproses.');return result;
 }
 async function inspectSettlement(){
  if(settlementBusy.value||!datesReady.value||!validSettlementPeriod.value)return;
- settlementBusy.value=true;settlementRows.value=[];settlementError.value='';settlementMessage.value='';
- try{const r=await settlementRequest('settlement_check');settlementRows.value=r.rows; if(r.rows.some(x=>x.error))settlementError.value='Perbaiki pesanan yang belum cocok sebelum menyimpan.';}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+ settlementBusy.value=true;settlementRows.value=[];mergeInfo.value=null;previewHash.value='';settlementError.value='';settlementMessage.value='';
+ try{const r=await settlementRequest('settlement_check');settlementRows.value=r.rows;mergeInfo.value=r.summary;previewHash.value=r.previewHash; if(r.rows.some(x=>x.error))settlementError.value='Perbaiki pesanan yang belum cocok sebelum menyimpan.';}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
 }
 async function confirmSettlement(){
  if(!canConfirmSettlement.value)return;
  settlementBusy.value=true;settlementError.value='';settlementMessage.value='';
- try{const r=await settlementRequest('settlement_confirm');const transactions=r.transactions.map(t=>({...t,tanggalPencairan:new Date(t.tanggalPencairan)}));const record={...r.keuanganRecord,tanggal:new Date(r.keuanganRecord.tanggal)};markSharedDirty('sales','finance');emit('completed',{transactions,financeUpdate:true,keuanganRecord:record});settlementMessage.value=r.count+' pesanan terkonfirmasi. Total pencairan '+formatCurrency(r.total)+' tersimpan satu kali; stok tetap.';settlementRows.value=settlementRows.value.map(x=>({...x,already:true}));await loadPendingTransactions();}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+ try{const r=await settlementRequest('settlement_confirm');const transactions=r.transactions.map(t=>({...t,tanggalPencairan:new Date(t.tanggalPencairan)}));const record={...r.keuanganRecord,tanggal:new Date(r.keuanganRecord.tanggal)};markSharedDirty('sales','finance');emit('completed',{transactions,financeUpdate:true,keuanganRecord:record});settlementMessage.value=r.summary.addedCount+' pesanan baru ditambahkan. Total periode '+r.summary.periodStart+' s.d. '+r.summary.periodEnd+' menjadi '+formatCurrency(r.summary.mergedTotal)+'. Stok tetap.';mergeInfo.value=null;previewHash.value='';settlementRows.value=settlementRows.value.map(x=>({...x,already:true}));await loadPendingTransactions();}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
 }
 const pendingTransactions = ref([]);
 const pendingLoading = ref(false);
