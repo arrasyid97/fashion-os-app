@@ -30,6 +30,7 @@
 <p class="text-xs text-slate-600 mt-1" id="spend-hint">Salin biaya {{model}} dari laporan {{brand}} untuk tanggal ini. Jangan masukkan nominal top-up atau anggaran.</p>
 <div class="flex items-end gap-2 mt-2"><input id="daily-spend" aria-describedby="spend-hint" v-model.number="form.spend" class="field text-xl font-semibold" type="number" inputmode="numeric" min="0" step="1" required placeholder="Contoh 25000">
 <button type="button" class="rounded-lg border bg-white px-3 py-3 text-sm font-semibold whitespace-nowrap" @click="form.spend=0">Rp0</button></div>
+<p v-if="Number.isSafeInteger(form.spend)&&form.spend>=0&&form.settings.cap>0" class="mt-2 text-xs font-semibold" :class="form.spend>form.settings.cap?'text-amber-800':'text-indigo-700'">Serapan {{usagePercent(form.spend/form.settings.cap)}} dari batas {{rp(form.settings.cap)}} · {{form.spend>form.settings.cap?'Periksa batas di Anggaran dan target':'Sisa batas '+rp(form.settings.cap-form.spend)}}</p>
 <p class="text-xs mt-2 text-slate-600" aria-live="polite">{{form.spend===0?'Tidak ada biaya iklan pada tanggal ini.':Number.isSafeInteger(form.spend)&&form.spend>0?rp(form.spend)+(day.qty?' · '+rp(form.spend/day.qty)+' per pcs terjual':''):'Pilih Rp0 hanya jika memang tidak ada pemakaian.'}}</p>
 </div>
 <div><div class="flex items-center justify-between gap-2"><label for="daily-condition" class="text-sm font-semibold">Kondisi iklan</label>
@@ -83,6 +84,32 @@
 <div v-if="review" class="space-y-3">
 <p v-if="data.analysis.alert" role="status" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{{data.analysis.alert}}</p>
 <p class="text-xs text-slate-600">Sampai {{review.end}} · Hari berjalan hanya untuk pemantauan.</p>
+<section v-if="advice.utilization" class="rounded-xl border bg-white p-3 space-y-3 text-sm">
+<h4 class="font-semibold">Pemakaian anggaran</h4>
+<div class="grid grid-cols-3 gap-2">
+<div v-for="u in advice.utilization" :key="u.days" class="min-w-0">
+<p class="text-xs text-slate-600">{{u.days}} hari</p>
+<strong class="tabular-nums">{{usagePercent(u.ratio)}}</strong>
+<div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" :class="u.over?'bg-amber-500':'bg-indigo-600'" :style="{width:Math.min(100,(u.ratio||0)*100)+'%'}"></div></div>
+<p class="mt-1 text-xs">{{u.n}}/{{u.days}} tercatat</p>
+</div></div>
+<div v-if="usageWeek?.n" class="bg-slate-50 p-3 rounded-lg space-y-1 text-xs">
+<p class="font-medium">Rata-rata harian · 7 hari terakhir</p>
+<strong>{{rp(usageWeek.avg)}} dari {{rp(usageWeek.avgLimit)}}</strong>
+<p>Terendah {{rp(usageWeek.min)}} · Tertinggi {{rp(usageWeek.max)}}</p>
+<p>Serapan ≥90% pada {{usageWeek.near}} dari {{usageWeek.n}} hari tercatat</p>
+<p v-if="!usageWeek.over">Sisa batas rata-rata {{rp((usageWeek.limit-usageWeek.paid)/usageWeek.n)}} per hari</p>
+</div>
+<p>{{advice.usageNote}}</p>
+<details class="text-xs"><summary class="font-semibold text-indigo-700 cursor-pointer">Rincian biaya dan simulasi</summary>
+<div v-for="u in advice.utilization" :key="u.days" class="border-b py-2">
+<b>{{u.days}} hari · {{u.n}} tercatat</b>
+<p>Total terpakai {{rp(u.n?u.paid:null)}} dari {{rp(u.n?u.limit:null)}}</p>
+<p>Rata-rata {{rp(u.avg)}}/hari · {{u.zeros}} hari Rp0</p>
+</div>
+<p class="mt-2">Serapan = total pemakaian ÷ total batas pada hari tercatat. Hari kosong dilewati. Sisa batas bukan saldo akun.</p>
+<p v-if="advice.trial" class="mt-2">Jika biaya aktual naik 10% hingga batas yang ada, biaya 7 hari menjadi {{rp(advice.trial.paid)}}. Dengan penjualan dan HPP tetap, simulasi laba {{rp(advice.trial.profit)}} atau {{rp(advice.trial.per)}}/pcs. Ini hanya simulasi.</p>
+</details></section>
 <div class="grid grid-cols-2 gap-2">
 <div v-for="n in [7,14]" :key="n" class="rounded-lg p-3 text-sm" :class="review['ready'+n]?'bg-emerald-50 text-emerald-900':'bg-slate-50'">
 <b>{{n===7?'Evaluasi awal':'Dua pekan'}}</b>
@@ -117,8 +144,9 @@
 <small>Anggaran harian saat ini → usulan</small>
 <strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
 <p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
-<p>Simulasi laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
-<p class="text-xs text-slate-600">Jika seluruh anggaran terpakai sementara penjualan, pencairan dan HPP sama dengan pekan terakhir. Hasil aktual bisa berbeda.</p>
+<p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan laba {{rp(advice.choice.projectedProfit)}}.</p>
+<p>Jika batas habis, laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
+<p class="text-xs text-slate-600">Kedua simulasi memakai penjualan, pencairan dan HPP pekan terakhir. Hasil aktual bisa berbeda.</p>
 </div></template>
 <details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
 <p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs</p>
@@ -220,6 +248,8 @@ const growthDirty=computed(()=>{
 });
 const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
 const review=computed(()=>data.value?.analysis.evaluation);
+const usageWeek=computed(()=>data.value?.analysis.utilization?.[0]);
+const usagePercent=v=>Number.isFinite(v)?(v*100).toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
 const trendDays=ref(7);
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
