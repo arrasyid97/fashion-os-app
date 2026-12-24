@@ -53,7 +53,18 @@ function loadModule(uid,moduleName){
 export async function loadSalesV4(uid){return (await loadModule(uid,'sales')).transactions;}
 export async function loadFinanceV4(uid){return (await loadModule(uid,'finance')).rows;}
 export async function loadMonitorV4(uid){
- const [transactions,expenses,ads]=await Promise.all([loadSalesV4(uid),loadFinanceV4(uid),loadAdsV4(uid)]);
+ const [sales,expenses,ads]=await Promise.all([loadModule(uid,'sales'),loadFinanceV4(uid),loadAdsV4(uid)]);
+ const byOrder=new Map();
+ for(const record of sales.returns||[]){
+  if(!record.originalTransactionId||record.deleted||record.isDeleted||record.cancelled||!Array.isArray(record.items))continue;
+  const key=String(record.originalTransactionId);
+  if(!byOrder.has(key))byOrder.set(key,[]);
+  byOrder.get(key).push(...record.items);
+ }
+ const transactions=sales.transactions.map(t=>{
+  const lines=byOrder.get(String(t.id||t.docId));
+  return lines?.length&&!t.returnedBySku?{...t,returnedBySku:lines}:t;
+ });
  return {transactions,expenses,logs:[...ads.shopee_ads_daily.map(r=>({...r,platform:'shopee'})),...ads.tiktok_ads_daily.map(r=>({...r,platform:'tiktok'}))],reports:[...ads.shopee_ads_income.map(r=>({...r,platform:'shopee'})),...ads.tiktok_ads_income.map(r=>({...r,platform:'tiktok'}))]};
 }
 export function loadPartnershipV3(uid,fresh=false){
