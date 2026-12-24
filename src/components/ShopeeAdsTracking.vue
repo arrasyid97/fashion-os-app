@@ -1,6 +1,6 @@
 <template>
 <section class="mx-auto max-w-7xl space-y-5 p-4 sm:p-8">
-  <header><h2 class="text-2xl font-bold text-slate-800">Pendataan Iklan {{brand}}</h2><p class="text-sm text-slate-500">Catat biaya iklan; pcs, omzet produk dan HPP otomatis dari pesanan yang dikonfirmasi dikirim.</p></header>
+<header><h2 class="text-2xl font-bold text-slate-800">Pendataan Iklan {{brand}}</h2><p class="text-sm text-slate-500">Catat pemakaian per model dan tanggal. Pcs, omzet dan HPP mengikuti pesanan yang dikonfirmasi dikirim.</p></header>
   <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800 whitespace-pre-line">{{error}}</p>
   <p v-if="message" role="status" class="rounded-lg bg-emerald-50 p-3 text-emerald-800">{{message}}</p>
   <div class="grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-3">
@@ -21,12 +21,23 @@
     </div>
     <p class="text-xs text-slate-500">Omzet berdasarkan harga dari file marketplace atau harga master saat konfirmasi pengiriman. Harga master bukan omzet diskon aktual. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
     <p v-if="day.proxyQty||day.unresolved||day.missingPriceQty" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ada data tanggal, retur, harga atau rincian penghasilan yang belum lengkap. Jangan anggap omzet/laba kosong sebagai nol.</p>
-    <div class="grid gap-4 lg:grid-cols-2">
-      <form class="panel space-y-3" @submit.prevent="save">
-        <h3 class="font-bold text-lg">Catatan iklan harian<button type="button" class="help-btn" aria-label="Bantuan Catatan iklan harian" @click.stop.prevent="openHelp('daily')">?</button></h3>
-        <label>Biaya iklan terpakai (Rp)<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan terpakai" @click.stop.prevent="openHelp('spend')">?</button><input v-model.number="form.spend" class="field" type="number" min="0" step="1" required placeholder="Contoh 25000"></label>
-        <label>Kondisi iklan<button type="button" class="help-btn" aria-label="Bantuan Kondisi iklan" @click.stop.prevent="openHelp('condition')">?</button><select v-model="form.condition" class="field" required><option value="">Pilih kondisi</option><option v-for="c in data.conditions.filter(c=>platform==='shopee'||c!=='Tambahan tidak jalan')" :key="c">{{c}}</option></select></label>
-        <div class="mt-3"><h4 class="font-semibold text-slate-700">Pengaturan (isi awal / jika berubah)<button type="button" class="help-btn" aria-label="Bantuan Pengaturan iklan" @click.stop.prevent="openHelp('settings')">?</button></h4>
+<div class="grid gap-4 lg:grid-cols-2 items-start">
+<form class="panel space-y-4" @submit.prevent="save" @invalid.capture="showInvalid" :key="JSON.stringify([channel,model,date])">
+<div class="flex items-center justify-between gap-2"><h3 class="font-bold text-lg">Biaya harian</h3><span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">{{day.logged?'Tersimpan · '+rp(day.spend):'Belum dicatat'}}</span></div>
+<fieldset :disabled="busy" class="min-w-0 space-y-3">
+<div class="rounded-xl bg-slate-50 p-3">
+<label class="block font-semibold text-slate-800" for="daily-spend">Biaya iklan terpakai (Rp)</label>
+<p class="text-xs text-slate-600 mt-1" id="spend-hint">Salin biaya {{model}} dari laporan {{brand}} untuk tanggal ini. Jangan masukkan nominal top-up atau anggaran.</p>
+<div class="flex items-end gap-2 mt-2"><input id="daily-spend" aria-describedby="spend-hint" v-model.number="form.spend" class="field text-xl font-semibold" type="number" inputmode="numeric" min="0" step="1" required placeholder="Contoh 25000">
+<button type="button" class="rounded-lg border bg-white px-3 py-3 text-sm font-semibold whitespace-nowrap" @click="form.spend=0">Rp0</button></div>
+<p class="text-xs mt-2 text-slate-600" aria-live="polite">{{form.spend===0?'Tidak ada biaya iklan pada tanggal ini.':Number.isSafeInteger(form.spend)&&form.spend>0?rp(form.spend)+(day.qty?' · '+rp(form.spend/day.qty)+' per pcs terjual':''):'Pilih Rp0 hanya jika memang tidak ada pemakaian.'}}</p>
+</div>
+<div><div class="flex items-center justify-between gap-2"><label for="daily-condition" class="text-sm font-semibold">Kondisi iklan</label>
+<button type="button" class="text-sm text-indigo-700 font-semibold" @click="form.condition='Lancar'">Tandai lancar</button></div>
+<select id="daily-condition" v-model="form.condition" class="field" required><option v-for="c in data.conditions.filter(c=>platform==='shopee'||c!=='Tambahan tidak jalan')" :key="c" :value="c">{{c==='Tidak tahu'?'Belum dicek':c}}</option></select>
+<p v-if="form.condition==='Tidak tahu'" class="mt-1 text-xs text-slate-500">Biaya tetap tercatat. Saran performa terbatas sampai kondisi dipilih.</p></div>
+<details class="daily-options"><summary>Anggaran dan target<span>Batas harian {{rp(form.settings.cap)}} · {{platform==='shopee'?'ROAS':form.settings.mode==='max'?'Max Delivery':'ROI'}} {{platform==='tiktok'&&form.settings.mode==='max'?'':form.settings.roas||'belum diatur'}}</span></summary>
+<p class="text-xs text-slate-500 mt-2">Periksa saat pertama kali mencatat atau jika ada perubahan. Nilai awal mengikuti riwayat atau setelan bawaan aplikasi. Pengaturan ini hanya untuk analisis.</p>
           <div class="grid gap-3 mt-3 sm:grid-cols-2">
             <label v-if="platform==='shopee'">Budget awal<button type="button" class="help-btn" aria-label="Bantuan Budget awal" @click.stop.prevent="openHelp('base')">?</button><input v-model.number="form.settings.base" class="field" type="number" min="1" required></label>
             <label>{{platform==='shopee'?'Batas harian':'Anggaran harian GMV Max'}}<button type="button" class="help-btn" aria-label="Bantuan Batas harian / anggaran GMV Max" @click.stop.prevent="openHelp('cap')">?</button><input v-model.number="form.settings.cap" class="field" type="number" min="1" required></label>
@@ -37,18 +48,25 @@
             <label>Batas rugi aktual<button type="button" class="help-btn" aria-label="Bantuan Batas rugi aktual" @click.stop.prevent="openHelp('loss')">?</button><input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" required></label>
             <label>Target sisa / pcs<button type="button" class="help-btn" aria-label="Bantuan Target sisa / pcs" @click.stop.prevent="openHelp('profitTarget')">?</button><input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
-          <div class="mt-3"><h4 class="font-semibold text-slate-700">Lanjutan<button type="button" class="help-btn" aria-label="Bantuan Lanjutan" @click.stop.prevent="openHelp('advanced')">?</button></h4><div class="grid gap-3 mt-2 sm:grid-cols-2">
+</details><details class="daily-options"><summary>Pengaturan lanjutan<span>Periode tes, batas anggaran dan riwayat penjualan</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-2">
             <label>Hari awal pengujian<button type="button" class="help-btn" aria-label="Bantuan Hari awal pengujian" @click.stop.prevent="openHelp('launchDays')">?</button><input v-model.number="form.settings.launchDays" class="field" type="number" min="3" max="30" required></label>
             <label>Batas maksimal anggaran<button type="button" class="help-btn" aria-label="Bantuan Batas maksimal anggaran" @click.stop.prevent="openHelp('manualCap')">?</button><input v-model.number="form.settings.manualCap" class="field" type="number" min="0"></label>
             <label>Perubahan anggaran (%)<button type="button" class="help-btn" aria-label="Bantuan Perubahan anggaran (%)" @click.stop.prevent="openHelp('step')">?</button><input v-model.number="form.settings.step" class="field" type="number" min="1" max="20" required></label>
             <label>Pcs sebelum tercatat di OS<button type="button" class="help-btn" aria-label="Bantuan Pcs sebelum tercatat di OS" @click.stop.prevent="openHelp('prior')">?</button><input v-model.number="form.settings.priorQty" class="field" type="number" min="0" required></label>
-          </div></div>
-        </div>
-        <div class="mt-3"><h4 class="font-semibold text-slate-700">Data tambahan (opsional)<button type="button" class="help-btn" aria-label="Bantuan Data tambahan" @click.stop.prevent="openHelp('extra')">?</button></h4><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></div>
-        <button class="primary" :disabled="busy||!subscriptionActive">Simpan catatan</button><button type="button" class="help-btn" aria-label="Bantuan Simpan catatan" @click.stop.prevent="openHelp('save')">?</button>
+</div></details>
+
+<details class="daily-options"><summary>Metrik tambahan · opsional<span>Tayangan, klik dan keranjang</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></details></fieldset>
+<div class="flex flex-wrap items-center gap-2"><button class="primary flex-1" :disabled="busy||!subscriptionActive">{{day.logged?'Simpan perubahan':'Simpan biaya harian'}}</button></div>
+<div v-if="day.logged" class="rounded-lg border p-3 text-sm">
+<div class="font-semibold">Keuangan · {{rp(day.spend)}}</div>
+<p v-if="form.spend!==day.spend">Simpan perubahan nominal sebelum memperbarui Keuangan.</p>
+<p v-else-if="day.expensePosted && day.expenseAmount===day.spend" class="text-emerald-700">Sudah dibukukan</p>
+<p v-else-if="!day.expensePosted && !day.spend">Tidak ada pengeluaran.</p>
+<button v-else type="button" class="mt-2 font-semibold text-indigo-700 disabled:opacity-50" :disabled="busy||!subscriptionActive" @click="postExpense(day)">{{day.expensePosted?(day.spend===0?'Hapus pengeluaran terkait':'Perbarui pengeluaran'):'Catat pengeluaran di Keuangan'}}</button>
+</div>
         <p v-if="!subscriptionActive">Langganan aktif diperlukan untuk menyimpan.</p>
       </form>
-      <div class="panel space-y-3">
+<div class="panel space-y-3"><p v-if="!day.logged||form.spend!==day.spend||form.condition!==day.condition" class="text-xs text-slate-500">Analisis memakai catatan tersimpan. Simpan perubahan untuk memperbarui hasil.</p>
         <h3 class="font-bold text-lg">Saran iklan<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3><p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><strong class="text-indigo-700">{{data.analysis.action}}</strong><p>{{data.analysis.reason}}</p>
         <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'"><dt>Budget awal</dt><dd>{{rp(data.analysis.base)}}</dd></div><div><dt>{{platform==='shopee'?'Batas harian':'Anggaran harian'}}</dt><dd>{{rp(data.analysis.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':data.analysis.roas??'Belum diisi'}}</dd></div></dl>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
@@ -175,7 +193,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   ],
   "daily": [
     "Catatan iklan harian",
-    "Isi biaya iklan terpakai dan kondisi iklan setiap hari. Pengaturan cukup diisi pertama kali atau ketika berubah. Simpan setelah memeriksa tanggal, toko, dan model."
+    "Isi biaya terpakai setiap hari. Pilih kondisi jika sudah diketahui. Pengaturan cukup diisi pertama kali atau ketika berubah. Simpan setelah memeriksa tanggal, toko, dan model."
   ],
   "spend": [
     "Biaya iklan terpakai",
@@ -311,10 +329,10 @@ async function api(action,extra={}){
 }
 async function load(){
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.logged?d.condition:'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);form.value={settings:{mode:'target',launchDays:7,...r.current,stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
-watch([channel,model,date],load);
-onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value='';model.value='';}catch(e){error.value=e.message;}finally{busy.value=false;}});
+watch([channel,model,date],()=>{message.value='';load();});
+onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
 async function postExpense(row){
  if(busy.value||!props.subscriptionActive||!row.logged)return;
  const name=brand.value,shop=channels.value.find(c=>c.id===channel.value)?.name||channel.value;
@@ -331,9 +349,29 @@ async function postExpense(row){
   message.value=result.removed?'Pengeluaran iklan dihapus.':result.already?'Pengeluaran sudah tercatat.':'Pengeluaran operasional iklan berhasil disimpan di Keuangan.';
  }catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
-async function save(){if(busy.value||!props.subscriptionActive)return;busy.value=true;error.value='';message.value='';try{await api('save',form.value);await load();if(!error.value)message.value='Catatan tersimpan.';}catch(e){error.value=e.message;}finally{busy.value=false;}}
+function showInvalid(event){
+ const section=event.target.closest('details');
+ if(section)section.open=true;
+}
+async function save(){
+ if(busy.value||!props.subscriptionActive)return;
+ const spend=form.value.spend;
+ if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
+ busy.value=true;error.value='';message.value='';
+ try{
+  const result=await api('save',form.value);
+  if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
+  markSharedDirty('ads');
+  await load();
+  if(error.value||!day.value.logged||day.value.spend!==spend){
+   error.value='Server menerima catatan. Muat ulang untuk memeriksa nominal sebelum membukukan biaya.';return;
+  }
+  message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';
+ }catch(e){error.value=e.message;}finally{busy.value=false;}
+}
 </script>
 <style scoped>
 .panel{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;min-width:0;color:#334155}.panel strong{display:block;font-size:1.2rem;overflow-wrap:anywhere}.panel small{display:block;color:#64748b}.field{display:block;width:100%;min-width:0;border:1px solid #cbd5e1;background:white;color:#1e293b;border-radius:8px;padding:9px;margin-top:4px}.primary{background:#4f46e5;color:white;padding:9px 15px;border-radius:8px;font-weight:600}.primary:disabled{opacity:.5}th,td{text-align:left;padding:8px;border-bottom:1px solid #e2e8f0;white-space:nowrap}dt{font-size:.8rem;color:#64748b}dd{font-weight:600}
 .help-btn{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:20px;height:20px;margin-left:5px;border:1px solid #94a3b8;border-radius:50%;background:#f8fafc;color:#475569;font-size:12px;font-weight:700;line-height:1;cursor:pointer}.help-btn:hover,.help-btn:focus-visible{background:#e0e7ff;color:#3730a3;border-color:#6366f1}.help-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.45)}.help-dialog{width:100%;max-width:480px;max-height:85vh;overflow:auto;border-radius:16px;background:white;color:#334155;padding:20px;box-shadow:0 20px 50px rgba(15,23,42,.25)}.help-close{font-size:24px;line-height:1;color:#475569;padding:4px 8px}
+.daily-options{border-top:1px solid #e2e8f0;padding-top:12px;font-size:.875rem}.daily-options summary{cursor:pointer;color:#334155;font-weight:600}.daily-options summary span{display:block;font-weight:400;color:#64748b;font-size:.78rem;margin-top:3px}.daily-options[open] summary{color:#4338ca}.field:focus-visible,summary:focus-visible{outline:2px solid #6366f1;outline-offset:2px}
 </style>
