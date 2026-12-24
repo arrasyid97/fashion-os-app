@@ -1,9 +1,9 @@
 <template>
-<section class="mx-auto max-w-7xl space-y-5 p-4 sm:p-8">
-<header><h2 class="text-2xl font-bold text-slate-800">Pendataan Iklan {{brand}}</h2><p class="text-sm text-slate-500">Catat pemakaian per model dan tanggal. Pcs, omzet dan HPP mengikuti pesanan yang dikonfirmasi dikirim.</p></header>
+<section class="ad-workspace mx-auto max-w-7xl space-y-4 p-3 sm:p-6">
+<header class="ad-heading"><div><h2>Pendataan iklan</h2><p>Catat biaya harian dan pantau performa per model.</p></div><span>{{brand}}</span></header>
   <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800 whitespace-pre-line">{{error}}</p>
   <p v-if="message" role="status" class="rounded-lg bg-emerald-50 p-3 text-emerald-800">{{message}}</p>
-  <div class="grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-3">
+  <div class="ad-filter grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-3">
     <label>Toko<button type="button" class="help-btn" aria-label="Bantuan Toko" @click.stop.prevent="openHelp('shop')">?</button><select v-model="channel" class="field" :disabled="busy"><option value="">Pilih {{brand}}</option><option v-for="c in channels" :key="c.id" :value="c.id">{{c.name}}</option></select></label>
     <label>Model<button type="button" class="help-btn" aria-label="Bantuan Model" @click.stop.prevent="openHelp('model')">?</button><select v-model="model" class="field" :disabled="busy"><option value="">Pilih model</option><option v-for="m in models" :key="m">{{m}}</option></select></label>
     <label>Tanggal<button type="button" class="help-btn" aria-label="Bantuan Tanggal" @click.stop.prevent="openHelp('date')">?</button><input v-model="date" type="date" :max="today" class="field" :disabled="busy"></label>
@@ -13,14 +13,13 @@
   <p v-else-if="!models.length">Tambahkan model produk di Pengaturan.</p>
   <p v-else-if="!channel||!model" class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">Pilih toko dan model terlebih dahulu untuk melihat catatan dan evaluasi iklan.</p>
   <template v-if="data">
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="ad-metrics grid grid-cols-2 gap-3 lg:grid-cols-4">
       <article class="panel"><small>Total pcs kumulatif<button type="button" class="help-btn" aria-label="Bantuan Total pcs kumulatif" @click.stop.prevent="openHelp('total')">?</button></small><strong>{{Number(data.cumulative||0).toLocaleString('id-ID')}} pcs</strong></article>
       <article class="panel"><small>Pcs menurut tanggal pesanan<button type="button" class="help-btn" aria-label="Bantuan Pcs tanggal ini" @click.stop.prevent="openHelp('qty')">?</button></small><strong>{{day.qty}}</strong><small>{{count(day.orderCount)}} pesanan · {{day.pendingQty}} pcs belum cair · {{day.settledQty}} pcs cair</small></article>
       <article class="panel"><small>Omzet produk<button type="button" class="help-btn" aria-label="Bantuan Omzet produk" @click.stop.prevent="openHelp('revenue')">?</button></small><strong>{{rp(day.omzet)}}</strong><small>HPP {{day.missingCost?'belum lengkap':rp(day.hpp)}}</small></article>
       <article class="panel"><small>Biaya iklan / pcs<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pcs" @click.stop.prevent="openHelp('cpa')">?</button></small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pesanan" @click.stop.prevent="openHelp('cpo')">?</button></small><small>ROAS aktual {{actualRoas(day)}}<button type="button" class="help-btn" aria-label="Bantuan ROAS aktual" @click.stop.prevent="openHelp('ratio')">?</button></small></article>
     </div>
-    <div class="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-950">
-      <p>Pesanan yang dikonfirmasi dikirim langsung dihitung meski belum cair. Laba aktual mengikuti pencairan.</p>
+<div v-if="day.shipDateQty||day.missingCost||day.duplicate||!day.qty||data.shippedDates?.some(x=>x.date!==date)" class="rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-950">
       <p v-if="day.shipDateQty">{{day.shipDateQty}} pcs memakai tanggal kirim karena tanggal pesanan belum tersedia.</p>
       <p v-if="day.missingCost">Pcs sudah dihitung. Lengkapi HPP untuk menghitung laba.</p>
       <p v-if="data.shippedDates?.some(x=>x.date!==date)">Dikirim pada tanggal ini dan dihitung pada tanggal pesanan berikut
@@ -29,9 +28,8 @@
       <p v-else-if="!day.qty && !day.unresolved && !day.duplicate">Belum ada pesanan terkirim yang cocok. Periksa toko, model, tanggal pesanan dan konfirmasi pengiriman di riwayat pesanan.</p>
       <p v-if="day.duplicate">Ada nomor pesanan ganda. Periksa riwayat pesanan agar jumlahnya tidak dihitung dua kali.</p>
     </div>
-    <p class="text-xs text-slate-500">Omzet berdasarkan harga dari file marketplace atau harga master saat konfirmasi pengiriman. Harga master bukan omzet diskon aktual. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
     <p v-if="day.proxyQty||day.unresolved||day.missingPriceQty" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ada data tanggal, retur, harga atau rincian penghasilan yang belum lengkap. Jangan anggap omzet/laba kosong sebagai nol.</p>
-<div class="grid gap-4 lg:grid-cols-2 items-start">
+<div class="ad-columns">
 <form class="panel space-y-4" @submit.prevent="save" @invalid.capture="showInvalid" :key="JSON.stringify([channel,model,date])">
 <div class="flex items-center justify-between gap-2"><h3 class="font-bold text-lg">Biaya harian</h3><span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800">{{day.logged?'Tersimpan · '+rp(day.spend):'Belum dicatat'}}</span></div>
 <fieldset :disabled="busy" class="min-w-0 space-y-3">
@@ -91,11 +89,81 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 </div>
         <p v-if="!subscriptionActive">Langganan aktif diperlukan untuk menyimpan.</p>
       </form>
-<div class="panel space-y-3"><p v-if="!day.logged||form.spend!==day.spend||form.condition!==day.condition||(platform==='shopee'&&form.settings.rapidBoost!==(day.settings?.rapidBoost||'unknown'))" class="text-xs text-slate-500">Analisis memakai catatan tersimpan. Simpan perubahan untuk memperbarui hasil.</p>
-        <h3 class="font-bold text-lg">Evaluasi GMV<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3>
-<div v-if="review" class="space-y-3">
+<aside class="ad-insights">
+<section class="panel ad-summary">
+<div class="ad-title"><h3 class="font-bold text-lg">Evaluasi iklan<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3><span class="phase">{{data.analysis.phase}}</span></div>
+<p v-if="!day.logged||form.spend!==day.spend||form.condition!==day.condition||(platform==='shopee'&&form.settings.rapidBoost!==(day.settings?.rapidBoost||'unknown'))" class="text-xs text-slate-500">Evaluasi memakai data yang sudah disimpan.</p>
+<div class="ad-tip">
+<div class="tip-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M14 6h7v7"/></svg> Saran untuk {{model}}</div>
+<h4>{{advice.action}}</h4><p>{{advice.reason}}</p></div>
+<div v-if="review" class="week-label"><b>Evaluasi 7 hari</b><span>{{adPeriod(review.start,review.end)}}</span></div>
+        <dl class="ad-kpis"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div><div><dt>ROAS aktual</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
 <p v-if="data.analysis.alert" role="status" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{{data.analysis.alert}}</p>
-<p class="text-xs text-slate-600">Sampai {{review.end}} · Hari berjalan hanya untuk pemantauan.</p>
+<details class="ad-more"><summary>Dasar rekomendasi dan cara hitung</summary>
+<p v-if="data.analysis.phaseReason">{{data.analysis.phaseReason}}</p>
+        <p class="text-xs text-slate-600">ROAS aktual = omzet produk terkirim ÷ biaya iklan terpakai. Termasuk penjualan organik. Tanda — muncul jika data belum lengkap atau biaya iklan nol.</p>
+        <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
+      <p>Pesanan yang dikonfirmasi dikirim langsung dihitung meski belum cair. Laba aktual mengikuti pencairan.</p>
+    <p class="text-xs text-slate-500">Omzet berdasarkan harga dari file marketplace atau harga master saat konfirmasi pengiriman. Harga master bukan omzet diskon aktual. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
+</details>
+<section v-if="advice.growth" class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm space-y-3">
+<div class="flex justify-between items-center gap-2"><b>Simulasi anggaran</b><span class="text-xs">Berdasarkan performa</span></div>
+<div class="grid grid-cols-2 gap-2">
+<div><small>Penjualan mingguan</small><b>{{pct(advice.growth.growthPct)}}</b></div>
+<div><small>Serapan pekan ini</small><b>{{(advice.week.serapan*100).toFixed(1)}}%</b></div>
+</div>
+<p v-if="growthDirty" class="text-amber-900">Simpan perubahan untuk memperbarui simulasi.</p>
+<template v-else-if="advice.growth.options.length">
+<p>Untuk uji +{{advice.growth.options[0].percent}}% siapkan minimal {{advice.growth.options[0].stockNeeded}} pcs selama 7 hari, termasuk ukuran dan warna yang laku.</p>
+<label class="block font-semibold">Stok siap jual untuk toko ini (pcs)
+<input v-model.number="stockCheck" type="number" min="0" step="1" inputmode="numeric" class="field" placeholder="Hanya untuk simulasi" :disabled="busy"></label>
+<p v-if="stockCheck!==''&&(!Number.isSafeInteger(stockCheck)||stockCheck<0)" class="text-red-700">Masukkan jumlah pcs bulat minimal 0.</p>
+<div v-if="advice.choice" class="bg-white rounded-lg p-3 space-y-1">
+<small>Anggaran harian saat ini → usulan</small>
+<strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
+<p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
+<p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan laba {{rp(advice.choice.projectedProfit)}}.</p>
+<p>Jika batas habis, laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
+<p class="text-xs text-slate-600">Kedua simulasi memakai penjualan, pencairan dan HPP pekan terakhir. Hasil aktual bisa berbeda.</p>
+</div></template>
+<details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
+<p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs</p>
+<p v-for="o in advice.growth.blocks" :key="o.percent" class="mt-1">+{{o.percent}}% · {{o.block}}</p>
+<p class="mt-2 text-xs">Stok diperkirakan dari pcs pekan terakhir ditambah persentase kenaikan. Stok simulasi tidak mengubah inventaris.</p>
+</details>
+</section>
+</section>
+<section class="panel ad-comparison">
+        <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
+        <div v-if="data.trends?.length" class="space-y-3">
+          <div class="ad-tabs" role="group" aria-label="Periode evaluasi">
+            <button v-for="t in data.trends" :key="t.n" type="button"  :aria-pressed="trendDays===t.n" @click="trendDays=t.n">{{t.n===1?'Harian':t.n+' hari'}}</button>
+          </div>
+          <template v-if="selectedTrend">
+<table class="period-table" aria-label="Perbandingan performa iklan">
+<thead><tr><th scope="col">{{trendDays===1?'Harian':trendDays+' hari'}}</th>
+<th v-for="(w,i) in trendPair" :key="i" scope="col">{{i?'Sebelumnya':'Terpilih'}}<span>{{adPeriod(w.start,w.end)}}</span>
+<em :class="{partial:w.days!==selectedTrend.n||w.todayPartial||!w.complete}">{{w.todayPartial?'Berjalan':w.days+'/'+selectedTrend.n+' hari'}}</em></th></tr></thead>
+<tbody>
+<tr v-for="metric in adComparison" :key="metric.label" :class="{focusMetric:metric.primary}">
+<th scope="row">{{metric.label}}</th><td v-for="(cell,i) in metric.cells" :key="i" :class="{'muted-cell':cell==='—'}">{{cell}}</td>
+</tr>
+</tbody></table>
+<p class="period-note" :class="{incomplete:!selectedTrend.comparable}">{{selectedTrend.note}}</p>
+<details class="ad-more"><summary>{{selectedTrend.growth?'Perubahan dan detail periode':'Detail periode'}}</summary>
+            <p class="text-xs text-slate-500">{{periodPurpose[trendDays]}}</p>
+<p v-for="(w,i) in trendPair" :key="i">{{i?'Sebelumnya':'Terpilih'}} · {{w.days}}/{{selectedTrend.n}} hari tercatat · {{w.todayPartial?'Hari masih berjalan':w.complete?'Catatan tersedia':'Data belum lengkap'}}</p>
+<p>ROAS memakai omzet termasuk penjualan organik. Tanda — berarti data belum cukup atau pembagi nol. Laba aktual menunggu pencairan lengkap.</p>
+            <div v-if="selectedTrend.growth" class="rounded-lg border p-3 text-sm">
+              <b>Perubahan antarperiode</b><p>Penjualan pcs {{pct(selectedTrend.growth.qty)}} · Pesanan {{pct(selectedTrend.growth.orders)}}</p><p>Biaya iklan {{pct(selectedTrend.growth.spend)}} · Biaya/pcs {{pct(selectedTrend.growth.cpa)}}</p><p>Perubahan laba aktual {{rp(selectedTrend.profitGrowth)}}</p>
+            </div>
+</details>
+          </template>
+        </div>
+        <div v-else v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{count(w.orders)}} pesanan · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pesanan {{rp(w.cpo)}} · biaya/pcs {{rp(w.cpa)}}</p></div>
+</section>
+<section v-if="review" class="panel ad-checks">
+<details class="ad-more"><summary>Pemakaian anggaran <span v-if="usageWeek?.n">{{usagePercent(usageWeek.ratio)}} · 7 hari</span></summary>
 <section v-if="advice.utilization" class="rounded-xl border bg-white p-3 space-y-3 text-sm">
 <h4 class="font-semibold">Pemakaian anggaran</h4>
 <div class="grid grid-cols-3 gap-2">
@@ -122,6 +190,9 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <p class="mt-2">Serapan = total pemakaian ÷ total batas pada hari tercatat. Hari kosong dilewati. Sisa batas bukan saldo akun.</p>
 <p v-if="advice.trial" class="mt-2">Jika biaya aktual naik 10% hingga batas yang ada, biaya 7 hari menjadi {{rp(advice.trial.paid)}}. Dengan penjualan dan HPP tetap, simulasi laba {{rp(advice.trial.profit)}} atau {{rp(advice.trial.per)}}/pcs. Ini hanya simulasi.</p>
 </details></section>
+</details>
+<details class="ad-more"><summary>Kelengkapan data <span>{{review.valid14}}/14 hari</span></summary>
+<p class="text-xs text-slate-600">Sampai {{review.end}} · Hari berjalan hanya untuk pemantauan.</p>
 <div class="grid grid-cols-2 gap-2">
 <div v-for="n in [7,14]" :key="n" class="rounded-lg p-3 text-sm" :class="review['ready'+n]?'bg-emerald-50 text-emerald-900':'bg-slate-50'">
 <b>{{n===7?'Evaluasi awal':'Dua pekan'}}</b>
@@ -139,62 +210,10 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <p v-if="!i||review.ready14">{{week.qty}} pcs · Iklan/pcs {{rp(week.cpa)}} · Laba {{week.actualComplete?rp(week.profit):'belum lengkap'}} · Laba/pcs {{rp(week.per)}}</p>
 </div>
 <p class="text-xs text-slate-500">Termasuk penjualan organik. Perbedaan hasil bisa dipengaruhi stok dan promo.</p>
-</div></div>
-<p class="text-sm font-semibold text-slate-700">Fase otomatis: {{data.analysis.phase}}</p><p v-if="data.analysis.phaseReason" class="text-xs text-slate-500">{{data.analysis.phaseReason}}</p><section v-if="advice.growth" class="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm space-y-3">
-<div class="flex justify-between items-center gap-2"><b>Simulasi anggaran</b><span class="text-xs">Berdasarkan performa</span></div>
-<div class="grid grid-cols-2 gap-2">
-<div><small>Penjualan mingguan</small><b>{{pct(advice.growth.growthPct)}}</b></div>
-<div><small>Serapan pekan ini</small><b>{{(advice.week.serapan*100).toFixed(1)}}%</b></div>
-</div>
-<p v-if="growthDirty" class="text-amber-900">Simpan perubahan untuk memperbarui simulasi.</p>
-<template v-else-if="advice.growth.options.length">
-<p>Untuk uji +{{advice.growth.options[0].percent}}% siapkan minimal {{advice.growth.options[0].stockNeeded}} pcs selama 7 hari, termasuk ukuran dan warna yang laku.</p>
-<label class="block font-semibold">Stok siap jual untuk toko ini (pcs)
-<input v-model.number="stockCheck" type="number" min="0" step="1" inputmode="numeric" class="field" placeholder="Hanya untuk simulasi" :disabled="busy"></label>
-<p v-if="stockCheck!==''&&(!Number.isSafeInteger(stockCheck)||stockCheck<0)" class="text-red-700">Masukkan jumlah pcs bulat minimal 0.</p>
-<div v-if="advice.choice" class="bg-white rounded-lg p-3 space-y-1">
-<small>Anggaran harian saat ini → usulan</small>
-<strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
-<p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
-<p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan laba {{rp(advice.choice.projectedProfit)}}.</p>
-<p>Jika batas habis, laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
-<p class="text-xs text-slate-600">Kedua simulasi memakai penjualan, pencairan dan HPP pekan terakhir. Hasil aktual bisa berbeda.</p>
-</div></template>
-<details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
-<p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs</p>
-<p v-for="o in advice.growth.blocks" :key="o.percent" class="mt-1">+{{o.percent}}% · {{o.block}}</p>
-<p class="mt-2 text-xs">Stok diperkirakan dari pcs pekan terakhir ditambah persentase kenaikan. Stok simulasi tidak mengubah inventaris.</p>
-</details>
+</div></details>
 </section>
-<strong class="text-indigo-700">{{advice.action}}</strong><p>{{advice.reason}}</p>
-        <dl class="grid grid-cols-2 gap-3"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran sebelum tambahan</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div><div><dt>ROAS aktual · 7 hari</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
-        <p class="text-xs text-slate-600">ROAS aktual = omzet produk terkirim ÷ biaya iklan terpakai. Termasuk penjualan organik. Tanda — muncul jika data belum lengkap atau biaya iklan nol.</p>
-        <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
-        <h4 class="font-semibold">Perbandingan performa<button type="button" class="help-btn" aria-label="Bantuan periode evaluasi" @click.stop.prevent="openHelp('periods')">?</button></h4>
-        <div v-if="data.trends?.length" class="space-y-3">
-          <div class="flex flex-wrap gap-2" role="group" aria-label="Periode evaluasi">
-            <button v-for="t in data.trends" :key="t.n" type="button" class="rounded-lg border px-3 py-2 text-sm font-semibold" :class="trendDays===t.n?'bg-indigo-600 text-white border-indigo-600':'bg-white text-slate-700 border-slate-200'" :aria-pressed="trendDays===t.n" @click="trendDays=t.n">{{t.n===1?'Harian':t.n+' hari'}}</button>
-          </div>
-          <template v-if="selectedTrend">
-            <p class="text-xs text-slate-500">{{periodPurpose[trendDays]}}</p>
-            <div v-for="(w,i) in [selectedTrend.current,selectedTrend.previous]" :key="i" class="rounded-lg bg-slate-50 p-3">
-              <b>{{i===0?'Periode terpilih':'Periode sebelumnya'}}</b>
-              <p class="text-xs text-slate-500">{{w.start}} — {{w.end}}</p>
-              <p>{{w.days}}/{{w.n}} hari tercatat · {{count(w.orders)}} pesanan · {{count(w.qty)}} pcs</p>
-              <p>Omzet {{rp(w.omzet)}} · Iklan {{rp(w.spend)}}</p><p class="font-semibold text-indigo-700">ROAS aktual {{actualRoas(w,selectedTrend.n)}}</p>
-              <p>Biaya/pesanan {{rp(w.cpo)}} · Biaya/pcs {{rp(w.cpa)}}</p>
-              <p>Laba aktual {{rp(w.profit)}}</p>
-              <p class="text-xs mt-1">{{w.todayPartial?'Hari masih berjalan':w.complete?'Catatan tersedia':'Data belum lengkap'}}</p>
-            </div>
-            <div v-if="selectedTrend.growth" class="rounded-lg border p-3 text-sm">
-              <b>Perubahan antarperiode</b><p>Penjualan pcs {{pct(selectedTrend.growth.qty)}} · Pesanan {{pct(selectedTrend.growth.orders)}}</p><p>Biaya iklan {{pct(selectedTrend.growth.spend)}} · Biaya/pcs {{pct(selectedTrend.growth.cpa)}}</p><p>Perubahan laba aktual {{rp(selectedTrend.profitGrowth)}}</p>
-            </div>
-            <p class="text-sm">{{selectedTrend.note}}</p>
-          </template>
-        </div>
-        <div v-else v-for="(w,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg bg-slate-50 p-3"><b>{{i===0?'7 hari terakhir':'7 hari sebelumnya'}}</b><p>{{w.days}}/7 hari tercatat · {{count(w.orders)}} pesanan · {{w.qty}} pcs · iklan {{rp(w.spend)}}</p><p>Omzet {{rp(w.omzet)}} · biaya/pesanan {{rp(w.cpo)}} · biaya/pcs {{rp(w.cpa)}}</p></div>
-      </div>
-    </div>
+</aside>
+</div>
     <div class="panel space-y-3">
       <h3 class="font-bold text-lg">Laba aktual per model<button type="button" class="help-btn" aria-label="Bantuan Laba aktual per model" @click.stop.prevent="openHelp('actual')">?</button></h3>
       <p class="text-sm text-slate-500">Periode berdasarkan tanggal pesanan, bukan tanggal dana cair. Hanya periode 7 hari dengan catatan iklan dan rincian penghasilan lengkap yang dibandingkan; belum termasuk operasional umum. Pesanan yang belum tercatat di OS tidak ikut.</p>
@@ -300,7 +319,19 @@ function actualRoas(row,days=1){
  if(row.days!=null?row.days!==days:!row.logged)return '—';
  return (row.omzet/row.spend).toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2})+'×';
 }
+function adPeriod(start,end){
+ if(!start||!end)return '—';
+ const fmt=d=>new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(d+'T00:00:00Z'));
+ if(start===end)return fmt(start);
+ return (start.slice(0,7)===end.slice(0,7)?Number(start.slice(-2)):fmt(start))+'–'+fmt(end);
+}
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
+const trendPair=computed(()=>selectedTrend.value?[selectedTrend.value.current,selectedTrend.value.previous]:[]);
+const adComparison=computed(()=>[
+ ['ROAS aktual',w=>actualRoas(w,selectedTrend.value.n)],['Omzet',w=>rp(w.omzet)],['Biaya iklan',w=>rp(w.spend)],
+ ['Pesanan',w=>count(w.orders)],['Terjual',w=>count(w.qty)+' pcs'],['Iklan / pcs',w=>rp(w.cpa)],
+ ['Iklan / pesanan',w=>rp(w.cpo)],['Laba aktual',w=>rp(w.profit)]
+].map(([label,format],i)=>({label,primary:i===0,cells:trendPair.value.map(format)})));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
 const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model, laba aktual = dana dilepas − HPP − biaya iklan harian. Tidak perlu centang apa pun saat konfirmasi pesanan. Pesanan campuran yang belum dapat dialokasikan per model tetap ditandai belum lengkap. Rumus memakai dana sebelum potongan iklan/top-up; periksa rincian jika dana sudah dipotong. Catatan penghasilan lama tetap dibaca bila tersedia. Pencatatan biaya ke Keuangan hanya dilakukan melalui tombol Catat pengeluaran."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
@@ -512,4 +543,49 @@ async function save(){
 .ads-history td::before{content:attr(data-title);display:block;font-weight:600;font-size:12px;color:#475569;margin-bottom:3px}
 }
 @container (max-width:520px){.ads-history tr{grid-template-columns:repeat(2,minmax(0,1fr))}.ads-history td:last-child{grid-column:1/-1}}
+
+.ad-workspace{container-type:inline-size;color:#17243b;font-variant-numeric:tabular-nums}
+.ad-heading,.ad-title,.week-label{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.ad-heading h2{font-size:24px;font-weight:750;letter-spacing:-.03em}
+.ad-heading p,.week-label span,.ad-kpis dt{font-size:13px;color:#57677d}
+.ad-heading>span,.phase{padding:5px 11px;border-radius:20px;background:#eef2ff;color:#4338ca;font-size:12px;font-weight:600}
+.ad-columns{display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr);align-items:start;gap:18px}
+.ad-insights{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ad-workspace .panel,.ad-filter{border-radius:16px;box-shadow:0 2px 5px #17243b05}
+.ad-metrics .panel strong{margin:5px 0;color:#142039}
+.ad-insights>.panel{padding:20px;font-size:14px;line-height:1.55}
+.ad-summary> *+*,.ad-comparison> *+*{margin-top:14px}
+.ad-tip{background:linear-gradient(110deg,#eef2ff,#f6f8ff);padding:16px;border-radius:12px}
+.tip-label{display:flex;gap:6px;align-items:center;font-weight:600;font-size:12px;color:#483ac3}
+.ad-tip h4,.ad-comparison>h4{font-size:18px;font-weight:700;letter-spacing:-.02em;color:#192440}
+.ad-tip h4{margin:6px 0}
+.ad-tip p{color:#40516a}
+.ad-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.ad-kpis dd{font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.ad-more{border-top:1px solid #e6ebf2;padding-top:13px;font-size:13px}
+.ad-more>summary{cursor:pointer;font-weight:600;color:#4244ae}
+.ad-more>summary span{float:right;color:#475569}
+.ad-more>*+*{margin-top:10px}
+.ad-checks .ad-more:first-child{border:0;padding:0 0 14px}
+.ad-tabs{display:grid;grid-template-columns:repeat(5,1fr);background:#f1f4f9;border-radius:11px;padding:4px}
+.ad-tabs button{border-radius:8px;padding:8px 0;font-weight:600;color:#475569;font-size:13px}
+.ad-tabs button:hover{background:#e2e8f0}
+.ad-tabs button[aria-pressed=true]{background:#4941cc;color:white;box-shadow:0 2px 4px #312e8126}
+.ad-comparison{container-type:inline-size}
+.period-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}
+.period-table :is(th,td){padding:10px 6px;text-align:right;border-bottom:1px solid #e8edf4;white-space:normal;overflow-wrap:anywhere;color:#475569;background:white}
+.period-table th:first-child{width:30%;text-align:left;font-weight:500}
+.period-table thead th{vertical-align:top;font-size:13px}
+.period-table thead span{display:block;font-size:12px;font-weight:400;margin:3px 0}
+.period-table em{display:inline-block;font-style:normal;color:#04745d;background:#e5f8f1;border-radius:10px;padding:1px 8px;font-size:11px}
+.period-table em.partial{background:#fff2d6;color:#8f4b0e}
+.period-table tr>:nth-child(2){color:#192440;font-weight:650}
+.period-table .focusMetric>*{background:#f1f3ff;color:#3931ae;font-weight:700}
+.period-table .focusMetric td:nth-child(2){font-size:17px;color:#4035bf}
+.period-table tr .muted-cell{color:#748299}
+.period-note{padding:11px 13px;border-radius:10px;background:#f5f7fa;font-size:13px}
+.period-note.incomplete{background:#fff7e7;color:#824510}
+@container (max-width:880px){.ad-columns{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:490px){.ad-insights>.panel,.ad-metrics .panel{padding:12px}.ad-metrics .panel strong{font-size:16px}.ad-kpis{grid-template-columns:repeat(auto-fit,minmax(88px,1fr))}.ad-kpis dd{font-size:15px}.ad-kpis dt{font-size:12px}}
+@container (max-width:395px){.period-table,.period-table thead th,.ad-tabs button{font-size:12px}.period-table :is(th,td){padding:9px 2px}.period-table thead span{font-size:11px}}
 </style>
