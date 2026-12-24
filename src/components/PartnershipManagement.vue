@@ -171,22 +171,31 @@
 </div>
 <p class="text-xs">Kas bebas diisi setelah menyisihkan modal kerja dan cadangan. Cadangan menahan sebagian laba hingga perhitungan berikutnya. Kerugian awal hanya digunakan saat pertama memakai metode ini.</p>
 <div v-if="legacyGroups.length" class="space-y-3">
-<strong>Saldo iklan dari transaksi lama</strong>
-<p class="text-xs">Isi saldo yang benar-benar masuk per transaksi sesuai bukti top-up. Isi 0 untuk biaya tanpa isi saldo. Gunakan angka yang sama hanya jika semua bukti dalam kelompok cocok. Rincian tersimpan bersama pembayaran.</p>
-<div v-for="g in legacyGroups" :key="g.key" class="rounded-lg border p-3 space-y-2">
-<strong>{{g.category}} · {{currency(g.total)}} × {{g.entries.length}} transaksi</strong>
-<p class="text-xs">Admin dari catatan {{currency(g.admin)}} per transaksi</p>
-<label class="block">Saldo masuk per transaksi (Rp)
-<input type="number" min="0" :max="g.total-g.admin" v-model.number="groupValues[g.key]" placeholder="Cek bukti top-up" class="w-full rounded-lg border p-2"></label>
-<p v-if="Number.isSafeInteger(groupValues[g.key])" class="text-xs">{{groupValues[g.key]>=0&&groupValues[g.key]<=g.total-g.admin?'Pajak dan biaya lain per transaksi '+currency(g.total-g.admin-groupValues[g.key]):'Periksa kembali nominal saldo.'}}</p>
-<details><summary class="cursor-pointer text-indigo-700">Lihat tanggal atau ubah satu transaksi</summary>
+<div class="flex justify-between items-center gap-2"><strong>Periksa isi saldo iklan</strong><span class="text-xs text-slate-600">{{topupSummary.count}} transaksi</span></div>
+<p class="text-xs text-slate-600">Cocokkan saldo masuk dengan bukti top-up. Angka perkiraan bisa diubah. Isi 0 jika seluruh pembayaran berupa biaya.</p>
+<div v-for="g in legacyGroups" :key="g.key" class="rounded-xl border bg-white p-4 space-y-2">
+<div class="flex flex-wrap items-center justify-between gap-2">
+<strong class="capitalize">{{g.category}}</strong><span class="text-xs">{{currency(g.total)}} × {{g.entries.length}} transaksi</span></div>
+<label class="block text-xs font-medium">Saldo masuk per transaksi (Rp)
+<input type="number" min="0" :max="g.total-g.admin" v-model.number="groupValues[g.key]" @input="editCredit" placeholder="Isi sesuai bukti" class="mt-1 w-full rounded-lg border p-2 text-base font-semibold"></label>
+<p v-if="!topupConfirmed && suggestedCredit(g)===groupValues[g.key] && groupValues[g.key]!==''" class="text-xs text-amber-800">Perkiraan {{currency(groupValues[g.key])}} per transaksi. Cek sebelum konfirmasi.</p>
+<p v-if="Number.isSafeInteger(groupValues[g.key]) && groupValues[g.key]>=0 && groupValues[g.key]<=g.total-g.admin" class="text-xs text-slate-600">Admin {{currency(g.admin)}} · Pajak dan biaya lain {{currency(g.total-g.admin-groupValues[g.key])}} per transaksi sebelum koreksi</p>
+<details><summary class="cursor-pointer text-indigo-700 text-xs">Lihat tanggal atau koreksi satu transaksi</summary>
 <label v-for="e in g.entries" :key="e.id" class="block text-xs my-2">{{reportDate(e.tanggal)}} · {{e.catatan}}
-<input type="number" min="0" :max="g.total-g.admin" v-model.number="overrides[e.id]" :placeholder="String(groupValues[g.key]??'Ikuti kelompok')" class="block rounded border p-2"></label></details>
-</div></div>
-
-
-
-
+<input type="number" min="0" :max="g.total-g.admin" v-model.number="overrides[e.id]" @input="editCredit" :placeholder="String(groupValues[g.key]??'Ikuti kelompok')" class="block w-full rounded border p-2"></label></details>
+<p v-if="g.entries.some(e=>Number.isSafeInteger(overrides[e.id]))" class="text-xs text-indigo-700">Ada koreksi per tanggal. Total di bawah sudah mengikuti koreksi.</p>
+</div>
+<div v-if="topupSummary.valid" class="rounded-xl bg-indigo-50 p-4 space-y-2 text-sm text-indigo-950">
+<div class="flex justify-between"><span>Total dibayar</span><strong>{{currency(topupSummary.paid)}}</strong></div>
+<div class="flex justify-between"><span>Saldo masuk</span><strong>{{currency(topupSummary.credit)}}</strong></div>
+<div class="flex justify-between"><span>Admin</span><span>{{currency(topupSummary.admin)}}</span></div>
+<div class="flex justify-between"><span>Pajak dan biaya lain</span><span>{{currency(topupSummary.paid-topupSummary.credit-topupSummary.admin)}}</span></div>
+<p class="text-xs">Saldo masuk adalah isi ulang. Biaya iklan terpakai dihitung terpisah agar tidak dihitung dua kali.</p>
+</div>
+<p v-else class="text-xs text-red-700">Lengkapi saldo dalam rupiah bulat dari 0 sampai total dibayar dikurangi admin. Periksa juga koreksi per tanggal.</p>
+<button type="button" v-if="!topupConfirmed" :disabled="!topupSummary.valid || loading || saving || verifying" @click="confirmCredits" class="w-full rounded-lg bg-indigo-700 py-2 font-semibold text-white disabled:bg-slate-400">Konfirmasi semua saldo</button>
+<p v-if="topupNotice" role="status" class="text-xs font-semibold text-emerald-800">{{topupNotice}} Lanjut ke validasi data keuangan.</p>
+</div>
 </section>
                         <button type="button" @click="validatePeriod" :disabled="verifying || saving || loading || !periodStart || !periodEnd || periodStart > periodEnd || periodEnd >= today" class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300">{{ verifying ? 'Memeriksa server…' : 'Validasi data keuangan' }}</button>
                         <p v-if="periodEnd >= today" class="text-xs text-amber-800">Pilih periode yang telah berakhir (maksimal kemarin).</p>
@@ -352,7 +361,61 @@ const legacyGroups=computed(()=>{
  }
  return [...groups.values()];
 });
-const allocationInput=()=>({...audit.value,splits:legacyGroups.value.flatMap(g=>g.entries.map(e=>({id:e.id,principal:overrides.value[e.id]===''?groupValues.value[g.key]:overrides.value[e.id]??groupValues.value[g.key]})))});
+const topupConfirmed=ref(false),topupNotice=ref('');
+function suggestedCredit(g){
+ const channel=String(g.category).toLowerCase().replace(/\s+/g,' ').trim();
+ if(channel==='iklan shopee' && g.admin===1000){
+  if(g.total===224000)return 200000;
+  if(g.total===113000)return 100000;
+ }
+ if(channel==='iklan tiktok' && g.total===223500 && g.admin===1500)return 200000;
+ return '';
+}
+function creditKey(g,e){
+ return JSON.stringify([g.key,e.id,reportDate(e.tanggal),e.catatan||'']);
+}
+function storageKey(){return 'fashion-os:topups:v1:'+props.userId;}
+function topupRows(){
+ return legacyGroups.value.flatMap(g=>g.entries.map(e=>{
+  const custom=overrides.value[e.id];
+  const principal=custom===''||custom==null?groupValues.value[g.key]:custom;
+  const valid=Number.isSafeInteger(principal)&&principal>=0&&Number.isSafeInteger(g.total)&&g.total>=g.admin+principal;
+  return {id:e.id,principal,valid,total:g.total,admin:g.admin,key:creditKey(g,e)};
+ }));
+}
+const topupSummary=computed(()=>{
+ const rows=topupRows();
+ return {count:rows.length,valid:rows.every(r=>r.valid),paid:rows.reduce((a,r)=>a+r.total,0),credit:rows.reduce((a,r)=>a+(r.valid?r.principal:0),0),admin:rows.reduce((a,r)=>a+r.admin,0)};
+});
+function restoreCredits(){
+ let saved={};
+ try{saved=JSON.parse(localStorage.getItem(storageKey()))||{};}catch{saved={};}
+ const values={},changes={};
+ let complete=true;
+ for(const g of legacyGroups.value){
+  const amounts=g.entries.map(e=>saved[creditKey(g,e)]);
+  if(!amounts.every(Number.isSafeInteger))complete=false;
+  values[g.key]=amounts.every(n=>Number.isSafeInteger(n)&&n===amounts[0])?amounts[0]:suggestedCredit(g);
+  g.entries.forEach((e,i)=>{if(Number.isSafeInteger(amounts[i])&&amounts[i]!==values[g.key])changes[e.id]=amounts[i];});
+ }
+ groupValues.value=values;overrides.value=changes;
+ topupConfirmed.value=complete&&topupSummary.value.valid;
+ topupNotice.value=complete?'Terkonfirmasi di browser ini.':'';
+}
+function editCredit(){
+ topupConfirmed.value=false;topupNotice.value='';
+}
+function confirmCredits(){
+ if(!props.userId||!topupSummary.value.valid)return;
+ topupConfirmed.value=true;
+ try{
+  const saved=JSON.parse(localStorage.getItem(storageKey()))||{};
+  for(const row of topupRows())saved[row.key]=row.principal;
+  localStorage.setItem(storageKey(),JSON.stringify(saved));
+  topupNotice.value='Terkonfirmasi dan tersimpan di browser ini.';
+ }catch{topupNotice.value='Terkonfirmasi untuk sesi ini. Browser tidak dapat menyimpan pilihan.';}
+}
+const allocationInput=()=>({...audit.value,splits:topupRows().map(({id,principal})=>({id,principal}))});
 const summaryRows=computed(()=>{
  const v=verification.value,a=v?.allocation?.snapshot;
  if(!a||!v.ok||v.differences.length)return [];
@@ -360,7 +423,8 @@ const summaryRows=computed(()=>{
  return [['Iklan pesanan cair',s.paid],['Iklan tertunda akhir',s.pending],['Iklan retur, batal dan hilang',s.loss],['Iklan tanpa penjualan',s.empty],['Pajak, admin dan biaya iklan lain',a.manualFees??0],['Operasional setelah alokasi',a.operatingCosts],['Laba atau rugi setelah operasional',a.periodProfit],['Dasar bagi hasil',v.allocation.basis],...v.beneficiaries.filter(b=>[reportPartnerId.value,'owner'].includes(b.id)).map(b=>[b.name+' · '+b.percent+'%',b.due])];
 });
 watch([audit,groupValues,overrides],clearVerification,{deep:true});
-watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={actual:'',cash:'',reserve:'',openingLoss:''};groupValues.value={};overrides.value={}});
+watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={actual:'',cash:'',reserve:'',openingLoss:''};});
+watch(()=>JSON.stringify([props.userId,periodStart.value,periodEnd.value,legacyGroups.value.flatMap(g=>g.entries.map(e=>creditKey(g,e)))]),restoreCredits,{immediate:true});
 const alloc=computed(()=>verification.value?.allocation?.snapshot);
 const bucketNames={previousCharged:'Periode lalu',pending:'Menunggu',paid:'Cair',loss:'Retur, batal atau hilang'};
 const allocationLines=computed(()=>{
@@ -710,6 +774,9 @@ async function addCapital() {
     finally { saving.value = false; }
 }
 async function validatePeriod(){
+    if(legacyGroups.value.length && (!topupConfirmed.value||!topupSummary.value.valid)){
+        clearVerification();verificationError.value='Periksa saldo iklan lalu klik Konfirmasi semua saldo.';return;
+    }
     const uid=props.userId,start=periodStart.value,end=periodEnd.value,g=++verificationGeneration;
     verification.value=null;attested.value=false;verificationError.value='';verifying.value=true;
     try{
