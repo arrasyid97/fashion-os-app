@@ -5,7 +5,9 @@ const fmt = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numer
 function dayKey(v) {
     if (!v) return '';
     if (v?.toDate) v=v.toDate();
-    if (v?.seconds !== undefined) v=new Date(v.seconds*1000);
+    if (v?.seconds !== undefined || v?._seconds !== undefined) v=new Date((v.seconds??v._seconds)*1000);
+    if(typeof v==='number' && v>1e12)v=new Date(v);
+    if(typeof v==='string')v=v.trim().replace(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?=$|[ T])/,'$3-$2-$1');
     if (typeof v === 'number' || /^\d{5}(\.\d+)?$/.test(text(v))) {
         const n=Number(v); if(n<30000||n>80000)return '';
         v=new Date(Date.UTC(1899,11,30)+Math.floor(n)*86400000);
@@ -37,7 +39,7 @@ function settings(input={}) {
     return s;
 }
 const statusKey=v=>norm(v).replace(/[^a-z0-9]/g,'');
-const returned=t=>t.returnCompleted===true||statusKey(t.orderOutcome)==='returned'||[t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(statusKey(v)));
+const returned=t=>t.returnCompleted===true||statusKey(t.orderOutcome)==='returned'||[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['retur','returpengembalian','dikembalikan','pengembalian','dibatalkan','batal','cancelled','canceled','returned','baranghilang','hilang','lost'].includes(statusKey(v)));
 const inactive=t=>t.deleted===true||t.isDeleted===true||['deleted','dihapus','void','nonaktif'].includes(statusKey(t.status));
 const confirmed=t=>t.konfirmasiSuksesCairManual===true||['sudahcair','id_sukses_terkonfirmasi','idsuksesterkonfirmasi','cocok'].includes(statusKey(t.statusDataMarketplace))||statusKey(t.statusPencairan)==='sudahcair';
 const same=(a,b)=>a&&b&&(a.rapidBoost||'unknown')===(b.rapidBoost||'unknown')&&a.base===b.base&&a.cap===b.cap&&a.roas===b.roas&&(a.mode||'target')===(b.mode||'target');
@@ -223,11 +225,24 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     if(a.omzet-a.hpp-a.spend < -base.lossLimit)
         return hold('Periksa risiko rugi','Omzet tujuh hari belum menutup HPP dan iklan. Periksa kelengkapan pesanan.');
     if(launch&&launchSpend>=launchBudget)return hold('Periksa batas tes','Biaya tes produk sudah mencapai batas. Periksa hasil sebelum menambah pengeluaran.');
+    // Use shipment-confirmed orders for operational advice. Never project a payout.
+    if(!a.actualComplete || (ready14&&!b.actualComplete)){
+        const note=' Saran sementara dari pesanan terkirim. Laba aktual mengikuti pencairan.';
+        if(u.over||prior.over)return hold('Periksa batas harian','Pemakaian melewati batas harian.'+note);
+        if(!a.spend||!a.qty)return hold('Periksa iklan dan pesanan','Cek biaya iklan dan pesanan terkirim sebelum menambah anggaran.'+note);
+        const metrics=a.qty+' pcs, biaya iklan Rp'+Math.round(a.cpa).toLocaleString('id-ID')+'/pcs. ';
+        if(!ready14||!same(previousSet,base)||!b.spend||a.qty<5||b.qty<5||a.positiveDays<3||b.positiveDays<3)
+            return hold('Pantau biaya per pcs',metrics+'Pertahankan setelan sampai dua pekan sebanding.'+note);
+        if(a.cpa>b.cpa*1.2&&a.qty<=b.qty&&a.spend>=b.spend*.9){
+            if(reduceBudget())return hold('Uji turunkan anggaran',metrics+'Biaya per pcs naik lebih dari 20% tanpa pertumbuhan penjualan. Periksa stok dan keterlambatan pengiriman sebelum mengubah anggaran.'+note);
+        }
+        if(a.qty>b.qty*1.05&&a.cpa<=b.cpa*1.1)
+            return hold('Pertahankan anggaran',metrics+'Penjualan naik dan biaya per pcs terkendali. Cek stok sebelum menaikkan anggaran.'+note);
+        return hold('Pertahankan setelan',metrics+'Bandingkan konversi dan biaya per pcs dengan pekan lalu.'+note);
+    }
     if(!ready14)return hold('Evaluasi awal · 7 hari',
         (a.actualComplete&&a.per!==null?(a.per>=base.target?'Laba per pcs mencapai target. ':'Laba per pcs di bawah target. '):'Cek pencairan dan pesanan. ')+
         'Pertahankan setelan sampai ada dua pekan lengkap untuk dibandingkan.');
-    if(!a.actualComplete||!b.actualComplete)
-        return hold('Tunggu pencairan','Lengkapi laba aktual kedua pekan sebelum mengubah anggaran, target atau akselerasi.');
     if(u.over||prior.over)return hold('Periksa batas harian','Ada pemakaian di atas batas selama 14 hari. Periksa laporan sebelum mengubah setelan.');
     if(!a.spend||!b.spend)return hold('Periksa pemakaian','Perlu pemakaian iklan di kedua pekan untuk membandingkan hasil.');
     if(platform==='shopee'){
@@ -347,10 +362,10 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
     const allReports=new Map();
     reportRows.forEach(r=>{const k=String(r.orderId).toUpperCase();if(!allReports.has(k))allReports.set(k,[]);allReports.get(k).push(r);});
     const grouped=new Map();
-    transactions.forEach(t=>{if(inactive(t)||String(t.channelId||'')!==ctx.channel.id||!text(t.marketplaceOrderId))return;
+    transactions.forEach(t=>{if(inactive(t)||t.stockDeductionApplied===false||String(t.channelId||'')!==ctx.channel.id||!text(t.marketplaceOrderId))return;
         const key=text(t.marketplaceOrderId).toUpperCase();if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(t);
     });
-    const daily=new Map();let cumulative=0,unmatched=0,mixed=0,autoCount=0,payoutMismatch=0;let marginNet=0,marginHpp=0,marginQty=0;
+    const shippedDates=new Map();const daily=new Map();let cumulative=0,unmatched=0,mixed=0,autoCount=0,payoutMismatch=0;let marginNet=0,marginHpp=0,marginQty=0;
     const getDay=d=>{if(!daily.has(d))daily.set(d,{date:d,qty:0,orderCount:0,hpp:0,settledQty:0,pendingQty:0,actualNet:0,actualCount:0,activeCount:0,omzet:0,missingPriceQty:0,proxyQty:0,unresolved:false,duplicate:false});return daily.get(d);};
     for(const [key,txs] of grouped){
         const t=txs[0],items=t.items||[],rs=allReports.get(key)||[];
@@ -359,20 +374,24 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         if(!selectedAny)continue;
         const dateFromReport=rs.length&&rs.every(r=>r.date===rs[0].date)?rs[0].date:'';
         const actualDate=dayKey(t.tanggalPesanan)||dateFromReport;
-        const d=actualDate||dayKey(t.tanggalTerkirim||t.tanggal);if(!d||d>date)continue;
+        const shipped=dayKey(t.tanggalTerkirim)||dayKey(t.tanggal);const d=actualDate||shipped;if(!d||d>date)continue;
         const day=getDay(d);
         if(txs.length!==1){day.duplicate=true;day.unresolved=true;continue;}
         const qty=selected.reduce((n,i)=>n+(Number(i.qty)||0),0),hpp=selected.reduce((n,i)=>n+(Number(i.hpp)||0)*(Number(i.qty)||0),0);
         if(!qty){day.unresolved=true;continue;}
         // Count distinct, confirmed non-returned orders per model, even if HPP is incomplete.
-        if(!returned(t))day.orderCount++;
-        if(selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0)){day.unresolved=true;continue;}
+        if(!returned(t)){
+            day.orderCount++;
+            if(shipped===date)shippedDates.set(d,(shippedDates.get(d)||0)+qty);
+        }
+        const missingCost=selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0);
         const isMixed=items.some(i=>modelOf(i,ctx)!==model);
         if(returned(t)){day.unresolved=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
-        cumulative+=qty;day.qty+=qty;day.hpp+=hpp;day.activeCount++;
+        cumulative+=qty;day.qty+=qty;if(missingCost){day.missingCost=true;day.unresolved=true;}else day.hpp+=hpp;day.activeCount++;
         for(const i of selected){if(Number.isSafeInteger(i.omzetProduk)&&i.omzetProduk>=0)day.omzet+=i.omzetProduk;else day.missingPriceQty+=Number(i.qty)||0;}
-        if(!actualDate)day.proxyQty+=qty;
+        if(!actualDate)day.shipDateQty=(day.shipDateQty||0)+qty;
         if(rs.length||confirmed(t))day.settledQty+=qty;else day.pendingQty+=qty;
+        if(missingCost)continue;
         let net=null;
         const orderPayout=confirmed(t)&&Number.isSafeInteger(t.totalDanaDilepasRincian)&&t.totalDanaDilepasRincian>=0;
         if(orderPayout)autoCount++;
@@ -424,6 +443,6 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         posted.set(dayKey(r.adsDate||r.tanggal),Number(r.jumlah??r.amount));
     }
     for(const row of history)if(row.logged&&posted.has(row.date)){row.expensePosted=true;row.expenseAmount=posted.get(row.date);}
-    return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
+    return {shippedDates:Array.from(shippedDates,([date,qty])=>({date,qty})),current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
 }
 module.exports={selectGrowth,adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};
