@@ -49,8 +49,17 @@ function reportIncome(t){return reportAmount(t.totalDanaDilepasRincian)??reportA
 
 function reportChannel(t){return String(t.channelId||t.channel||'').trim().toLowerCase();}
 
+function releaseRows(records){
+ return records.flatMap(r=>{
+  if(!r.isMarketplaceIncomeReport||!Array.isArray(r.releaseBreakdown)||!r.releaseBreakdown.length)return [r];
+  return r.releaseBreakdown.map(({date,amount})=>({...r,bookingStart:reportDate(r.periodeMulai),bookingEnd:reportDate(r.periodeSelesai),periodeMulai:date,periodeSelesai:date,tanggal:date,jumlah:amount,amount,nominal:amount}));
+ });
+}
 function reportIncomeCoverage(t,record){
  if(reportChannel(t)!==reportChannel(record)||!reportChannel(t))return false;
+ if(record.bookingStart){
+  if(reportDate(t.periodePencairanMulai)!==record.bookingStart||reportDate(t.periodePencairanSelesai)!==record.bookingEnd)return false;
+ }else if(t.separateReleaseDate)return false;
  const day=reportDate(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt);
  const start=reportDate(record.periodeMulai),end=reportDate(record.periodeSelesai||record.tanggal);
  return !!day&&!!end&&(start?day>=start&&day<=end:day.slice(0,7)===end.slice(0,7));
@@ -66,7 +75,7 @@ function reportExpenseType(record, categoryType) {
 function reportFinancePeriod(transactions, records, start, end, categoryType) {
  const inPeriod=value=>{const d=reportDate(value);return !!d&&d>=start&&d<=end;};
  const active=(records||[]).filter(reportIsActive);
- const payouts=active.filter(r=>r.isMarketplaceIncomeReport===true&&inPeriod(r.periodeSelesai||r.tanggal));
+ const payouts=releaseRows(active).filter(r=>r.isMarketplaceIncomeReport===true&&inPeriod(r.periodeSelesai||r.tanggal));
  const settled=(transactions||[]).filter(t=>reportOrderState(t)==='settled'&&inPeriod(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt));
  const sum=(rows,fn)=>rows.reduce((total,row)=>total+(fn(row)??0),0);
  const value=r=>reportAmount(r.jumlah??r.amount??r.nominal);
@@ -92,4 +101,4 @@ function reportDistributionOverlap(records,start,end){
  });
 }
 
-module.exports={statusKey,reportOrderState,reportDate,reportAmount,reportQty,reportHpp,reportGross,reportTransactions,reportIsActive,reportIsAdsExpense,reportIncome,reportChannel,reportIncomeCoverage,reportExpenseType,reportFinancePeriod,reportDistributionOverlap};
+module.exports={releaseRows,statusKey,reportOrderState,reportDate,reportAmount,reportQty,reportHpp,reportGross,reportTransactions,reportIsActive,reportIsAdsExpense,reportIncome,reportChannel,reportIncomeCoverage,reportExpenseType,reportFinancePeriod,reportDistributionOverlap};
