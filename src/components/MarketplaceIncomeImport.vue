@@ -32,7 +32,12 @@
 <label v-if="settlementData.undated" class="block rounded-lg border border-indigo-200 bg-indigo-50 p-3 font-semibold">Tanggal dana dilepas untuk {{settlementData.undated}} pesanan tanpa tanggal
 <input type="date" v-model="sharedDay" :min="payoutPeriodStart" :max="payoutPeriodEnd" :disabled="settlementBusy" class="mt-2 block rounded-lg border p-2">
 <span class="mt-1 block text-xs font-normal">Pilih satu tanggal jika dana cair bersamaan. Jika berbeda, tambahkan tanggal pada tiap baris.</span></label>
-<p v-if="!datesReady" class="text-amber-800">Pilih tanggal dana dilepas dalam periode pencairan di atas.</p>
+<label v-if="settlementData.outside" class="block rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
+<input type="checkbox" v-model="shiftToDay" :disabled="settlementBusy" class="mr-2">
+<strong>Gunakan tanggal {{payoutPeriodStart.split('-').reverse().join('/')}} untuk {{settlementData.outside}} pesanan bertanggal lebih awal</strong>
+<span class="block mt-1">Tanggal asal di tabel Google Sheets {{settlementData.originalDates}}. Centang hanya jika tanggal baru benar untuk pencatatan dana dilepas. Perubahan ini memengaruhi laporan laba. Pesanan yang sudah cair di periode lain tidak dipindahkan.</span>
+</label>
+<p v-if="!datesReady&&(!settlementData.outside||shiftToDay)" class="text-amber-800">Pilih tanggal dana dilepas dalam periode pencairan di atas.</p>
 </div>
 <label class="block text-sm font-semibold">Total resmi dana dilepas dari ringkasan marketplace<input v-model.number="officialTotal" type="number" min="0" step="1" :disabled="settlementBusy" class="mt-1 w-full rounded-lg border p-2" placeholder="Cocokkan dengan total rincian"></label>
             <p class="text-xs text-slate-500">Tempel seluruh rincian untuk satu periode pencairan (maksimal 400 pesanan). Total resmi harus sama dengan jumlah rincian; penyesuaian, retur atau dana lain perlu diperiksa terpisah. Tidak ada pengurangan stok lagi. Biaya iklan terpakai dibukukan melalui Pendataan Iklan sebagai biaya operasional. Gunakan dana pesanan sebelum potongan iklan/top-up untuk dasar laba; jika data sudah memuat potongan tersebut, rekonsiliasi selisih dahulu agar tidak terhitung dua kali.</p>
@@ -47,7 +52,7 @@
             </div>
             <div v-if="settlementRows.length" class="overflow-x-auto rounded-lg border">
                 <table class="w-full min-w-[720px] text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">No Pesanan</th><th class="p-3">Tanggal dana dilepas</th><th class="p-3">Produk / varian</th><th class="p-3">Qty</th><th class="p-3">HPP</th><th class="p-3">Dana dilepas</th><th class="p-3">Hasil</th></tr></thead>
-                <tbody class="divide-y"><tr v-for="r in settlementRows" :key="r.orderId"><td class="p-3 font-mono">{{r.orderId}}</td><td class="p-3 whitespace-nowrap">{{r.releaseDate}}</td><td class="p-3"><div v-for="(i,k) in r.items||[]" :key="k">{{i.nama||i.sku}} · {{i.warna||i.color}} · {{i.ukuran||i.varian||i.variant}} × {{i.qty}}</div></td><td class="p-3">{{r.qty??'—'}}</td><td class="p-3">{{r.hpp==null?'—':formatCurrency(r.hpp)}}</td><td class="p-3">{{formatCurrency(r.net)}}</td><td class="p-3" :class="r.error?'text-red-700':'text-emerald-700'">{{r.error||(r.already?'Sudah tersimpan':'Cocok')}}</td></tr></tbody></table>
+                <tbody class="divide-y"><tr v-for="r in settlementRows" :key="r.orderId"><td class="p-3 font-mono">{{r.orderId}}</td><td class="p-3 whitespace-nowrap">{{r.releaseDate}}<small v-if="r.sourceDate&&r.sourceDate!==r.releaseDate" class="block text-amber-800">Asal {{r.sourceDate}}</small></td><td class="p-3"><div v-for="(i,k) in r.items||[]" :key="k">{{i.nama||i.sku}} · {{i.warna||i.color}} · {{i.ukuran||i.varian||i.variant}} × {{i.qty}}</div></td><td class="p-3">{{r.qty??'—'}}</td><td class="p-3">{{r.hpp==null?'—':formatCurrency(r.hpp)}}</td><td class="p-3">{{formatCurrency(r.net)}}</td><td class="p-3" :class="r.error?'text-red-700':'text-emerald-700'">{{r.error||(r.already?'Sudah tersimpan':'Cocok')}}</td></tr></tbody></table>
             </div>
             <p v-if="settlementData&&settlementRows.length&&!settlementRows.some(r=>r.error)" class="rounded-lg bg-slate-50 p-3 text-sm">Selisih dana dilepas − HPP: <b>{{formatCurrency(settlementData.total-settlementRows.reduce((s,r)=>s+(r.hpp||0),0))}}</b>. Belum termasuk biaya operasional lain.</p>
             <button type="button" @click="confirmSettlement" :disabled="!canConfirmSettlement" class="rounded-lg bg-emerald-600 px-5 py-3 font-bold text-white disabled:bg-slate-300">Konfirmasi pesanan berhasil &amp; simpan pencairan</button>
@@ -131,13 +136,14 @@ async function cancelOrder(tx){
     finally{cancelling.value='';}
 }
 const selectedMarketplaceId=ref('');
+const dateOrder=ref('auto'),shiftToDay=ref(false);
 const sharedDay=ref('');
 const payoutPeriodStart=ref(localDateKey(new Date())),payoutPeriodEnd=ref(localDateKey(new Date()));
 const payoutText=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref(''),officialTotal=ref('');
 const validSettlementPeriod=computed(()=>!!payoutPeriodStart.value&&!!payoutPeriodEnd.value&&payoutPeriodStart.value<=payoutPeriodEnd.value&&payoutPeriodEnd.value<=localDateKey(new Date()));
 const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&validSettlementPeriod.value&&datesReady.value&&settlementRows.value.length===settlementData.value.orders.length&&!settlementRows.value.some(r=>r.error)&&officialTotal.value!==''&&Number(officialTotal.value)===settlementData.value.total);
 watch([()=>props.userId],()=>{sharedDay.value='';settlementData.value=null;settlementRows.value=[];payoutText.value='';officialTotal.value='';settlementError.value='';settlementMessage.value='';});
-watch([selectedMarketplaceId,payoutPeriodStart,payoutPeriodEnd],()=>{sharedDay.value='';settlementRows.value=[];settlementMessage.value='';officialTotal.value='';});
+watch([selectedMarketplaceId,payoutPeriodStart,payoutPeriodEnd,payoutText,dateOrder],()=>{shiftToDay.value=false;sharedDay.value='';settlementRows.value=[];settlementMessage.value='';officialTotal.value='';});
 function releaseDay(raw,format,start,end,line){
  const match=raw.trim().match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?$/i);
  const fail=msg=>{throw Error('Baris '+line+' · '+msg);};
@@ -158,9 +164,11 @@ function releaseDay(raw,format,start,end,line){
  if(dates.size>1)fail('Tanggal '+raw+' punya dua kemungkinan. Pilih urutan tanggal di atas.');
  return [...dates][0];
 }
-const dateOrder=ref('auto');
 
-function parsePayoutText(source,platform,format,start,end,common=''){
+
+function parsePayoutText(source,platform,format,start,end,common='',move=false){
+ const oneDay=start&&start===end;
+ let outside=0;
  const orders=[],seen=new Map(),skuIds=new Set();let total=0,first=true,skipped=0,repeated=0,undated=0;
  const label=s=>String(s||'').toLowerCase().replace(/[^a-z]/g,'');
  let schema=null;
@@ -197,26 +205,37 @@ function parsePayoutText(source,platform,format,start,end,common=''){
   const raw=amount.replace(/^Rp\.?\s*/i,'').replace(/,00$/,'');
   if(!/^(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+)$/.test(raw))throw Error('Periksa dana pada baris '+row+'. Gunakan rupiah bulat, misalnya 120.000.');
   const net=Number(raw.replace(/[.,]/g,''));
-  const releaseDate=rawDay?releaseDay(rawDay,format,start,end,row):common;
+  let original=common;
+  if(rawDay){
+   try{original=releaseDay(rawDay,format,start,end,row);}
+   catch(error){
+    if(!oneDay)throw error;
+    original=releaseDay(rawDay,format,'','',row);
+    if(original>start)throw error;
+   }
+  }
+  const earlier=oneDay&&original&&original<start;
+  const releaseDate=earlier&&move?start:original;
   const key=id.toUpperCase(),prior=seen.get(key);
   if(prior){
-    if(prior.net!==net||prior.releaseDate!==releaseDate)throw Error('Baris '+row+' · '+id+' memiliki dana atau tanggal berbeda. Salin kolom Lihat berdasarkan agar rincian SKU bisa dipisahkan.');
+    if(prior.net!==net||prior.releaseDate!==releaseDate||prior.sourceDate!==original)throw Error('Baris '+row+' · '+id+' memiliki dana atau tanggal berbeda. Salin kolom Lihat berdasarkan agar rincian SKU bisa dipisahkan.');
     repeated++;continue;
   }
   if(!rawDay)undated++;
   if(!Number.isSafeInteger(total+net))throw Error('Jumlah dana terlalu besar.');
-  const order={orderId:id,net,releaseDate};seen.set(key,order);total+=net;orders.push(order);
+  if(earlier)outside++;
+  const order={orderId:id,net,releaseDate,sourceDate:original};seen.set(key,order);total+=net;orders.push(order);
  }
  for(const id of skuIds)if(!seen.has(id))throw Error('SKU '+id+' tidak memiliki baris Order. Salin juga baris Order untuk nomor ini.');
  if(!orders.length||orders.length>400)throw Error('Tempel 1 sampai 400 pesanan untuk satu periode.');
- return {orders,total,platform,skipped,repeated,undated};
+ return {orders,total,platform,skipped,repeated,undated,outside,originalDates:[...new Set(orders.filter(o=>o.sourceDate&&o.sourceDate<start).map(o=>o.sourceDate.split('-').reverse().join('/')))].join(', ')};
 }
 const datesReady=computed(()=>!!settlementData.value&&settlementData.value.orders.every(o=>o.releaseDate&&o.releaseDate>=payoutPeriodStart.value&&o.releaseDate<=payoutPeriodEnd.value));
 watch(payoutText,()=>{sharedDay.value='';},{flush:'sync'});
-watch([payoutText,dateOrder,payoutPeriodStart,payoutPeriodEnd,sharedDay],([value,format,start,end,common])=>{
+watch([payoutText,dateOrder,payoutPeriodStart,payoutPeriodEnd,sharedDay,shiftToDay],([value,format,start,end,common,move])=>{
  settlementData.value=null;settlementRows.value=[];settlementError.value='';settlementMessage.value='';officialTotal.value='';
  if(!value.trim())return;
- try{settlementData.value=parsePayoutText(value,props.platform,format,start,end,common);}
+ try{settlementData.value=parsePayoutText(value,props.platform,format,start,end,common,move);}
  catch(error){settlementError.value=error.message;}
 },{flush:'sync'});
 async function settlementRequest(action){
@@ -228,7 +247,7 @@ async function settlementRequest(action){
 async function inspectSettlement(){
  if(settlementBusy.value||!datesReady.value||!validSettlementPeriod.value)return;
  settlementBusy.value=true;settlementRows.value=[];settlementError.value='';settlementMessage.value='';
- try{const r=await settlementRequest('settlement_check');settlementRows.value=r.rows; if(r.rows.some(x=>x.error))settlementError.value='Perbaiki pesanan yang belum cocok sebelum menyimpan.';}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
+ try{const r=await settlementRequest('settlement_check');settlementRows.value=r.rows.map((row,index)=>({...row,sourceDate:settlementData.value.orders[index]?.sourceDate})); if(r.rows.some(x=>x.error))settlementError.value='Perbaiki pesanan yang belum cocok sebelum menyimpan.';}catch(e){settlementError.value=e.message;}finally{settlementBusy.value=false;}
 }
 async function confirmSettlement(){
  if(!canConfirmSettlement.value)return;
