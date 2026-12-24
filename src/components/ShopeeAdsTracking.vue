@@ -15,9 +15,19 @@
   <template v-if="data">
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <article class="panel"><small>Total pcs kumulatif<button type="button" class="help-btn" aria-label="Bantuan Total pcs kumulatif" @click.stop.prevent="openHelp('total')">?</button></small><strong>{{Number(data.cumulative||0).toLocaleString('id-ID')}} pcs</strong></article>
-      <article class="panel"><small>Pcs tanggal ini<button type="button" class="help-btn" aria-label="Bantuan Pcs tanggal ini" @click.stop.prevent="openHelp('qty')">?</button></small><strong>{{day.qty}}</strong><small>{{count(day.orderCount)}} pesanan · {{day.pendingQty}} pcs belum cair · {{day.settledQty}} pcs cair</small></article>
-      <article class="panel"><small>Omzet produk<button type="button" class="help-btn" aria-label="Bantuan Omzet produk" @click.stop.prevent="openHelp('revenue')">?</button></small><strong>{{rp(day.omzet)}}</strong><small>HPP {{rp(day.hpp)}}</small></article>
+      <article class="panel"><small>Pcs menurut tanggal pesanan<button type="button" class="help-btn" aria-label="Bantuan Pcs tanggal ini" @click.stop.prevent="openHelp('qty')">?</button></small><strong>{{day.qty}}</strong><small>{{count(day.orderCount)}} pesanan · {{day.pendingQty}} pcs belum cair · {{day.settledQty}} pcs cair</small></article>
+      <article class="panel"><small>Omzet produk<button type="button" class="help-btn" aria-label="Bantuan Omzet produk" @click.stop.prevent="openHelp('revenue')">?</button></small><strong>{{rp(day.omzet)}}</strong><small>HPP {{day.missingCost?'belum lengkap':rp(day.hpp)}}</small></article>
       <article class="panel"><small>Biaya iklan / pcs<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pcs" @click.stop.prevent="openHelp('cpa')">?</button></small><strong>{{day.logged&&day.qty?rp(day.spend/day.qty):'—'}}</strong><small>Biaya/pesanan: {{rp(day.cpo)}}<button type="button" class="help-btn" aria-label="Bantuan Biaya iklan / pesanan" @click.stop.prevent="openHelp('cpo')">?</button></small><small>Omzet / iklan: {{day.logged&&day.spend&&day.omzet!==null?(day.omzet/day.spend).toFixed(2):'—'}}<button type="button" class="help-btn" aria-label="Bantuan Omzet / iklan" @click.stop.prevent="openHelp('ratio')">?</button></small></article>
+    </div>
+    <div class="rounded-lg bg-indigo-50 p-3 text-sm text-indigo-950">
+      <p>Pesanan yang dikonfirmasi dikirim langsung dihitung meski belum cair. Laba aktual mengikuti pencairan.</p>
+      <p v-if="day.shipDateQty">{{day.shipDateQty}} pcs memakai tanggal kirim karena tanggal pesanan belum tersedia.</p>
+      <p v-if="day.missingCost">Pcs sudah dihitung. Lengkapi HPP untuk menghitung laba.</p>
+      <p v-if="data.shippedDates?.some(x=>x.date!==date)">Dikirim pada tanggal ini dan dihitung pada tanggal pesanan berikut
+        <span v-for="x in data.shippedDates.filter(x=>x.date!==date)" :key="x.date" class="ml-2 font-semibold inline-block">{{x.date.split('-').reverse().join('/')}} · {{x.qty}} pcs</span>
+      </p>
+      <p v-else-if="!day.qty && !day.unresolved && !day.duplicate">Belum ada pesanan terkirim yang cocok. Periksa toko, model, tanggal pesanan dan konfirmasi pengiriman di riwayat pesanan.</p>
+      <p v-if="day.duplicate">Ada nomor pesanan ganda. Periksa riwayat pesanan agar jumlahnya tidak dihitung dua kali.</p>
     </div>
     <p class="text-xs text-slate-500">Omzet berdasarkan harga dari file marketplace atau harga master saat konfirmasi pengiriman. Harga master bukan omzet diskon aktual. Penjualan organik dan iklan digabung, bukan atribusi ROAS/ROI platform. Tanggal hari ini belum masuk evaluasi 7 hari penuh.</p>
     <p v-if="day.proxyQty||day.unresolved||day.missingPriceQty" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Ada data tanggal, retur, harga atau rincian penghasilan yang belum lengkap. Jangan anggap omzet/laba kosong sebagai nol.</p>
