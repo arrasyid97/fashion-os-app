@@ -9,6 +9,80 @@ const active=r=>R.reportIsActive(r)&&r.allocationV2;
 function baseline(records,start){
  return records.filter(active).reduce((a,r)=>r.allocationV2.origin<a?r.allocationV2.origin:a,start);
 }
+
+// Cumulative rounding keeps the last rupiah on the same top-up across reports.
+function fraction(value,used,size){
+ if(!size||!used||!value)return 0;
+ return Number(BigInt(value)*BigInt(used)/BigInt(size));
+}
+function feeAllocation(manual,rows,start,previous,existing,fail){
+ const fees={opening:0,added:0,unused:0,pending:0,paid:0,loss:0,empty:0,previousCharged:0,unmatchedSpend:0,charged:0};
+ const legacyThrough=[...previous.map(x=>({end:x.periodEnd,s:x.allocationV2})),...(existing?[{end:'9999-12-31',s:existing}]:[])].filter(x=>!x.s.fees).map(x=>x.end).sort().pop()||'';
+ const pools=new Map();
+ const pool=(platform,channel)=>JSON.stringify([norm(platform),String(channel||'')]);
+ let all=0;
+ for(const e of manual){
+  if(!e.principal)continue;
+  const fee=e.date<=legacyThrough?0:e.value-e.principal;
+  if(!money(fee)||!money(e.principal)){fail('Periksa biaya top-up '+e.date);continue;}
+  if(!e.platform&&fee){fail('Tentukan Shopee atau TikTok di kategori top-up '+e.date+' agar biaya dapat dialokasikan.');continue;}
+  const k=pool(e.platform,e.channelId);
+  if(!pools.has(k))pools.set(k,[]);
+  pools.get(k).push({date:e.date,id:String(e.id),size:e.principal,used:0,fee});
+  all+=fee;
+  if(e.date>=start)fees.added+=fee;
+ }
+ for(const list of pools.values())list.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
+ const ordered=[...rows].sort((a,b)=>a.date.localeCompare(b.date)||key(a.platform,a.channelId,a.model,a.date).localeCompare(key(b.platform,b.channelId,b.model,b.date)));
+ const consume=(list,date,amount)=>{
+  let spent=0,cost=0;
+  for(const lot of list||[]){
+   if(lot.date>date||spent===amount)break;
+   const take=Math.min(amount-spent,lot.size-lot.used);
+   cost+=fraction(lot.fee,lot.used+take,lot.size)-fraction(lot.fee,lot.used,lot.size);
+   lot.used+=take;spent+=take;
+  }
+  return {spent,cost};
+ };
+ // Apply store credit first, then share unassigned platform credit pro rata per day.
+ for(const scoped of [true,false]){
+  const days=new Map();
+  for(const g of ordered){
+   if(scoped){g.fee=0;g.covered=0;}
+   const k=pool(g.platform,scoped?g.channelId:'');
+   const id=g.date+k;
+   if(!days.has(id))days.set(id,{k,date:g.date,groups:[]});
+   days.get(id).groups.push(g);
+  }
+  for(const {k,date,groups} of days.values()){
+   const needed=total(groups,g=>g.spend-g.covered);
+   if(!needed)continue;
+   const {spent,cost}=consume(pools.get(k),date,needed);
+   let offset=0;
+   for(const g of groups){
+    const next=offset+g.spend-g.covered;
+    g.fee+=fraction(cost,next,needed)-fraction(cost,offset,needed);
+    g.covered+=fraction(spent,next,needed)-fraction(spent,offset,needed);
+    offset=next;
+   }
+  }
+ }
+ for(const g of ordered){
+  if(g.date>=start)fees.unmatchedSpend+=g.spend-g.covered;
+  if(!g.qty)fees[g.date>=start?'empty':'previousCharged']+=g.fee;
+  let offset=0;
+  for(const line of g.lines){
+   const next=offset+line.cost;
+   line.fee=fraction(g.fee,next,g.spend)-fraction(g.fee,offset,g.spend);
+   fees[line.bucket]+=line.fee;offset=next;
+  }
+ }
+ for(const list of pools.values())for(const lot of list)fees.unused+=lot.fee-fraction(lot.fee,lot.used,lot.size);
+ fees.charged=fees.paid+fees.loss+fees.empty;
+ fees.opening=all-fees.added-fees.previousCharged;
+ if(all!==fees.previousCharged+fees.charged+fees.pending+fees.unused)fail('Alokasi pajak dan admin belum seimbang.');
+ return fees;
+}
 function allocate(data,options,book){
  const {start,end,transactions,settings,ads,finance,records}=data;
  const locked=records.filter(active);
@@ -49,7 +123,11 @@ function allocate(data,options,book){
    const adminText=String(e.catatan||'').match(/Biaya Admin:\s*Rp\s*([\d.]+)/i);
    const admin=e.adAdmin??(adminText?Number(adminText[1].replace(/\./g,'')):0);
    if(!money(admin)||admin>value)fail('Periksa admin '+day(e.tanggal));
-   manual.push({admin,saved:e.adPrincipal??null,tax:e.adTax??null,id:e.id,date:day(e.tanggal),label:String(e.catatan||e.kategori),value});
+   const store=(settings.marketplaces||[]).find(x=>e.channelId&&String(x.id)===String(e.channelId));
+   const label=[e.platform,store?.platform,store?.name,e.kategori,e.tipe].filter(Boolean).join(' ');
+   const shopee=/shopee/i.test(label),tiktok=/tik\s*tok|tokopedia/i.test(label);
+   const platform=shopee===tiktok?'':shopee?'shopee':'tiktok';
+   manual.push({platform,channelId:e.channelId||'',admin,saved:e.adPrincipal??null,tax:e.adTax??null,id:e.id,date:day(e.tanggal),label:String(e.catatan||e.kategori),value});
   }
  }
  const inputs=Array.isArray(options.splits)?options.splits:[];
@@ -139,17 +217,19 @@ function allocate(data,options,book){
  const base=cumulative.netProfit;
  if(!Number.isSafeInteger(base))fail('Pencairan kumulatif belum lengkap.');
  const currentPrincipal=total(splits,e=>e.principal);
- const operatingCosts=book.operatingCosts-currentSpend-currentPrincipal+charge;
+ const fees=feeAllocation(manual,rows,start,previous,existing,fail);
+ const directFees=total(manual.filter(e=>e.date>=start&&!e.principal),e=>e.value);
+ const operatingCosts=book.operatingCosts-currentSpend-currentPrincipal+charge-fees.added+fees.charged;
  const periodProfit=book.payoutAmount-book.soldHpp-operatingCosts;
  const openingLoss=locked[0]?.allocationV2.openingLoss??options.openingLoss;
  if(!money(openingLoss))fail('Isi kerugian sebelum periode pertama, termasuk Rp0 bila nihil.');
- const balance=base+principal+stats.pending-prior-(money(openingLoss)?openingLoss:0);
+ const balance=base+principal+stats.pending+fees.pending+fees.unused-prior-(money(openingLoss)?openingLoss:0);
  const correction=balance-periodProfit;
  const reserve=options.reserve,cash=options.cash;
  if(!money(reserve)||!money(cash))fail('Isi kas bebas dan cadangan risiko dalam rupiah.');
  const basis=Math.max(0,balance-(money(reserve)?reserve:0));
  if(!money(basis))fail('Nilai laba tidak valid.');
- const snapshot={origin,splits,currentPrincipal,manualFees:total(manual.filter(e=>e.date>=start),e=>e.value)-currentPrincipal,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
+ const snapshot={origin,splits,currentPrincipal,fees,directFees,manualFees:directFees+fees.charged,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
  const frozen=same?.allocationV2;
  if(frozen&&(frozen.reserve!==reserve||JSON.stringify(frozen.topups)!==JSON.stringify(topups)))fail('Gunakan cadangan dan saldo saat periode dikunci.');
  const payable=frozen?same.profitBasis:basis;
