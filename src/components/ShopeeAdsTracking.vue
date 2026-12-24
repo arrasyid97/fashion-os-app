@@ -210,15 +210,19 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <p><b>Estimasi laba dari omzet</b> = omzet harga jual − HPP − biaya iklan. Potongan marketplace belum dihitung.</p>
         <p><b>Laba aktual</b> = dana dilepas yang sudah dikonfirmasi − HPP − biaya iklan. Tampil setelah semua pesanan hari itu lengkap dan hari berakhir.</p>
       </div>
-      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Geser tabel ke samping untuk melihat semua kolom. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
-      <div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr>
-        <th>Tanggal</th><th v-if="platform==='shopee'">Akselerasi</th><th>Pesanan</th><th>Pcs</th><th>Omzet</th><th>Iklan</th><th>Iklan/pesanan</th><th>Iklan/pcs</th><th>Tayangan</th><th>Klik</th><th>Keranjang</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
+      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
+      <div class="ads-history"><table><thead><tr>
+        <th>Tanggal</th><th>Penjualan</th><th>Omzet</th><th>Iklan</th><th>Biaya iklan</th><th>Interaksi</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
-        <td><button class="text-indigo-700 underline" @click="date=r.date">{{r.date}}</button></td><td v-if="platform==='shopee'">{{r.logged?boostLabel(r.settings?.rapidBoost):'—'}}</td>
-        <td>{{count(r.orderCount)}}</td><td>{{count(r.qty)}}</td><td>{{rp(r.omzet)}}</td><td>{{r.logged?rp(r.spend):'Belum diisi'}}</td>
-        <td>{{rp(r.cpo)}}</td><td>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}}</td>
-        <td>{{count(r.views)}}</td><td>{{count(r.clicks)}}</td><td>{{count(r.cart)}}</td><td>{{rp(r.estimatedProfit)}}</td><td>{{r.pendingQty ? r.pendingQty+' pcs belum cair' : r.missingPayout ? 'Nominal belum ada' : !r.logged ? 'Iklan belum diisi' : !r.qty ? '—' : r.final ? rp(r.profit) : r.date===today ? 'Hari berjalan' : 'Periksa rincian'}}</td>
-        <td>
+        <td data-title="Tanggal"><button class="text-indigo-700 underline" @click="date=r.date">{{r.date.split('-').reverse().join('/')}}</button><small v-if="platform==='shopee'&&r.logged">Akselerasi {{boostLabel(r.settings?.rapidBoost)}}</small></td>
+        <td data-title="Penjualan">{{count(r.orderCount)}} pesanan<small>{{count(r.qty)}} pcs</small></td>
+        <td data-title="Omzet">{{rp(r.omzet)}}</td>
+        <td data-title="Iklan">{{r.logged?rp(r.spend):'Belum diisi'}}</td>
+        <td data-title="Biaya iklan">{{rp(r.cpo)}} / pesanan<small>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}} / pcs</small></td>
+        <td data-title="Interaksi">{{count(r.views)}} tayangan<small>{{count(r.clicks)}} klik · {{count(r.cart)}} keranjang</small></td>
+        <td data-title="Estimasi laba dari omzet">{{rp(r.estimatedProfit)}}</td>
+        <td data-title="Laba aktual">{{r.pendingQty ? r.pendingQty+' pcs belum cair' : r.missingPayout ? 'Nominal belum ada' : !r.logged ? 'Iklan belum diisi' : !r.qty ? '—' : r.final ? rp(r.profit) : r.date===today ? 'Hari berjalan' : 'Periksa rincian'}}</td>
+        <td data-title="Pengeluaran">
           <span v-if="!r.logged" class="text-slate-400">—</span>
           <span v-else-if="r.expensePosted&&r.expenseAmount===r.spend" class="text-xs font-semibold text-emerald-700">Sudah dicatat</span>
           <span v-else-if="!r.expensePosted&&r.spend===0" class="text-xs text-slate-500">Tidak ada biaya</span>
@@ -486,4 +490,20 @@ async function save(){
 .panel{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;min-width:0;color:#334155}.panel strong{display:block;font-size:1.2rem;overflow-wrap:anywhere}.panel small{display:block;color:#64748b}.field{display:block;width:100%;min-width:0;border:1px solid #cbd5e1;background:white;color:#1e293b;border-radius:8px;padding:9px;margin-top:4px}.primary{background:#4f46e5;color:white;padding:9px 15px;border-radius:8px;font-weight:600}.primary:disabled{opacity:.5}th,td{text-align:left;padding:8px;border-bottom:1px solid #e2e8f0;white-space:nowrap}dt{font-size:.8rem;color:#64748b}dd{font-weight:600}
 .help-btn{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:20px;height:20px;margin-left:5px;border:1px solid #94a3b8;border-radius:50%;background:#f8fafc;color:#475569;font-size:12px;font-weight:700;line-height:1;cursor:pointer}.help-btn:hover,.help-btn:focus-visible{background:#e0e7ff;color:#3730a3;border-color:#6366f1}.help-overlay{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.45)}.help-dialog{width:100%;max-width:480px;max-height:85vh;overflow:auto;border-radius:16px;background:white;color:#334155;padding:20px;box-shadow:0 20px 50px rgba(15,23,42,.25)}.help-close{font-size:24px;line-height:1;color:#475569;padding:4px 8px}
 .daily-options{border-top:1px solid #e2e8f0;padding-top:12px;font-size:.875rem}.daily-options summary{cursor:pointer;color:#334155;font-weight:600}.daily-options summary span{display:block;font-weight:400;color:#64748b;font-size:.78rem;margin-top:3px}.daily-options[open] summary{color:#4338ca}.field:focus-visible,summary:focus-visible{outline:2px solid #6366f1;outline-offset:2px}
+
+.ads-history{container-type:inline-size;min-width:0}
+.ads-history table{width:100%;table-layout:fixed;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums}
+.ads-history th,.ads-history td{white-space:normal;padding:10px 5px;vertical-align:top;overflow-wrap:anywhere}
+.ads-history th{background:#f1f5f9;color:#334155}
+.ads-history small{font-size:12px;margin-top:3px}
+.ads-history button{white-space:normal;max-width:100%;padding-inline:4px;overflow-wrap:anywhere}
+.ads-history tr:nth-child(even){background:#f8fafc}
+@container (max-width:1050px){
+.ads-history table,.ads-history tbody{display:block}
+.ads-history thead{display:none}
+.ads-history tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid #dbe3ed;border-radius:10px;margin-bottom:12px;padding:6px}
+.ads-history td{border:0;padding:6px}
+.ads-history td::before{content:attr(data-title);display:block;font-weight:600;font-size:12px;color:#475569;margin-bottom:3px}
+}
+@container (max-width:520px){.ads-history tr{grid-template-columns:repeat(2,minmax(0,1fr))}.ads-history td:last-child{grid-column:1/-1}}
 </style>
