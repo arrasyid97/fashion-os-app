@@ -25,7 +25,8 @@ function assess(data){
   check('history','Koreksi kumulatif sejak '+allocation.snapshot.origin,bad.length,bad.map(x=>x.label).join(', ')||'Pencairan dan HPP periode sebelumnya diperiksa ulang.','payment');
  }
  const settled=ts.filter(t=>R.reportOrderState(t)==='settled'&&within(payoutDate(t),start,end));
- const payouts=f.filter(r=>r.isMarketplaceIncomeReport===true&&within(r.periodeSelesai||r.tanggal,start,end));
+ const releaseEntries=R.releaseRows(f);
+ const payouts=releaseEntries.filter(r=>r.isMarketplaceIncomeReport===true&&within(r.periodeSelesai||r.tanggal,start,end));
  const groups=new Map();
  for(const t of ts){if(!t.marketplaceOrderId||['returned','cancelled','lost'].includes(R.reportOrderState(t)))continue;const k=JSON.stringify([R.reportChannel(t),norm(t.marketplaceOrderId)]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(t);}
  const dup=[...groups.values()].filter(g=>g.length>1&&g.some(t=>within(payoutDate(t),start,end))).length;
@@ -36,7 +37,7 @@ function assess(data){
   const a=day(p.periodeMulai),b=day(p.periodeSelesai||p.tanggal),covered=settled.filter(t=>R.reportIncomeCoverage(t,p));
   if(!a||a<start||a>b||!R.reportChannel(p)||!money(amount(p.jumlah??p.amount??p.nominal))||!covered.length||covered.some(t=>R.reportIncome(t)===null)||sum(covered,R.reportIncome)!==amount(p.jumlah??p.amount??p.nominal))mismatch++;
  }
- for(const p of f.filter(r=>r.isMarketplaceIncomeReport===true&&!payouts.includes(r))){const a=day(p.periodeMulai),b=day(p.periodeSelesai||p.tanggal);if(a&&b&&a<=end&&b>=start)mismatch++;}
+ for(const p of releaseEntries.filter(r=>r.isMarketplaceIncomeReport===true&&!payouts.includes(r))){const a=day(p.periodeMulai),b=day(p.periodeSelesai||p.tanggal);if(a&&b&&a<=end&&b>=start)mismatch++;}
  for(const t of settled)if(payouts.filter(p=>R.reportIncomeCoverage(t,p)).length>1||!money(R.reportIncome(t)))mismatch++;
  check('payout','Pencairan marketplace',mismatch+(c.missingSummary?1:0),'Ringkasan harus cocok dengan rincian; periode pencairan tidak boleh terpotong.');
  check('hpp','HPP produk terjual',settled.filter(t=>{const items=t.items||[];return !items.length||items.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0||!Number.isSafeInteger(Number(i.qty??i.jumlah))||Number(i.qty??i.jumlah)<=0)||Math.abs(R.reportHpp(t)-sum(items,i=>Number(i.hpp)*Number(i.qty??i.jumlah)))>0.01;}).length,'Perbandingan HPP pesanan dengan rincian produk.');
