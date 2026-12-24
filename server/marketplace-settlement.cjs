@@ -12,17 +12,11 @@ function match(order,hits,channel,start,end){
  if(bad(t))throw Error('Pesanan retur, hilang, batal atau dihapus.');
  if(t.stockDeductionApplied===false)throw Error('Pengurangan stok belum dipastikan.');
  const released=dayKey(order.releaseDate);
- if(!released||released!==order.releaseDate||released<start||released>end)throw Error('Tanggal dana dilepas tidak valid atau di luar periode.');
+ if(!released||released!==order.releaseDate||released>end)throw Error('Tanggal dana dilepas tidak valid atau di luar periode.');
  const ordered=dayKey(t.tanggalPesanan)||dayKey(t.tanggalTerkirim||t.tanggal);
  if(ordered&&ordered>released)throw Error('Dana dilepas sebelum tanggal pesanan.');
  if(t.tanggalDanaDilepas&&dayKey(t.tanggalDanaDilepas)!==released)throw Error('Tanggal dana berbeda dari yang sudah tersimpan.');
- const changed=order.sourceDate&&order.sourceDate!==released;
- if(changed){
-  if(start!==end||dayKey(order.sourceDate)!==order.sourceDate||order.sourceDate>=released)throw Error('Periksa tanggal asal dan periode baru.');
-  if(t.konfirmasiSuksesCairManual||key(t.statusPencairan)==='sudahcair'||t.tanggalDanaDilepas||t.tanggalPencairan){
-   if(dayKey(t.tanggalDanaDilepas)!==released||t.periodePencairanMulai!==start||t.periodePencairanSelesai!==end)throw Error('Pesanan ini sudah cair. Tanggal lama tidak diubah.');
-  }
- }
+ if(order.sourceDate&&order.sourceDate!==released)throw Error('Tanggal cair harus sama dengan tanggal asal. Muat ulang halaman.');
  const items=t.items||[];
  if(!items.length||items.some(i=>!Number.isSafeInteger(Number(i.qty))||Number(i.qty)<=0||!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0))throw Error('Rincian transaksi atau HPP belum lengkap.');
  const qty=items.reduce((n,i)=>n+Number(i.qty),0),hpp=items.reduce((n,i)=>n+Number(i.qty)*Number(i.hpp),0);
@@ -32,7 +26,7 @@ function match(order,hits,channel,start,end){
  if(Array.isArray(t.rincianPelepasanDana)&&t.rincianPelepasanDana.length&&t.rincianPelepasanDana.reduce((s,i)=>s+Number(i.net),0)!==order.net)throw Error('Dana berbeda dari rincian SKU sebelumnya.');
  if(key(t.statusPencairan)==='sudahcair'&&(t.periodePencairanMulai!==start||t.periodePencairanSelesai!==end))throw Error('Sudah cair pada periode lain atau periode lama belum jelas.');
  if(Number.isFinite(t.penghasilanBersihMarketplace)&&t.penghasilanBersihMarketplace!==order.net)throw Error('Dana berbeda dari penghasilan bersih yang sudah tercatat.');
- const update={...(changed?{tanggalDanaDilepasAsalImpor:order.sourceDate}:{}),statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalDanaDilepas:released,tanggalPencairan:new Date(released+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,penghasilanBersihMarketplace:order.net};
+ const update={...(released<start?{separateReleaseDate:true}:{}),statusPencairan:'Sudah Cair',statusDataMarketplace:'id_sukses_terkonfirmasi',sumberDataKeuangan:'konfirmasi_file_dana_pesanan',tanggalDanaDilepas:released,tanggalPencairan:new Date(released+'T12:00:00+07:00'),periodePencairanMulai:start,periodePencairanSelesai:end,konfirmasiSuksesCairManual:true,totalDanaDilepasRincian:order.net,penghasilanBersihMarketplace:order.net};
  const already=!!t.tanggalDanaDilepas&&old&&key(t.statusPencairan)==='sudahcair'&&t.penghasilanBersihMarketplace===order.net;
  return {t,update,qty,hpp,already};
 }
@@ -77,6 +71,12 @@ async function settlement({db,userId,input}){
   const existingFinance=await get(ref);
   if(existingFinance.exists&&existingFinance.data().userId!==userId)fail(403,'Ringkasan bukan milik akun ini.');
   const record={id:financeId,userId,jenis:'pemasukan_lain',kategori:'Penghasilan Marketplace',jumlah:total,amount:total,nominal:total,tanggal:new Date(end+'T12:00:00+07:00'),periodeMulai:start,periodeSelesai:end,channel:channel.name,channelId:channel.id,sumber:'ringkasan_pencairan_file',catatan:'Total dana dilepas dari file pesanan, satu kali per toko dan periode.',status:'aktif',isMarketplaceIncomeReport:true,settlementFileHash:hash};
+  if(orders.some(o=>o.releaseDate<start)){
+   const amounts=new Map();
+   for(const o of orders)amounts.set(o.releaseDate,(amounts.get(o.releaseDate)||0)+o.net);
+   record.releaseBreakdown=Array.from(amounts,([date,amount])=>({date,amount}));
+   record.catatan='Pencatatan dana marketplace. Tanggal cair mengikuti setiap pesanan.';
+  }
   const transactions=[];
   for(const m of matched){if(m.already)continue;tx.update(db.collection('transactions').doc(m.t.id),m.update);const t={...m.t,...m.update};for(const field of ['tanggal','tanggalTerkirim','shipmentConfirmedAt','createdAt'])if(t[field]?.toDate)t[field]=t[field].toDate();transactions.push(t);}
   tx.set(ref,record,{merge:true});
