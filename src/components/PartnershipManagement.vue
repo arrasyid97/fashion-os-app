@@ -163,7 +163,7 @@
                     <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
 <h3 id="audit-iklan" class="font-bold text-slate-800">Hitung bagi hasil</h3>
 <section class="rounded-xl border bg-white p-4 space-y-3 text-sm">
-<p>Biaya iklan diambil dari Pendataan Iklan Shopee dan TikTok. Biaya pesanan yang belum cair ditunda. Saldo top-up tidak dipotong lagi sebagai biaya.</p>
+<p>Biaya iklan diambil dari Pendataan Iklan Shopee dan TikTok. Pajak dan admin mengikuti pemakaian saldo, mulai dari top-up paling awal per platform. Saldo khusus toko dipakai lebih dahulu. Biaya pesanan yang belum cair ditunda bersama iklannya.</p>
 <p v-if="adTotal===null" class="text-red-700">Data iklan belum terbaca. <button type="button" class="underline" @click="loadData">Muat ulang data</button></p>
 <details class="rounded-lg bg-slate-50 p-3">
 <summary class="cursor-pointer font-semibold">Pengaturan opsional · kas, cadangan dan kerugian awal</summary>
@@ -196,7 +196,7 @@
 <div class="flex justify-between"><span>Saldo masuk</span><strong>{{currency(topupSummary.credit)}}</strong></div>
 <div class="flex justify-between"><span>Admin</span><span>{{currency(topupSummary.admin)}}</span></div>
 <div class="flex justify-between"><span>Pajak dan biaya lain</span><span>{{currency(topupSummary.paid-topupSummary.credit-topupSummary.admin)}}</span></div>
-<p class="text-xs">Saldo masuk adalah isi ulang. Biaya iklan terpakai dihitung terpisah agar tidak dihitung dua kali.</p>
+<p class="text-xs">Saldo masuk tidak dipotong lagi. Pajak dan admin atas saldo yang belum dipakai ditunda. Transaksi tanpa saldo masuk dihitung sebagai biaya langsung.</p>
 </div>
 <p v-else class="text-xs text-red-700">Lengkapi saldo dalam rupiah bulat dari 0 sampai total dibayar dikurangi admin. Periksa juga koreksi per tanggal.</p>
 <button type="button" v-if="!topupConfirmed" :disabled="!topupSummary.valid || loading || saving || verifying" @click="confirmCredits" class="w-full rounded-lg bg-indigo-700 py-2 font-semibold text-white disabled:bg-slate-400">Konfirmasi semua saldo</button>
@@ -213,6 +213,17 @@
 <p class="text-sm">{{b.name}} · {{b.percent}}%</p><strong class="block text-xl">{{currency(b.due)}}</strong>
 <p class="text-xs">Sudah dibayar {{currency(b.paid)}} · Sisa {{currency(b.remaining)}}</p>
 </div></div>
+<section v-if="alloc.fees" class="space-y-2 rounded-xl bg-slate-50 p-3 text-sm">
+<h4 class="font-bold">Pajak dan admin top-up</h4>
+<div class="grid gap-2 sm:grid-cols-3">
+<div class="rounded-lg bg-white p-3">Dibebankan periode ini<strong class="block text-emerald-800">{{currency(alloc.fees.charged)}}</strong></div>
+<div class="rounded-lg bg-white p-3">Menunggu pesanan cair<strong class="block text-amber-800">{{currency(alloc.fees.pending)}}</strong></div>
+<div class="rounded-lg bg-white p-3">Saldo belum terpakai<strong class="block text-indigo-800">{{currency(alloc.fees.unused)}}</strong></div>
+</div>
+<p class="text-xs">Biaya yang dibebankan mencakup pesanan cair {{currency(alloc.fees.paid)}}, retur, batal atau hilang {{currency(alloc.fees.loss)}} dan iklan tanpa penjualan {{currency(alloc.fees.empty)}}.</p>
+<p v-if="alloc.fees.unmatchedSpend" class="text-xs text-amber-800">Pemakaian {{currency(alloc.fees.unmatchedSpend)}} belum memiliki pasangan top-up. Periksa saldo awal dan tanggal isi ulang. Tidak ada tambahan pajak atau admin perkiraan untuk bagian ini.</p>
+</section>
+<p v-else class="text-xs">Periode ini sudah dikunci dengan perhitungan sebelumnya.</p>
 <details><summary class="cursor-pointer text-sm font-semibold">Rincian perhitungan iklan dan laba</summary>
 <p class="text-xs">Mulai {{alloc.origin}} · Alokasi rata-rata per pcs. Selisih pembulatan dibagi satu rupiah per pcs secara berurutan.</p>
 <dl class="grid gap-2 sm:grid-cols-2">
@@ -223,7 +234,7 @@
 <div class="max-h-72 overflow-auto text-xs">
 <div v-for="(g,i) in verification.allocation.rows" :key="i" class="border-b py-2"><strong>{{g.date}} · {{g.platform}} · {{g.channelId}} · {{g.model}} · {{g.qty}} pcs · {{currency(g.spend)}}</strong>
 <p v-if="!g.qty">Tanpa penjualan</p>
-<p v-for="(l,j) in g.lines" :key="j">{{l.id}} · {{l.qty}} pcs · {{currency(l.cost)}} · {{bucketNames[l.bucket]}}</p></div>
+<p v-for="(l,j) in g.lines" :key="j">{{l.id}} · {{l.qty}} pcs · Iklan {{currency(l.cost)}} <span v-if="alloc.fees">+ pajak dan admin {{currency(l.fee)}}</span> · {{bucketNames[l.bucket]}}</p></div>
 </div></details>
 </section>
                             <p class="text-sm font-semibold" :class="verificationReady?'text-emerald-700':'text-amber-800'">{{verificationReady?'Siap mencatat pembayaran':verification.ok&&!verification.differences.length?'Periksa dan konfirmasi sebelum membayar':'Periksa data di bawah ini'}}</p>
@@ -454,7 +465,7 @@ const bucketNames={previousCharged:'Periode lalu',pending:'Menunggu',paid:'Cair'
 const allocationLines=computed(()=>{
  const a=alloc.value;if(!a)return [];
  const s=a.stats;
- return [['Iklan tertunda awal',s.opening],['Pemakaian aktual',s.spent],['Iklan pesanan cair',s.paid],['Retur, batal atau hilang',s.loss],['Tanpa penjualan',s.empty],['Iklan tertunda akhir',s.pending],['Selisih alokasi',s.difference],['Operasional setelah alokasi',a.operatingCosts],['Hasil periode ini',a.periodProfit],['Saldo lalu dan koreksi',a.correction],['Hasil kumulatif tersisa',a.balance],['Cadangan ditahan',a.reserve]];
+ return [['Iklan tertunda awal',s.opening],['Pemakaian aktual',s.spent],['Iklan pesanan cair',s.paid],['Retur, batal atau hilang',s.loss],['Tanpa penjualan',s.empty],['Iklan tertunda akhir',s.pending],['Selisih alokasi',s.difference],...(a.fees?[['Pajak dan admin tertunda awal',a.fees.opening],['Pajak dan admin top-up baru',a.fees.added],['Pajak dan admin dibebankan',a.fees.charged],['Pajak dan admin tertunda akhir',a.fees.pending+a.fees.unused],['Biaya iklan langsung di luar top-up',a.directFees]]:[]),['Operasional setelah alokasi',a.operatingCosts],['Hasil periode ini',a.periodProfit],['Saldo lalu dan koreksi',a.correction],['Hasil kumulatif tersisa',a.balance],['Cadangan ditahan',a.reserve]];
 });
 const profitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
 const ownerProfitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
