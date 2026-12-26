@@ -32,7 +32,7 @@ async function snapshot(db,tx,uid,period,options){
  const [settings,profile,...snaps]=await Promise.all([tx.get(root),tx.get(user),...queries.map(([,q])=>tx.get(q))]);
  const data=Object.fromEntries(queries.map(([k],i)=>[k,snaps[i].docs.map(d=>({...d.data(),id:d.id}))]));
  const versions=queries.map(([k],i)=>[k,snaps[i].docs.map(d=>[d.id,d.updateTime?.seconds??null,d.updateTime?.nanoseconds??null]).sort((a,b)=>a[0].localeCompare(b[0]))]);
- const digest=hash([options?.weekly?'daily-ads-fifo-v6':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits,options.creditSources||[]]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
+ const digest=hash([options?.weekly?'daily-ads-auto-v7':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits,options.creditSources||[]]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
  return {data:{...data,allocationOptions:options,settings:settings.data()||{},ads:['shopee','tiktok'].flatMap(p=>data[p+'_ads'].map(r=>({...r,platform:p}))),income:[...data.shopee_income,...data.tiktok_income],...period},digest,profile:profile.data()||{}};
 }
 async function validateProfit({db,userId,input}){
@@ -76,6 +76,7 @@ async function recordProfit({db,userId,input}){
   const s=await snapshot(db,tx,userId,period,input.allocation);subscription(s.profile);
   const result=assess(s.data);
   if(s.digest!==input.digest)fail('Data berubah setelah validasi. Validasi ulang sebelum mencatat pembayaran.');
+  if(result.allocation?.snapshot?.credit?.missing && input.acceptDeferredAdmin!==true)fail('Konfirmasi bahwa admin yang belum diketahui akan diperhitungkan kemudian.');
   if(!result.ok)fail('Rekonsiliasi belum lulus. Pembayaran diblokir.');
   const share=result.beneficiaries.find(p=>p.id===beneficiary);
   if(!share||value>share.remaining)fail('Nominal melebihi sisa bagian laba terverifikasi.');

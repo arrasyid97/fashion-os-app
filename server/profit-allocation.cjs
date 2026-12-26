@@ -227,22 +227,22 @@ function allocate(data,options,book){
  const fees=feeAllocation(manual,rows.filter(g=>!g.fromDaily),start,previous,existing,fail);
  const directFees=total(finance.filter(e=>e.adKind==='pemakaian'&&e.source==='ads_daily_expense'&&!e.excludeFromProfitCalculation&&day(e.tanggal)>=start&&day(e.tanggal)<=end),e=>e.adAdmin)+total(manual.filter(e=>e.date>=start&&!e.principal),e=>e.value);
  // Retain the amounts actually charged in locked periods, once per range.
- const previousCredit=total([...new Map(previous.map(r=>[r.periodStart,r.allocationV2.credit?.total||0])).values()],Number);
+ const previousCredit=total([...new Map(previous.map(r=>[r.periodStart,(r.allocationV2.credit?.total||0)+(r.allocationV2.credit?.adjustment||0)])).values()],Number);
  const credit=same?same.allocationV2.credit:data.credit;
- if(credit?.missing)fail('Pilih sumber saldo di bagian Pendataan Iklan untuk menghitung PPN dan admin.');
+
  if(credit?.invalid)fail('PPN dan admin belum lengkap. Periksa rincian top-up di Keuangan.');
  const extra=credit?.total||0;
  const operatingCosts=extra+book.operatingCosts-currentSpend-currentPrincipal+charge-fees.added+fees.charged;
  const periodProfit=book.payoutAmount-book.soldHpp-operatingCosts;
  const openingLoss=locked[0]?.allocationV2.openingLoss??options.openingLoss;
  if(!money(openingLoss))fail('Isi kerugian sebelum periode pertama, termasuk Rp0 bila nihil.');
- const balance=base-previousCredit-extra+principal+stats.pending+fees.pending+fees.unused-prior-(money(openingLoss)?openingLoss:0);
+ const balance=base-previousCredit-extra-(credit?.adjustment||0)+principal+stats.pending+fees.pending+fees.unused-prior-(money(openingLoss)?openingLoss:0);
  const correction=balance-periodProfit;
  const reserve=options.reserve,cash=options.cash;
  if(!money(reserve)||!money(cash))fail('Isi kas bebas dan cadangan risiko dalam rupiah.');
  const basis=Math.max(0,balance-(money(reserve)?reserve:0));
  if(!money(basis))fail('Nilai laba tidak valid.');
- const snapshot={...(credit?{credit:{sources:credit.sources||[],tax:credit.tax,admin:credit.admin,other:credit.other||0,total:extra}}:{}),...(data.fromDaily?{adsSource:'daily'}:{}),...(data.week?{weeklyKeys:data.week.keys}:{}),origin,splits,currentPrincipal,fees,directFees,manualFees:directFees+fees.charged+extra,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
+ const snapshot={...(credit?{credit:{autoVat:!!credit.autoVat,missing:credit.missing||0,estimatedTax:credit.estimatedTax||0,adjustment:credit.adjustment||0,sources:credit.sources||[],tax:credit.tax,admin:credit.admin,other:credit.other||0,total:extra}}:{}),...(data.fromDaily?{adsSource:'daily'}:{}),...(data.week?{weeklyKeys:data.week.keys}:{}),origin,splits,currentPrincipal,fees,directFees,manualFees:directFees+fees.charged+extra,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
  const frozen=same?.allocationV2;
  if(frozen&&(frozen.reserve!==reserve||JSON.stringify(frozen.topups)!==JSON.stringify(topups)))fail('Gunakan cadangan dan saldo saat periode dikunci.');
  const payable=frozen?same.profitBasis:basis;

@@ -100,7 +100,7 @@ test('crossing 100k, 200k and 500k lots; carry and platform separation',()=>{
  const lots=[reserve('shopee',100000,11000,1000),reserve('shopee',200000,22000,1000,2),reserve('shopee',500000,55000,1000,3)];
  const logs=[log(1,84000),log(8,50000),log(9,666000),log(8,1000,'T','tiktok')];
  const one=allocateCredit(lots,logs,d(8),d(8));
- assert.deepEqual([one.tax,one.admin,one.missing],[5500,330,1000]);
+ assert.deepEqual([one.tax,one.admin,one.missing],[5610,330,1000]);
  assert.equal(allocateCredit(lots,logs,d(1),d(9)).admin,3000);
 });
 test('cumulative rounding and no use of future topups',()=>{
@@ -108,7 +108,7 @@ test('cumulative rounding and no use of future topups',()=>{
  const logs=[log(1,10000),log(2,100000),log(3,100000),log(4,100000)];
  assert.equal(allocateCredit(lots,logs,d(1),d(4)).missing,10000);
  assert.equal([2,3,4].reduce((n,i)=>n+allocateCredit(lots,logs,d(i),d(i)).admin,0),1000);
- assert.equal(assess({...data,finance:[]}).ok,false);
+ const preview=assess({...data,finance:[]});check(preview);assert.equal(preview.calculation.netProfit,2490);
 });
 test('locked charge is not subtracted again in next week',()=>{
  const finance=[reserve('shopee',100000,11000,1000)];
@@ -130,7 +130,7 @@ test('combined transfer restores principal and charges admin once, including mix
 test('old combined transfer with 1500 admin, unrecognized amounts and delayed credit',()=>{
  const t={...oldTransfer(223500,1500),kategori:'Iklan Tiktok',tanggal:d(2)};
  const x=allocateCredit([t,oldTransfer(113000),{...oldTransfer(112000),deleted:true}],[log(1,5000,'A','tiktok'),log(2,200000,'A','tiktok')],d(1),d(7));
- assert.deepEqual([x.tax,x.admin,x.missing,x.gaps[0].date,x.review.length],[22000,1500,5000,d(1),1]);
+ assert.deepEqual([x.tax,x.admin,x.missing,x.gaps[0].date,x.review.length],[22550,1500,5000,d(1),1]);
 });
 test('store totals distinguish orders, pcs, delayed payments and ads-only stores',()=>{
  const {storeBreakdown}=require('../server/weekly-profit.cjs');
@@ -173,10 +173,32 @@ test('confirm a historical payment only when eligible; use remaining credit next
 test('opening credit only covers its remaining value, carries and is saved in server snapshot',()=>{
  const source={kind:'opening',date:d(1),platform:'shopee',size:100000,left:22000,fee:1000};
  const x=allocateCredit([],[log(1,22000),log(2,100)],d(1),d(7),[],[source]);
- assert.deepEqual([x.tax,x.admin,x.missing],[2420,220,100]);
+ assert.deepEqual([x.tax,x.admin,x.missing],[2431,220,100]);
  const result=assess({...data,finance:[],allocationOptions:{...data.allocationOptions,creditSources:[source]}});
  check(result);assert.equal(result.calculation.netProfit,2480);
  assert.deepEqual(result.allocation.snapshot.credit.sources,[source]);
  const invalid=assess({...data,finance:[],allocationOptions:{...data.allocationOptions,creditSources:[{...source,left:120000}]}});
  assert.equal(invalid.ok,false);
+});
+test('1–14 December: all spend counted with 11% on the part without earlier credit',()=>{
+ const c=allocateCredit([reserve('shopee',500000,55000,1000,5)],[log(1,22000),log(6,454794)],d(1),d(14));
+ assert.equal(c.missing,22000);
+ assert.equal(c.estimatedTax,2420);
+ assert.equal(c.admin,910);
+ assert.equal(c.tax,52447);
+ assert.equal(c.total,53357);
+ assert.equal(c.sources.length,0);
+});
+test('retroactive receipt adjusts missing admin once across buyers and later periods',()=>{
+ const first=assess({...data,finance:[]});check(first);
+ const rec={recordType:'profit_share',allocationV2:first.allocation.snapshot,periodStart:d(1),periodEnd:d(7),profitBasis:2490,amountPaid:1245};
+ const old={...rec,recordType:'owner_profit_share'};
+ const finance=[reserve('shopee',100000,11000,1000)];
+ const next=assess({...data,finance,records:[rec,old],start:d(8),end:d(14),today:d(21)});check(next);
+ assert.equal(next.allocation.snapshot.credit.adjustment,10);
+ assert.equal(next.calculation.netProfit,4070);
+ const second={...rec,periodStart:d(8),periodEnd:d(14),allocationV2:next.allocation.snapshot};
+ const c=allocateCredit(finance,ads,d(15),d(21),[rec,old,second]);
+ assert.equal(c.adjustment,0);
+ assert.equal(allocateCredit([],ads,d(8),d(14),[rec]).adjustment,0);
 });

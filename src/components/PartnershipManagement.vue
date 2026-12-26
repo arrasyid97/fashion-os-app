@@ -223,46 +223,13 @@
   <span>{{currency(adTotal)}}</span>
  </div>
  <template v-if="creditCosts">
-  <p class="text-xs text-slate-600">Biaya pemakaian berasal dari Pendataan Iklan. Fashion OS memakai riwayat top-up di Keuangan untuk menghitung bagian PPN dan admin.</p>
-  <div v-if="creditCosts.missing || creditCosts.invalid" class="space-y-3 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-slate-800">
-   <template v-if="firstGap">
-    <strong class="block">Saldo mana yang dipakai pada {{shortDay(firstGap.date)}}?</strong>
-    <p>{{storeLabel(firstGap)}} memakai {{currency(firstGap.amount)}} yang sudah termasuk dalam total iklan. Saldo yang tercatat sampai tanggal itu belum cukup. Tidak perlu input ulang biaya iklan.</p>
-    <div v-if="candidate" class="space-y-2 rounded-lg bg-white p-3">
-     <select v-if="receiptOptions.length>1" aria-label="Pilih transaksi lama" class="block w-full rounded border p-2" :value="candidate.id" @change="receiptId=$event.target.value;receiptInput=null">
-      <option v-for="option in receiptOptions" :key="option.id" :value="option.id">{{shortDay(option.date)}} · {{currency(option.paid)}}</option>
-     </select>
-     <strong>Periksa top-up lama · {{shortDay(candidate.date)}}</strong>
-     <p>Keuangan mencatat pembayaran {{currency(candidate.paid)}} termasuk admin {{currency(candidate.fee)}}.</p>
-     <label class="block text-xs font-semibold">Saldo yang benar-benar masuk (Rp)
-      <input :value="receiptSize" type="number" min="1" :max="candidate.paid" @input="receiptInput=Number($event.target.value)" class="mt-1 w-full rounded-lg border p-2 text-base">
-     </label>
-     <p class="text-xs">{{receiptInput===null?'Perkiraan dari total pembayaran. Periksa bukti sebelum mengonfirmasi.':''}}</p>
-     <p v-if="receiptValid" class="text-xs">PPN {{currency(receiptTax)}} · Biaya lain {{currency(receiptOther)}}</p>
-     <p v-else class="text-xs text-rose-800">Masukkan saldo sebelum pajak dan admin sesuai bukti.</p>
-     <button type="button" :disabled="!receiptValid||saving||verifying" @click="applySource(false)" class="w-full rounded-lg bg-indigo-700 p-2 font-semibold text-white disabled:opacity-40">Konfirmasi saldo top-up</button>
-    </div>
-    <details v-if="canOpen" :key="firstGap.date+firstGap.platform" class="rounded-lg bg-white p-3">
-     <summary class="cursor-pointer font-semibold text-indigo-800">{{candidate?'Saya memakai saldo sebelumnya':'Gunakan saldo awal'}}</summary>
-     <p class="my-2 text-xs">Hanya untuk sisa satu top-up yang belum tercatat di Keuangan. Ambil nominal dari riwayat {{firstGap.platform==='shopee'?'Shopee':'TikTok'}} sebelum iklan {{shortDay(firstGap.date)}} berjalan. Jangan masukkan biaya pemakaian sebagai saldo.</p>
-     <label class="block text-xs">Nominal top-up asal sebelum PPN (Rp)<input v-model.number="opening.size" class="mb-2 block w-full rounded border p-2 text-sm" type="number" min="1"></label>
-     <label class="block text-xs">Sisa saldo dari top-up itu (Rp)<input v-model.number="opening.left" class="mb-2 block w-full rounded border p-2 text-sm" type="number" min="1"></label>
-     <label class="block text-xs">Admin transfer (Rp)<input v-model.number="opening.fee" class="mb-2 block w-full rounded border p-2 text-sm" type="number" min="0"></label>
-     <p class="mb-2 text-xs">PPN dihitung 11%. Sisa saldo tidak boleh melebihi nominal top-up asal.</p>
-     <button type="button" :disabled="!openingOK||saving||verifying" @click="applySource(true)" class="w-full rounded-lg bg-indigo-700 p-2 font-semibold text-white disabled:opacity-40">Gunakan saldo awal</button>
-    </details>
-    <p v-else-if="!candidate" class="text-xs">Saldo awal sudah digunakan. Periksa top-up yang belum tercatat untuk tanggal ini atau sebelumnya di Keuangan.</p>
-    <p class="text-xs">Pilihan disimpan bersama pembayaran bagi hasil. Tidak ada pengeluaran baru di Keuangan.</p>
-   </template>
-   <p v-if="creditCosts.invalid">{{creditCosts.invalid}} catatan saldo belum lengkap. Periksa nominal, tanggal dan platform di Keuangan.</p>
-  </div>
-  <template v-else>
-   <div class="flex justify-between"><span>PPN terpakai</span><strong>{{currency(creditCosts.tax)}}</strong></div>
-   <div class="flex justify-between"><span>Admin terpakai</span><strong>{{currency(creditCosts.admin)}}</strong></div>
-   <div v-if="creditCosts.other" class="flex justify-between"><span>Biaya lain dari top-up lama</span><strong>{{currency(creditCosts.other)}}</strong></div>
-   <div class="flex justify-between rounded-lg bg-indigo-50 p-3 font-bold text-indigo-900"><span>Total biaya iklan</span><span>{{currency(adTotal+creditCosts.total)}}</span></div>
-  </template>
-  <div v-if="creditSources.length&&!frozenAlloc" class="flex flex-wrap justify-between gap-2 rounded-lg bg-slate-50 p-2 text-xs"><span>Saldo diterapkan untuk perhitungan ini. Tersimpan saat pembayaran dicatat.</span><button type="button" :disabled="saving||verifying" class="font-semibold text-indigo-700 underline" @click="undoSource">Batalkan pilihan terakhir</button></div>
+  <div class="flex justify-between gap-2"><span>PPN{{creditCosts.missing?' (termasuk estimasi)':''}}</span><strong>{{currency(creditCosts.tax)}}</strong></div>
+  <div class="flex justify-between gap-2"><span>Admin terhitung</span><strong>{{currency(creditCosts.admin)}}</strong></div>
+  <div v-if="creditCosts.other" class="flex justify-between gap-2"><span>Biaya lain dari top-up</span><strong>{{currency(creditCosts.other)}}</strong></div>
+  <div class="flex flex-wrap justify-between gap-2 rounded-lg bg-indigo-50 p-3 font-bold text-indigo-900"><span>{{creditCosts.missing?'Total sementara':'Total biaya iklan'}}</span><span>{{currency(adTotal+creditCosts.total)}}</span></div>
+  <p v-if="creditCosts.missing" class="text-xs leading-5 text-slate-600">{{currency(creditCosts.missing)}} sudah termasuk dalam pemakaian. PPN 11% sebesar {{currency(creditCosts.estimatedTax)}} sudah dihitung. Admin untuk bagian ini menyusul jika bukti top-up tersedia.</p>
+  <p v-if="creditCosts.adjustment" class="text-xs text-slate-600">Koreksi biaya iklan periode sebelumnya {{currency(creditCosts.adjustment)}} sudah masuk ke saldo dan koreksi.</p>
+  <p v-if="creditCosts.invalid" class="text-sm text-amber-800">Ada {{creditCosts.invalid}} catatan tidak valid di Keuangan. Periksa nominal, tanggal dan platform.</p>
   <details class="text-xs text-slate-600"><summary class="cursor-pointer font-semibold">Riwayat dan rincian saldo</summary>
   <details v-if="creditCosts.legacy?.length" class="rounded-lg bg-slate-50 p-3 text-xs">
    <summary class="cursor-pointer font-semibold">{{creditCosts.legacy.length}} top-up format lama terbaca · Lihat rincian</summary>
@@ -274,7 +241,7 @@
    <p v-for="(r,i) in creditCosts.review" :key="i" class="py-1">{{shortDay(r.date)}} · {{r.platform||'Platform belum diketahui'}} · {{currency(r.paid)}}</p>
   </details>
   <details v-if="creditCosts.gaps?.length" class="text-xs text-amber-900">
-   <summary class="cursor-pointer font-semibold">Penggunaan sebelum saldo tersedia</summary>
+   <summary class="cursor-pointer font-semibold">Pemakaian dengan estimasi PPN</summary>
    <div class="max-h-44 overflow-auto"><p v-for="(gap,i) in creditCosts.gaps" :key="i" class="py-1">{{shortDay(gap.date)}} · {{gap.platform}} · {{stores.find(s=>String(s.id)===String(gap.store))?.name||gap.store}} · {{currency(gap.amount)}}</p></div>
   </details>
   <details v-if="creditCosts.used?.length">
@@ -383,7 +350,7 @@
                                 <p :class="check.ok?'text-emerald-700':'text-red-700'" class="font-semibold">{{check.ok?'✓':'✕'}} {{check.label}} <span v-if="!check.ok">({{check.issues}} masalah)</span></p><p class="mt-1 text-slate-600">{{check.detail}}</p>
                             </div>
                             <div v-if="verification.differences.length" class="text-xs text-red-700"><p class="font-semibold">Cache berbeda dari server. Muat ulang data, lalu validasi ulang.</p><p v-for="d in verification.differences" :key="d.key">{{d.label}}: cache {{currency(d.local)}} / server {{currency(d.server)}}</p><button type="button" class="mt-2 underline" @click="refreshForValidation">Sinkronkan data ulang</button></div>
-                            <label v-if="verification.ok && !verification.differences.length" class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="attested" class="mt-1"><span>Saya sudah memeriksa pencairan, retur, kelengkapan biaya di Pendataan Iklan dan biaya lain. Saya memastikan kas bebas setelah modal kerja dan cadangan tersedia minimal {{currency(requiredCash)}} untuk seluruh sisa pembayaran. Kerugian awal dan cadangan sudah sesuai.</span></label>
+                            <label v-if="verification.ok && !verification.differences.length" class="flex items-start gap-2 text-sm"><input type="checkbox" v-model="attested" class="mt-1"><span><strong v-if="alloc?.credit?.missing" class="block mb-1">Saya setuju memakai estimasi PPN 11% untuk {{currency(alloc.credit.missing)}} dan memperhitungkan selisih biaya di periode berikutnya jika bukti tersedia.</strong>Saya sudah memeriksa pencairan, retur, kelengkapan biaya di Pendataan Iklan dan biaya lain. Saya memastikan kas bebas setelah modal kerja dan cadangan tersedia minimal {{currency(requiredCash)}} untuk seluruh sisa pembayaran. Kerugian awal dan cadangan sudah sesuai.</span></label>
                         </template>
                     </div>
                     <div class="mt-4 flex flex-col gap-4 rounded-xl border border-slate-200 p-4 lg:flex-row lg:items-end lg:justify-between">
@@ -559,42 +526,10 @@ const dailyAds=ref([]);
 const useDaily=computed(()=>!frozenAlloc.value||frozenAlloc.value.adsSource==='daily');
 const profitLedger=computed(()=>weeklyCore.withDailySpend(financeRecords.value,dailyAds.value,records.value,periodStart.value,periodEnd.value));
 watch(dailyAds,clearVerification);
-const creditSources=ref([]);
-const receiptInput=ref(null);
-const opening=ref({size:'',left:'',fee:1000});
-const firstGap=computed(()=>creditCosts.value?.gaps?.[0]);
-const storeLabel=g=>props.stores?.find(s=>String(s.id)===String(g.store))?.name||g.store||g.platform;
-const receiptId=ref('');
-const receiptOptions=computed(()=>{
- const gap=firstGap.value;
- if(!gap)return [];
- return creditCosts.value.review.filter(e=>e.id&&e.date&&e.date<=gap.date&&e.platform===gap.platform&&(!e.store||String(e.store)===String(gap.store))&&e.paid>e.fee).sort((a,b)=>b.date.localeCompare(a.date));
-});
-const candidate=computed(()=>receiptOptions.value.find(r=>r.id===receiptId.value)||receiptOptions.value[0]);
-const receiptSize=computed(()=>receiptInput.value??(candidate.value?Math.floor((candidate.value.paid-candidate.value.fee)/11100)*10000:0));
-const receiptTax=computed(()=>Math.round(receiptSize.value*11/100));
-const receiptOther=computed(()=>(candidate.value?.paid||0)-(candidate.value?.fee||0)-receiptSize.value-receiptTax.value);
-const receiptValid=computed(()=>Number.isSafeInteger(receiptSize.value)&&receiptSize.value>0&&receiptOther.value>=0);
-const canOpen=computed(()=>!creditCosts.value?.sources?.some(x=>x.kind==='opening'&&x.platform===firstGap.value?.platform));
-const openingOK=computed(()=>{
- const {size,left,fee}=opening.value;
- return [size,left,fee].every(Number.isSafeInteger)&&size>=left&&left>0&&fee>=0&&fee<=1000000;
-});
-function resetSourceForm(){receiptId.value='';receiptInput.value=null;opening.value={size:'',left:'',fee:1000};}
-function undoSource(){creditSources.value=creditSources.value.slice(0,-1);resetSourceForm();clearVerification();}
-function applySource(initial){
- const g=firstGap.value,c=candidate.value;
- if(!g||saving.value||verifying.value)return;
- if(initial?(!openingOK.value||!canOpen.value):(!c||!receiptValid.value))return;
- const source=initial?{kind:'opening',date:g.date,platform:g.platform,...opening.value}:{kind:'receipt',date:c.date,id:c.id,platform:c.platform,paid:c.paid,size:receiptSize.value};
- creditSources.value=[...creditSources.value,source];
- resetSourceForm();clearVerification();
-}
-watch([periodStart,periodEnd,()=>props.userId],()=>{creditSources.value=[];resetSourceForm();});
 const creditCosts=computed(()=>{
  if(!useDaily.value)return null;
  if(frozenAlloc.value)return frozenAlloc.value.credit||null;
- return creditCore.allocateCredit(financeRecords.value,dailyAds.value,periodStart.value,periodEnd.value,records.value,creditSources.value);
+ return creditCore.allocateCredit(financeRecords.value,dailyAds.value,periodStart.value,periodEnd.value,records.value);
 });
 const isSpend=e=>e.source==='ads_daily_expense'||e.adKind==='pemakaian';
 const spendValue=e=>Number(e.adKind==='pemakaian'?e.adSpend:e.jumlah??e.amount??e.nominal);
@@ -713,13 +648,13 @@ function confirmCredits(){
   topupNotice.value='Terkonfirmasi dan tersimpan di browser ini.';
  }catch{topupNotice.value='Terkonfirmasi untuk sesi ini. Browser tidak dapat menyimpan pilihan.';}
 }
-const allocationInput=()=>({creditSources:creditSources.value,weekly:!!weekView.value,actual:adTotal.value,cash:audit.value.cash===''?requiredCash.value:audit.value.cash,reserve:frozenAlloc.value?.reserve??(audit.value.reserve||0),openingLoss:priorAlloc.value?.openingLoss??(audit.value.openingLoss||0),splits:exactSplits.value.concat(topupRows().map(({id,principal})=>({id,principal})))});
+const allocationInput=()=>({weekly:!!weekView.value,actual:adTotal.value,cash:audit.value.cash===''?requiredCash.value:audit.value.cash,reserve:frozenAlloc.value?.reserve??(audit.value.reserve||0),openingLoss:priorAlloc.value?.openingLoss??(audit.value.openingLoss||0),splits:exactSplits.value.concat(topupRows().map(({id,principal})=>({id,principal})))});
 const summaryRows=computed(()=>{
  const v=verification.value,a=v?.allocation?.snapshot;
  if(!a||!v.ok||v.differences.length)return [];
  const s=a.stats;
  const ads=s.paid+s.loss+s.empty;
- return [[useDaily.value?'Total biaya iklan termasuk PPN, admin dan biaya lain':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
+ return [[a.credit?.missing?'Biaya iklan sementara':useDaily.value?'Total biaya iklan termasuk PPN, admin dan biaya lain':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
 });
 watch([audit,groupValues,overrides],clearVerification,{deep:true});
 watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={cash:'',reserve:0,openingLoss:0};requiredCash.value=0;});
@@ -1104,6 +1039,13 @@ async function validatePeriod(){
         if(g!==verificationGeneration||uid!==props.userId)return;
         const local=weekView.value?.book||reportFinancePeriod(transactions.value,financeRecords.value,start,end,props.categoryType);
         const differences=compareProfit(local,result.book||result.calculation);
+        const checked=result.allocation?.snapshot?.credit;
+        if(checked&&creditCosts.value){
+         for(const [key,label] of [['tax','PPN'],['admin','Admin'],['other','Biaya lain'],['missing','Pemakaian dengan estimasi'],['adjustment','Koreksi iklan']]){
+          const localFee=creditCosts.value[key]??0,serverFee=checked[key]??0;
+          if(localFee!==serverFee)differences.push({key,label,local:localFee,server:serverFee});
+         }
+        }
         const localShares=profitSummary.value;
         const investor=result.beneficiaries.find(x=>x.id===reportPartnerId.value),owner=result.beneficiaries.find(x=>x.id==='owner');
         if(investor&&(investor.paid!==localShares.paid))differences.push({key:'investor',label:'Pembayaran pemodal',local:localShares.paid,server:investor.paid});
@@ -1125,7 +1067,7 @@ async function recordVerifiedPayment(owner){
     if(!window.confirm('Periode bagi hasil '+shortDay(v.start)+' – '+shortDay(v.end)+' · '+(owner?'Pengelola':partner.name)+'\nCatat pembayaran yang benar-benar sudah dilakukan sebesar '+currency(value)+'? Server akan memeriksa kembali data sebelum menyimpan.'))return;
     saving.value=true;loadError.value='';successMessage.value='';
     try{
-        const result=await profitRequest(props.userId,'profit_record',{start:v.start,end:v.end,allocation:allocationInput(),digest:v.digest,attested:true,beneficiary:owner?'owner':partner.id,amount:value,paymentDate:form.value.date,method:form.value.method});
+        const result=await profitRequest(props.userId,'profit_record',{start:v.start,end:v.end,allocation:allocationInput(),digest:v.digest,attested:true,acceptDeferredAdmin:attested.value,beneficiary:owner?'owner':partner.id,amount:value,paymentDate:form.value.date,method:form.value.method});
         markSharedDirty('investment','finance');
         appendRecord({...result.payment,paymentDate:toDate(result.payment.paymentDate)});
         appendFinance({...result.finance,tanggal:toDate(result.finance.tanggal)});

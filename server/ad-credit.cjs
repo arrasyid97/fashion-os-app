@@ -105,8 +105,20 @@ function allocateCredit(finance,logs,start,end,records=[],choices=[]){
   days.get(key).left+=a.spend;
  }
  const ordered=[...days.values()].sort((a,b)=>a.date.localeCompare(b.date)||String(a.store).localeCompare(String(b.store)));
+ // Reprice earlier automatic estimates only when the underlying evidence
+ // changes. Multiple beneficiaries share one accounting period.
+ const prior=new Map();
+ for(const r of records){
+  const c=r.allocationV2?.credit;
+  if(!R.reportIsActive(r)||!c?.autoVat||r.periodEnd>=start||prior.has(r.periodStart))continue;
+  prior.set(r.periodStart,{start:r.periodStart,end:r.periodEnd,charged:c.total+(c.adjustment||0),actual:0,uncovered:0});
+ }
+ const history=[...prior.values()].sort((a,b)=>a.start.localeCompare(b.start));
+ let cursor=0;
  const cursors=new Map();
  for(const row of ordered){
+  while(cursor<history.length&&history[cursor].end<row.date)cursor++;
+  const past=history[cursor]?.start<=row.date?history[cursor]:null;
   for(const store of [row.store,'']){
    const key=pool(row.name,store),lots=pools.get(key)||[];
    let pos=cursors.get(key)||0;
@@ -115,8 +127,9 @@ function allocateCredit(finance,logs,start,end,records=[],choices=[]){
     if(lot.date>row.date)break;
     const before=lot.n,take=Math.min(row.left,lot.size-before);
     lot.n+=take;row.left-=take;
+    const part=x=>share(x,lot.n,lot.size)-share(x,before,lot.size);
+    if(past)past.actual+=part(lot.vat)+part(lot.fee)+part(lot.other);
     if(row.date>=start){
-     const part=x=>share(x,lot.n,lot.size)-share(x,before,lot.size);
      tax+=part(lot.vat);admin+=part(lot.fee);other+=part(lot.other);
      used.push({date:row.date,platform:lot.name,topup:lot.date,size:lot.size,spend:take,admin:part(lot.fee),tax:part(lot.vat),other:part(lot.other)});
     }
@@ -124,11 +137,18 @@ function allocateCredit(finance,logs,start,end,records=[],choices=[]){
    }
    cursors.set(key,pos);
   }
+  if(past)past.uncovered+=row.left;
   if(row.date>=start&&row.left){
    missing+=row.left;
    gaps.push({date:row.date,platform:row.name,store:row.store,amount:row.left});
   }
  }
- return {sources:confirmed,issues,tax,admin,other,missing,invalid:invalid+issues.length,total:tax+admin+other,used,legacy,review,gaps};
+ // Apply the configured 11% once on the uncovered amount. Never invent
+ // an opening credit or consume a later deposit to pay an earlier spend.
+ const vat11=n=>Number((BigInt(n)*11n+50n)/100n);
+ const estimatedTax=vat11(missing);
+ tax+=estimatedTax;
+ const adjustment=history.reduce((v,h)=>v+h.actual+vat11(h.uncovered)-h.charged,0);
+ return {autoVat:true,estimatedTax,adjustment,sources:confirmed,issues,tax,admin,other,missing,invalid:invalid+issues.length,total:tax+admin+other,used,legacy,review,gaps};
 }
 module.exports={allocateCredit};
