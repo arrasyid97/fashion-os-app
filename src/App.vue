@@ -11689,6 +11689,7 @@ function removePromotionTier(modelName, channelId, tierIndex) {
 
 const combinationProductionRef = ref(null);
 const productionWorkReportRef = ref(null);
+const productionScopeLive=ref(true),productionGeneration=ref(0);
 const productionEntryModelId = ref('');
 const productionEntryModel = computed(() => (state.settings.modelProduk || []).find(m => m.id === productionEntryModelId.value));
 function openProductionEntry() {
@@ -20941,11 +20942,12 @@ SKU-BAJU-PUTIH-S"
 </button>
                 </div>
 
-                <CombinationProduction :key="currentUser?.uid" ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
-                <ProductionWorkReport ref="productionWorkReportRef" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" />
+                <CombinationProduction :key="currentUser?.uid+'-'+productionGeneration" ref="combinationProductionRef" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @changed="handleCombinationUpdated" />
+                <ProductionWorkReport ref="productionWorkReportRef" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" @scope="productionScopeLive=$event" @started="productionScopeLive=true;productionGeneration++" />
+                <details v-if="!productionScopeLive && state.produksi?.length" class="mt-5"><summary class="mb-4 cursor-pointer font-semibold text-slate-600">Arsip formulir produksi lama</summary>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                     <div class="bg-slate-50 p-4 rounded-xl border border-slate-200">
-                        <label class="block text-sm font-semibold text-slate-700 mb-2">Laporan produksi lama (sebelum workspace stok potongan)</label>
+                        <label class="block text-sm font-semibold text-slate-700 mb-2">Laporan khusus formulir lama</label>
                         <div class="flex flex-wrap gap-2">
                             <button @click="showModal('analisisModel')" class="flex-1 text-sm bg-white border border-slate-300 text-slate-700 font-bold py-2 px-3 rounded-lg hover:bg-slate-100">Analisis Model</button>
                             <button @click="showModal('ringkasanJadi')" class="flex-1 text-sm bg-white border border-slate-300 text-slate-700 font-bold py-2 px-3 rounded-lg hover:bg-slate-100">Ringkasan Jadi</button>
@@ -21031,6 +21033,7 @@ SKU-BAJU-PUTIH-S"
         Muat Lebih Banyak
     </button>
 </div>
+                </details>
             </div>
         </div>
     </div>

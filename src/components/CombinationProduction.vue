@@ -656,7 +656,7 @@ watch(shown,visible=>{if(visible&&!pending.value){try{const saved=localStorage.g
 async function write(body,message){
     if(!canWrite.value)return;
     if(!window.confirm(message))return;
-    remember({...body,operationId:newId()});
+    remember({...body,live:!!data.value.live,operationId:newId()});
     await retry();
 }
 async function retry(){
