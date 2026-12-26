@@ -218,13 +218,21 @@
 <section class="rounded-xl border bg-white p-4 space-y-3 text-sm">
 <div v-if="adTotal!==null" class="space-y-2">
  <h4 class="font-bold">{{useDaily?'Pendataan Iklan':'Riwayat iklan terkunci'}} · {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</h4>
- <div class="flex justify-between font-bold"><span>Total pemakaian</span><span>{{currency(adTotal)}}</span></div>
+ <div class="flex flex-wrap justify-between gap-2 rounded-lg p-3 font-bold" :class="ledgerSpend.length?'bg-emerald-50 text-emerald-900':'bg-slate-50'">
+  <span>{{useDaily && ledgerSpend.length?'Pemakaian iklan terbaca':'Total pemakaian'}}</span>
+  <span>{{currency(adTotal)}}</span>
+ </div>
  <template v-if="creditCosts">
-  <p class="text-xs text-slate-600">Pemakaian dari Pendataan Iklan. PPN dan admin dibagi sesuai saldo top-up yang dipakai, mulai dari saldo tertua per platform.</p>
-  <div v-if="creditCosts.missing || creditCosts.invalid" class="rounded-lg bg-amber-50 p-3 text-amber-900">
-   <p v-if="creditCosts.missing">{{currency(creditCosts.missing)}} pemakaian belum memiliki saldo yang cocok.</p>
-   <p v-if="creditCosts.invalid">{{creditCosts.invalid}} top-up belum lengkap.</p>
-   Periksa tanggal, platform dan nominal top-up di Keuangan. Pembayaran menunggu data lengkap.
+  <p class="text-xs text-slate-600">Biaya pemakaian berasal dari Pendataan Iklan. Fashion OS memakai riwayat top-up di Keuangan untuk menghitung bagian PPN dan admin.</p>
+  <div v-if="creditCosts.missing || creditCosts.invalid" role="status" class="space-y-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+   <strong>PPN dan admin belum bisa dihitung lengkap</strong>
+   <template v-if="creditCosts.missing">
+    <div class="flex flex-wrap justify-between gap-1"><span>Pemakaian yang cocok dengan top-up</span><strong>{{currency(adTotal-creditCosts.missing)}}</strong></div>
+    <div class="flex flex-wrap justify-between gap-1"><span>Pemakaian yang perlu dicocokkan</span><strong>{{currency(creditCosts.missing)}}</strong></div>
+    <p class="text-xs">Kedua angka ini sudah termasuk dalam total pemakaian di atas. Tidak perlu memasukkan ulang biaya iklan.</p>
+   </template>
+   <p v-if="creditCosts.invalid">Ada {{creditCosts.invalid}} catatan top-up yang belum lengkap.</p>
+   <p class="text-xs">Periksa tanggal, platform, saldo awal dan nominal top-up di Keuangan. Pembayaran bagi hasil menunggu sampai PPN dan admin bisa dihitung lengkap.</p>
   </div>
   <template v-else>
    <div class="flex justify-between"><span>PPN terpakai</span><strong>{{currency(creditCosts.tax)}}</strong></div>
@@ -241,7 +249,7 @@
    <p v-for="(r,i) in creditCosts.review" :key="i" class="py-1">{{shortDay(r.date)}} · {{r.platform||'Platform belum diketahui'}} · {{currency(r.paid)}}</p>
   </details>
   <details v-if="creditCosts.gaps?.length" class="text-xs text-amber-900">
-   <summary class="cursor-pointer font-semibold">Tanggal pemakaian yang kekurangan saldo</summary>
+   <summary class="cursor-pointer font-semibold">Lihat tanggal dan toko yang perlu dicocokkan dengan top-up</summary>
    <div class="max-h-44 overflow-auto"><p v-for="(gap,i) in creditCosts.gaps" :key="i" class="py-1">{{shortDay(gap.date)}} · {{gap.platform}} · {{stores.find(s=>String(s.id)===String(gap.store))?.name||gap.store}} · {{currency(gap.amount)}}</p></div>
   </details>
   <details v-if="creditCosts.used?.length">

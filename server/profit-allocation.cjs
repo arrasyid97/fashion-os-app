@@ -229,8 +229,8 @@ function allocate(data,options,book){
  // Retain the amounts actually charged in locked periods, once per range.
  const previousCredit=total([...new Map(previous.map(r=>[r.periodStart,r.allocationV2.credit?.total||0])).values()],Number);
  const credit=same?same.allocationV2.credit:data.credit;
- if(credit?.missing)fail('Pemakaian belum tertutup saldo top-up. Periksa tanggal, platform dan saldo awal di Keuangan.');
- if(credit?.invalid)fail('Ada rincian top-up tidak lengkap. Periksa saldo, platform, PPN dan admin di Keuangan.');
+ if(credit?.missing)fail('Pemakaian iklan sudah terbaca. PPN dan admin belum lengkap karena sebagian pemakaian belum cocok dengan top-up di Keuangan.');
+ if(credit?.invalid)fail('PPN dan admin belum lengkap. Periksa rincian top-up di Keuangan.');
  const extra=credit?.total||0;
  const operatingCosts=extra+book.operatingCosts-currentSpend-currentPrincipal+charge-fees.added+fees.charged;
  const periodProfit=book.payoutAmount-book.soldHpp-operatingCosts;
