@@ -232,17 +232,18 @@
     <p class="text-xs">Kedua angka ini sudah termasuk dalam total pemakaian di atas. Tidak perlu memasukkan ulang biaya iklan.</p>
    </template>
    <p v-if="creditCosts.invalid">Ada {{creditCosts.invalid}} catatan top-up yang belum lengkap.</p>
-   <p class="text-xs">Periksa tanggal, platform, saldo awal dan nominal top-up di Keuangan. Pembayaran bagi hasil menunggu sampai PPN dan admin bisa dihitung lengkap.</p>
+   <p class="text-xs">Saldo hanya bisa dipakai sejak tanggal top-up. Periksa saldo awal dan riwayat top-up di Keuangan. Pembayaran bagi hasil menunggu sampai PPN dan admin bisa dihitung lengkap.</p>
   </div>
   <template v-else>
    <div class="flex justify-between"><span>PPN terpakai</span><strong>{{currency(creditCosts.tax)}}</strong></div>
    <div class="flex justify-between"><span>Admin terpakai</span><strong>{{currency(creditCosts.admin)}}</strong></div>
+   <div v-if="creditCosts.other" class="flex justify-between"><span>Biaya lain dari top-up lama</span><strong>{{currency(creditCosts.other)}}</strong></div>
    <div class="flex justify-between rounded-lg bg-indigo-50 p-3 font-bold text-indigo-900"><span>Total biaya iklan</span><span>{{currency(adTotal+creditCosts.total)}}</span></div>
   </template>
   <details v-if="creditCosts.legacy?.length" class="rounded-lg bg-slate-50 p-3 text-xs">
    <summary class="cursor-pointer font-semibold">{{creditCosts.legacy.length}} top-up format lama terbaca · Lihat rincian</summary>
    <p class="my-2">Saldo dihitung dari total setelah admin dengan PPN 11%. Jika admin transfer tidak tercatat, asumsi Rp1.000. Cocokkan dengan bukti top-up.</p>
-   <div class="max-h-44 overflow-auto"><p class="border-t py-2" v-for="(l,i) in creditCosts.legacy" :key="i">{{shortDay(l.date)}} · {{l.platform}} · Saldo {{currency(l.size)}} + PPN {{currency(l.vat)}} + admin {{currency(l.fee)}} = {{currency(l.size+l.vat+l.fee)}}</p></div>
+   <div class="max-h-44 overflow-auto"><p class="border-t py-2" v-for="(l,i) in creditCosts.legacy" :key="i">{{shortDay(l.date)}} · {{l.platform}} · Saldo {{currency(l.size)}} + PPN {{currency(l.vat)}} + admin {{currency(l.fee)}}<span v-if="l.other"> + biaya lain {{currency(l.other)}}</span> = {{currency(l.size+l.vat+l.fee+(l.other||0))}}</p></div>
   </details>
   <details v-if="creditCosts.review?.length" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
    <summary class="cursor-pointer font-semibold">{{creditCosts.review.length}} biaya lama belum dikenali sebagai top-up</summary>
@@ -257,7 +258,7 @@
    <div class="max-h-56 overflow-auto">
     <div v-for="(part,i) in creditCosts.used" :key="i" class="border-b py-2 text-xs">
      <strong>{{shortDay(part.date)}} · {{part.platform==='shopee'?'Shopee':'TikTok'}} · {{currency(part.spend)}}</strong>
-     <p>Top-up {{shortDay(part.topup)}} sebesar {{currency(part.size)}} · PPN {{currency(part.tax)}} · Admin {{currency(part.admin)}}</p>
+     <p>Top-up {{shortDay(part.topup)}} sebesar {{currency(part.size)}} · PPN {{currency(part.tax)}} · Admin {{currency(part.admin)}}<span v-if="part.other"> · Biaya lain {{currency(part.other)}}</span></p>
     </div>
    </div>
   </details>
@@ -661,7 +662,7 @@ const summaryRows=computed(()=>{
  if(!a||!v.ok||v.differences.length)return [];
  const s=a.stats;
  const ads=s.paid+s.loss+s.empty;
- return [[useDaily.value?'Total biaya iklan termasuk PPN dan admin':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
+ return [[useDaily.value?'Total biaya iklan termasuk PPN, admin dan biaya lain':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
 });
 watch([audit,groupValues,overrides],clearVerification,{deep:true});
 watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={cash:'',reserve:0,openingLoss:0};requiredCash.value=0;});

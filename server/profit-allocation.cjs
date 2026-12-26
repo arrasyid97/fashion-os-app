@@ -242,7 +242,7 @@ function allocate(data,options,book){
  if(!money(reserve)||!money(cash))fail('Isi kas bebas dan cadangan risiko dalam rupiah.');
  const basis=Math.max(0,balance-(money(reserve)?reserve:0));
  if(!money(basis))fail('Nilai laba tidak valid.');
- const snapshot={...(credit?{credit:{tax:credit.tax,admin:credit.admin,total:extra}}:{}),...(data.fromDaily?{adsSource:'daily'}:{}),...(data.week?{weeklyKeys:data.week.keys}:{}),origin,splits,currentPrincipal,fees,directFees,manualFees:directFees+fees.charged+extra,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
+ const snapshot={...(credit?{credit:{tax:credit.tax,admin:credit.admin,other:credit.other||0,total:extra}}:{}),...(data.fromDaily?{adsSource:'daily'}:{}),...(data.week?{weeklyKeys:data.week.keys}:{}),origin,splits,currentPrincipal,fees,directFees,manualFees:directFees+fees.charged+extra,openingLoss:openingLoss||0,topups,actual:currentSpend,reserve:money(reserve)?reserve:0,balance,stats,correction,periodProfit,operatingCosts};
  const frozen=same?.allocationV2;
  if(frozen&&(frozen.reserve!==reserve||JSON.stringify(frozen.topups)!==JSON.stringify(topups)))fail('Gunakan cadangan dan saldo saat periode dikunci.');
  const payable=frozen?same.profitBasis:basis;

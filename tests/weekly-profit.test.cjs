@@ -140,3 +140,20 @@ test('store totals distinguish orders, pcs, delayed payments and ads-only stores
  assert.deepEqual([b.list[0].name,b.list[0].gross,b.list[0].paid,b.list[0].hpp,b.list[0].ads],['Toko Utama',120,100,35,90]);
  assert.equal(b.list[2].orders,0);
 });
+test('legacy Shopee 223k plus bank fee credits 200k each and allocates the difference once',()=>{
+ const lots=[5,6,7].map(n=>({...oldTransfer(224000),id:String(n),tanggal:d(n)}));
+ const x=allocateCredit(lots,[log(5,137198)],d(1),d(7));
+ assert.equal(x.legacy.length,3);
+ assert.deepEqual([x.missing,x.legacy.reduce((a,b)=>a+b.size,0),x.tax,x.admin,x.other,x.total],[0,600000,15092,686,686,16464]);
+ const full=allocateCredit(lots,[log(5,137198),log(8,462802)],d(1),d(8));
+ assert.deepEqual([full.admin,full.tax,full.other,full.total],[3000,66000,3000,72000]);
+ assert.equal(allocateCredit(lots,[log(4,100),log(5,137098)],d(1),d(7)).missing,100);
+ const result=assess({...data,finance:lots,ads:[log(5,1000)]});check(result);
+ assert.equal(result.calculation.operatingCosts,1120);
+ assert.equal(result.allocation.snapshot.credit.other,5);
+});
+test('legacy exception does not change TikTok, direct costs, or explicit VAT',()=>{
+ const old=oldTransfer(224000);
+ const x=allocateCredit([{...old,kategori:'Iklan TikTok'},{...old,adKind:'biaya'},reserve('shopee',200000,23000,1000)],[log(2,200000)],d(1),d(7));
+ assert.equal(x.legacy.length,0);assert.deepEqual([x.tax,x.admin,x.other],[23000,1000,0]);
+});

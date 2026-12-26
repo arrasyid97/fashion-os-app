@@ -20,6 +20,11 @@ function legacyCredit(e){
  const fee=R.reportAmount(e.adAdmin??e.adminFee)??(match?Number(match[1].replace(/\./g,'')):/tunai|cash/i.test(text)?0:1000);
  if(!money(paid)||!money(fee)||paid<=fee)return null;
  const base=paid-fee;
+ // Confirmed Shopee legacy receipt: 223000 before the separate bank fee.
+ // Keep the residual distinct from VAT and the one bank charge.
+ if(platform(e)==='shopee'&&base===223000&&fee===1000&&e.adTax==null){
+  return {size:200000,vat:22000,fee,other:1000};
+ }
  const size=Math.round(base*100/111);
  const vat=Math.round(size*11/100);
  if(size<=0||size+vat!==base||size%1000!==0)return null;
@@ -27,7 +32,7 @@ function legacyCredit(e){
 }
 function allocateCredit(finance,logs,start,end){
  const pools=new Map(),days=new Map(),used=[],legacy=[],review=[],gaps=[];
- let tax=0,admin=0,missing=0,invalid=0;
+ let tax=0,admin=0,other=0,missing=0,invalid=0;
  const pool=(name,store)=>JSON.stringify([name,String(store||'')]);
  for(const e of finance){
   if(!R.reportIsActive(e)||!['pengeluaran','biaya'].includes(e.jenis)||e.excludeFromProfitCalculation||e.isCapitalPartnershipTransfer||e.isProfitDistribution||e.source==='ads_daily_expense'||e.adKind==='pemakaian'||e.adKind==='biaya')continue;
@@ -38,13 +43,13 @@ function allocateCredit(finance,logs,start,end){
    if(!e.adKind&&e.adPrincipal==null&&R.reportIsAdsExpense(e))review.push({date,platform:name,paid:R.reportAmount(e.jumlah??e.amount??e.nominal)});
    continue;
   }
-  const size=parsed?.size??e.adPrincipal;
+  const size=parsed?.size??e.adPrincipal,extra=parsed?.other??0;
   const vat=parsed?.vat??e.adTax??Math.round(size*0.11),fee=parsed?.fee??e.adAdmin??1000;
-  if(!date||!name||!size||![size,vat,fee].every(money)||R.reportAmount(e.jumlah??e.amount??e.nominal)!==size+vat+fee){invalid++;continue;}
+  if(!date||!name||!size||![size,vat,fee].every(money)||R.reportAmount(e.jumlah??e.amount??e.nominal)!==size+vat+fee+extra){invalid++;continue;}
   if(parsed)legacy.push({date,platform:name,...parsed});
   const id=pool(name,e.channelId);
   if(!pools.has(id))pools.set(id,[]);
-  pools.get(id).push({date,name,id:String(e.id),time:e.adRecordedAt||0,size,vat,fee,n:0});
+  pools.get(id).push({date,name,id:String(e.id),time:e.adRecordedAt||0,size,vat,fee,other:extra,n:0});
  }
  for(const lots of pools.values())lots.sort((a,b)=>a.date.localeCompare(b.date)||a.time-b.time||a.id.localeCompare(b.id));
  for(const a of logs){
@@ -67,8 +72,8 @@ function allocateCredit(finance,logs,start,end){
     lot.n+=take;row.left-=take;
     if(row.date>=start){
      const part=x=>share(x,lot.n,lot.size)-share(x,before,lot.size);
-     tax+=part(lot.vat);admin+=part(lot.fee);
-     used.push({date:row.date,platform:lot.name,topup:lot.date,size:lot.size,spend:take,admin:part(lot.fee),tax:part(lot.vat)});
+     tax+=part(lot.vat);admin+=part(lot.fee);other+=part(lot.other);
+     used.push({date:row.date,platform:lot.name,topup:lot.date,size:lot.size,spend:take,admin:part(lot.fee),tax:part(lot.vat),other:part(lot.other)});
     }
     if(lot.n===lot.size)pos++;
    }
@@ -79,6 +84,6 @@ function allocateCredit(finance,logs,start,end){
    gaps.push({date:row.date,platform:row.name,store:row.store,amount:row.left});
   }
  }
- return {tax,admin,missing,invalid,total:tax+admin,used,legacy,review,gaps};
+ return {tax,admin,other,missing,invalid,total:tax+admin+other,used,legacy,review,gaps};
 }
 module.exports={allocateCredit};
