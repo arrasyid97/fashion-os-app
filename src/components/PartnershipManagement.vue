@@ -116,10 +116,37 @@
                     </details></div>
 <p class="text-sm text-slate-600">Laba setelah alokasi iklan dan bagian masing-masing muncul setelah data periode ini lolos validasi.</p>
                 </div>
+<section class="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
+ <div class="flex flex-wrap items-center justify-between gap-2">
+  <h3 class="font-bold text-slate-900">Kalender bagi hasil</h3>
+  <input aria-label="Bulan penjualan" type="month" :value="calMonth" @change="changeMonth($event.target.value)" class="rounded-lg border border-slate-300 p-2 text-sm">
+ </div>
+ <div class="mt-3 grid grid-cols-7 gap-1 text-center text-xs">
+  <span v-for="name in ['Sen','Sel','Rab','Kam','Jum','Sab','Min']" :key="name" class="py-2 font-semibold text-slate-500">{{ name }}</span>
+  <div v-for="i in calOffset" :key="'gap'+i"></div>
+  <button v-for="d in calDays" :key="d.date" type="button" @click="pickWeek(d.date)" :title="d.title" :aria-label="d.date+' '+d.title" :aria-pressed="d.selected"
+   class="rounded-lg py-3 font-bold" :class="[d.color,d.selected?'ring-2 ring-inset ring-indigo-600':'']">{{d.n}}</button>
+ </div>
+ <div class="mt-3 flex flex-wrap gap-3 text-xs font-semibold"><span class="text-emerald-700">● Terkunci</span><span class="text-indigo-700">● Bisa divalidasi</span><span class="text-amber-700">● Menunggu</span><span class="text-blue-700">● Berjalan</span></div>
+ <div v-if="weekView" class="mt-4 rounded-xl bg-slate-50 p-3 text-sm">
+  <strong>Penjualan dan iklan {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</strong>
+  <p>Jadwal bagi hasil {{shortDay(weekView.due)}} · Dana dilepas sampai {{shortDay(weekView.cutoff)}}</p>
+  <p v-if="frozenAlloc" class="font-semibold text-emerald-700">Terkunci · Lihat sisa pembayaran di bawah.</p>
+  <p v-else-if="weekView.due>today" class="text-amber-800">Angka sementara. Validasi dibuka pada jadwal bagi hasil.</p>
+  <div class="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+   <div v-for="[name,count] in weekCounts" :key="name" class="rounded-lg bg-white p-3 text-xs text-slate-600">{{name}}<strong class="block text-xl text-slate-900">{{count}}</strong></div>
+  </div>
+  <p class="text-xs">Total dihitung = cair periode ini + susulan. Iklan dipotong sesuai tanggal pemakaian. Pesanan yang belum cair menunggu periode berikutnya.</p>
+  <details v-for="[label,list] in weekLists" :key="label" class="mt-2">
+   <summary class="cursor-pointer font-semibold text-indigo-700">{{label}} ({{list.length}})</summary>
+   <div class="max-h-56 overflow-auto"><div v-for="t in list" :key="t.id" class="border-b py-2 text-xs break-words">{{t.channel || t.platform}} · {{t.marketplaceOrderId}} · Pesan {{shortDay(sale(t))}} · {{t.tanggalPencairan?'Cair '+shortDay(reportDate(t.tanggalPencairan)):'Belum cair'}}</div></div>
+  </details>
+  <p v-for="msg in weekView.issues" :key="msg" class="text-rose-700">{{msg}}</p>
+ </div>
+ <p v-else class="mt-3 text-sm">Periode lama · {{periodStart}} – {{periodEnd}}</p>
+</section>
                 <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label class="block"><span class="mb-1 block text-xs font-medium">Pemodal</span><select v-model="reportPartnerId" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih pemodal</option><option v-for="partner in partners" :key="partner.id" :value="partner.id">{{ partner.name }}</option></select></label>
-                    <label class="block"><span class="mb-1 block text-xs font-medium">Periode mulai</span><input v-model="periodStart" type="date" class="w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
-                    <label class="block"><span class="mb-1 block text-xs font-medium">Periode selesai</span><input v-model="periodEnd" type="date" class="w-full rounded-lg border border-slate-300 p-2 text-sm"></label>
                     <div class="flex items-end text-sm text-slate-500">Bagi hasil sesuai kesepakatan: {{ selectedPartner ? selectedPartner.profitShare : 0 }}%</div>
                 </div>
                 <div v-if="reportPartnerId && periodStart && periodEnd && periodStart <= periodEnd" class="mt-5">
@@ -130,8 +157,8 @@
 <div class="rounded-xl p-4 bg-slate-50 text-sm">Iklan terpakai semua toko<strong class="block text-lg">{{adTotal===null?'Belum terbaca':currency(adTotal)}}</strong></div>
 <div v-for="[label,value] in summaryRows" :key="label" class="rounded-xl p-4 bg-indigo-50 text-sm">{{label}}<strong class="block text-lg">{{currency(value)}}</strong></div>
 <div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm">
-<template v-if="periodEnd>=today"><strong>Periode masih berjalan</strong><button v-if="periodStart<=yesterday" type="button" class="block underline" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></template>
-<template v-else><strong>{{verifying?'Memeriksa data…':verificationError?'Validasi gagal':verification?'Periksa hasil validasi':'Laba bersih belum divalidasi'}}</strong><p class="text-xs">Gunakan periode yang sudah berakhir.</p><a href="#audit-iklan" class="block underline">Hitung bagi hasil</a></template></div>
+<template v-if="periodEnd>=today || (weekView && weekView.due>today)"><strong>Menunggu jadwal bagi hasil</strong></template>
+<template v-else><strong>{{verifying?'Memeriksa data…':verificationError?'Validasi gagal':verification?'Periksa hasil validasi':'Laba bersih belum divalidasi'}}</strong><p class="text-xs">Periksa rincian lalu klik Hitung bagi hasil.</p><a href="#audit-iklan" class="block underline">Hitung bagi hasil</a></template></div>
                     </div>
 
                     <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
@@ -155,7 +182,6 @@
 </div></div></details>
 <details v-if="testPayments.length"><summary class="cursor-pointer">Bagi hasil uji yang dikecualikan ({{testPayments.length}})</summary>
 <div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="text-red-700 font-semibold" @click="removeEntry(row,'testHistory')">Hapus data uji</button></div></details>
-<p v-if="periodEnd>=today" class="rounded-lg bg-indigo-50 p-3">Untuk validasi, pilih periode yang sudah berakhir. <button type="button" v-if="periodStart<=yesterday" class="font-bold text-indigo-800" @click="periodEnd=yesterday">Gunakan sampai {{yesterday}}</button></p>
 <p v-if="reviewNotice" role="status" class="rounded-lg bg-slate-100 p-2">{{reviewNotice}}</p>
 </details>
 <p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
@@ -203,7 +229,7 @@
 <p v-if="topupNotice" role="status" class="text-xs font-semibold text-emerald-800">{{topupNotice}}</p>
 </details>
 </section>
-                        <button type="button" @click="validatePeriod" :disabled="verifying || saving || loading || !periodStart || !periodEnd || periodStart > periodEnd || periodEnd >= today" class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300">{{ verifying ? 'Memeriksa server…' : 'Hitung bagi hasil' }}</button>
+                        <button type="button" @click="validatePeriod" :disabled="(weekView && weekView.due>today) || verifying || saving || loading || !periodStart || !periodEnd || periodStart > periodEnd || periodEnd >= today" class="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:bg-slate-300">{{ verifying ? 'Memeriksa server…' : 'Hitung bagi hasil' }}</button>
                         <p v-if="periodEnd >= today" class="text-xs text-amber-800">Pilih periode yang telah berakhir (maksimal kemarin).</p>
                         <p v-if="verificationError" class="text-sm text-red-700">{{verificationError}}</p>
                         <template v-if="verification"><section v-if="alloc" class="rounded-xl border bg-white p-4 space-y-3">
@@ -344,7 +370,6 @@ const props = defineProps({
 });
 const emit = defineEmits(['completed']);
 const today = reportDate(new Date());
-const thisMonthStart = today.slice(0,7)+'-01';
 const partners = ref([]);
 const records = ref([]);
 const financeRecords = ref([]);
@@ -356,8 +381,39 @@ const successMessage = ref('');
 const partnerForm = ref({ name: '', amount: '', profitShare: '', date: today });
 const capitalForm = ref({ partnerId: '', amount: '', date: today, note: '' });
 const reportPartnerId = ref('');
-const periodStart = ref(thisMonthStart);
-const periodEnd = ref(today.endsWith('-01')?today:new Date(Date.parse(today)-86400000).toISOString().slice(0,10));
+import weeklyCore from '../../server/weekly-profit.cjs';
+const {period:weekOf,weekly,sale}=weeklyCore;
+const lastDue=weekOf(new Date(Date.parse(today)-7*86400000).toISOString().slice(0,10));
+const initial=lastDue.due<=today?lastDue:weekOf(new Date(Date.parse(lastDue.start)-86400000).toISOString().slice(0,10));
+const periodStart=ref(initial.start);
+const periodEnd=ref(initial.end);
+const calMonth=computed(()=>periodStart.value.slice(0,7));
+const calOffset=computed(()=>(new Date(calMonth.value+'-01').getUTCDay()+6)%7);
+const shortDay=d=>d?new Date(d).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
+function pickWeek(d){
+ const old=records.value.find(r=>['profit_share','owner_profit_share'].includes(r.recordType)&&r.periodStart<=d&&r.periodEnd>=d);
+ const w=old?{start:old.periodStart,end:old.periodEnd}:weeklyCore.schedule(d,records.value);
+ periodStart.value=w.start;
+ periodEnd.value=w.end;
+}
+function changeMonth(m){if(m&&m.length===7&&+m.slice(0,4)>=1000&&+m.slice(0,4)<9999)pickWeek(m+'-01');}
+const calDays=computed(()=>Array.from({length:+weekOf(calMonth.value+'-22').end.slice(-2)},(_,i)=>{
+ const date=calMonth.value+'-'+String(i+1).padStart(2,'0');
+ const w=weekOf(date);
+ const locked=records.value.some(r=>r.periodStart<=date&&r.periodEnd>=date&&['profit_share','owner_profit_share'].includes(r.recordType));
+ const [title,color]=locked?['Terkunci','bg-emerald-100 text-emerald-800']:w.due<=today?['Bisa divalidasi','bg-indigo-100 text-indigo-800']:w.end<today?['Menunggu','bg-amber-100 text-amber-800']:w.start<=today?['Berjalan','bg-blue-100 text-blue-800']:['Mendatang','bg-slate-100 text-slate-500'];
+ return {date,n:i+1,title,color,selected:date>=periodStart.value&&date<=periodEnd.value};
+}));
+const weekView=computed(()=>{
+ const w=weeklyCore.schedule(periodStart.value,records.value);
+ if(w.start!==periodStart.value||w.end!==periodEnd.value||(frozenAlloc.value&&!frozenAlloc.value.weeklyKeys))return null;
+ return weekly(transactions.value,financeRecords.value,records.value,w.start,w.end,today,props.categoryType);
+});
+const weekCounts=computed(()=>{
+ const {rows,late,pending}=weekView.value;
+ return [['Cair periode ini',rows.length-late.length],['Susulan',late.length],['Total dihitung',rows.length],['Menunggu',pending.length]];
+});
+const weekLists=computed(()=>[['Pesanan susulan',weekView.value.late],['Menunggu periode berikutnya',weekView.value.pending],['Semua yang dihitung',weekView.value.rows]]);
 const verification=ref(null), verifying=ref(false), verificationError=ref(''), attested=ref(false);
 const verificationReady=computed(()=>verification.value?.ok===true&&verification.value.start===periodStart.value&&verification.value.end===periodEnd.value&&!verification.value.differences.length&&attested.value&&!verifying.value);
 let verificationGeneration=0;
@@ -373,7 +429,7 @@ const adTotal=computed(()=>{
  return entries.every(x=>Number.isSafeInteger(x.spend)&&x.spend>=0)?entries.reduce((n,x)=>n+x.spend,0):null;
 });
 const grossPaid=computed(()=>{
- const rows=transactions.value.filter(t=>{
+ const rows=weekView.value?.rows||transactions.value.filter(t=>{
   const d=reportDate(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt);
   return reportOrderState(t)==='settled'&&d>=periodStart.value&&d<=periodEnd.value;
  });
@@ -449,7 +505,7 @@ function confirmCredits(){
   topupNotice.value='Terkonfirmasi dan tersimpan di browser ini.';
  }catch{topupNotice.value='Terkonfirmasi untuk sesi ini. Browser tidak dapat menyimpan pilihan.';}
 }
-const allocationInput=()=>({actual:adTotal.value,cash:audit.value.cash===''?requiredCash.value:audit.value.cash,reserve:frozenAlloc.value?.reserve??(audit.value.reserve||0),openingLoss:priorAlloc.value?.openingLoss??(audit.value.openingLoss||0),splits:topupRows().map(({id,principal})=>({id,principal}))});
+const allocationInput=()=>({weekly:!!weekView.value,actual:adTotal.value,cash:audit.value.cash===''?requiredCash.value:audit.value.cash,reserve:frozenAlloc.value?.reserve??(audit.value.reserve||0),openingLoss:priorAlloc.value?.openingLoss??(audit.value.openingLoss||0),splits:topupRows().map(({id,principal})=>({id,principal}))});
 const summaryRows=computed(()=>{
  const v=verification.value,a=v?.allocation?.snapshot;
  if(!a||!v.ok||v.differences.length)return [];
@@ -461,11 +517,11 @@ watch([audit,groupValues,overrides],clearVerification,{deep:true});
 watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={cash:'',reserve:0,openingLoss:0};requiredCash.value=0;});
 watch(()=>JSON.stringify([props.userId,periodStart.value,periodEnd.value,legacyGroups.value.flatMap(g=>g.entries.map(e=>creditKey(g,e)))]),restoreCredits,{immediate:true});
 const alloc=computed(()=>verification.value?.allocation?.snapshot);
-const bucketNames={previousCharged:'Periode lalu',pending:'Menunggu',paid:'Cair',loss:'Retur, batal atau hilang'};
+const bucketNames={previousCharged:'Periode lalu',pending:'Menunggu',paid:'Dibebankan',loss:'Retur, batal atau hilang'};
 const allocationLines=computed(()=>{
  const a=alloc.value;if(!a)return [];
  const s=a.stats;
- return [['Iklan tertunda awal',s.opening],['Pemakaian aktual',s.spent],['Iklan pesanan cair',s.paid],['Retur, batal atau hilang',s.loss],['Tanpa penjualan',s.empty],['Iklan tertunda akhir',s.pending],['Selisih alokasi',s.difference],...(a.fees?[['Pajak dan admin tertunda awal',a.fees.opening],['Pajak dan admin top-up baru',a.fees.added],['Pajak dan admin dibebankan',a.fees.charged],['Pajak dan admin tertunda akhir',a.fees.pending+a.fees.unused],['Biaya iklan langsung di luar top-up',a.directFees]]:[]),['Operasional setelah alokasi',a.operatingCosts],['Hasil periode ini',a.periodProfit],['Saldo lalu dan koreksi',a.correction],['Hasil kumulatif tersisa',a.balance],['Cadangan ditahan',a.reserve]];
+ return [['Iklan tertunda awal',s.opening],['Pemakaian aktual',s.spent],['Iklan dibebankan',s.paid],['Retur, batal atau hilang',s.loss],['Tanpa penjualan',s.empty],['Iklan tertunda akhir',s.pending],['Selisih alokasi',s.difference],...(a.fees?[['Pajak dan admin tertunda awal',a.fees.opening],['Pajak dan admin top-up baru',a.fees.added],['Pajak dan admin dibebankan',a.fees.charged],['Pajak dan admin tertunda akhir',a.fees.pending+a.fees.unused],['Biaya iklan langsung di luar top-up',a.directFees]]:[]),['Operasional setelah alokasi',a.operatingCosts],['Hasil periode ini',a.periodProfit],['Saldo lalu dan koreksi',a.correction],['Hasil kumulatif tersisa',a.balance],['Cadangan ditahan',a.reserve]];
 });
 const profitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
 const ownerProfitPaymentForm = ref({ amount: '', date: today, method: 'transfer' });
@@ -476,7 +532,6 @@ const partnerEditForm = ref({ name: '', amount: '', profitShare: '', date: today
 
 const selectedPartner = computed(() => partners.value.find(item => item.id === reportPartnerId.value) || null);
 const returnPartner = computed(() => partners.value.find(item => item.id === returnForm.value.partnerId) || null);
-const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
 const reviewNotice=ref('');
 const conflicts=row=>reportDistributionOverlap([row],periodStart.value,periodEnd.value);
 const periodPayments=computed(()=>records.value.filter(r=>reportIsActive(r)&&(['profit_share','owner_profit_share'].includes(r.recordType)||(!r.recordType&&(r.investorShare||r.totalPayment)))&&(!r.periodStart||!r.periodEnd||(r.periodStart<=periodEnd.value&&r.periodEnd>=periodStart.value))));
@@ -545,7 +600,7 @@ const profitSummary = computed(() => {
     const selectedId = reportPartnerId.value;
     const start = periodStart.value;
     const end = periodEnd.value;
-    const calculation = reportFinancePeriod(transactions.value, financeRecords.value, start, end, props.categoryType);
+    const calculation = weekView.value?.book || reportFinancePeriod(transactions.value, financeRecords.value, start, end, props.categoryType);
     const {payoutAmount:payout,soldHpp:hpp,operatingCosts:expenses,advertisingCosts,netProfit:profit,missingSummary,settledOrders}=calculation;
     const overlapping = reportDistributionOverlap(records.value,start,end);
     const validPeriod = !!start && !!end && start<=end && end<=today;
@@ -644,6 +699,7 @@ async function loadData() {
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
         testPayments.value=investment.records.filter(r=>!r.deleted&&!r.historyHidden&&r.partnershipTest===true);
         records.value=investment.records.filter(reportIsActive);
+        if(periodStart.value===initial.start&&periodEnd.value===initial.end)pickWeek(initial.end);
         financeRecords.value=finance;
         transactions.value=sales;
         dailyAds.value=ads?[...ads.shopee_ads_daily,...ads.tiktok_ads_daily]:null;
@@ -832,7 +888,7 @@ async function validatePeriod(){
           }
         }
         if(g!==verificationGeneration||uid!==props.userId)return;
-        const local=reportFinancePeriod(transactions.value,financeRecords.value,start,end,props.categoryType);
+        const local=weekView.value?.book||reportFinancePeriod(transactions.value,financeRecords.value,start,end,props.categoryType);
         const differences=compareProfit(local,result.book||result.calculation);
         const localShares=profitSummary.value;
         const investor=result.beneficiaries.find(x=>x.id===reportPartnerId.value),owner=result.beneficiaries.find(x=>x.id==='owner');
