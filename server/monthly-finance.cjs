@@ -42,8 +42,14 @@ function prepare(records,ads,history=[]){
  }
  return {logs,other,posted,invalid,records:normalized,historyMissing:history===null,sources:[...sources.values()],ready:['shopee','tiktok'].every(p=>Array.isArray(ads?.[p+'_ads_daily']))};
 }
-function month(data,transactions,start,end,categoryType){
+function orderIndex(rows){
+ const entries=R.uniqueOrders(rows);
+ return {rows:entries.filter(e=>!e.conflict).map(e=>e.t),conflicts:entries.filter(e=>e.conflict).flatMap(e=>e.dates)};
+}
+function month(data,transactions,start,end,categoryType,orders=orderIndex(transactions)){
  const {logs,other,records,posted,invalid}=data;
+ const conflicting=orders.conflicts.some(d=>d>=start&&d<=end);
+ transactions=orders.rows;
  const within=d=>d>=start&&d<=end;
  const book=R.reportFinancePeriod(transactions,other,start,end,categoryType);
  const daily=logs.filter(a=>within(a.date));
@@ -62,8 +68,8 @@ function month(data,transactions,start,end,categoryType){
  });
  const settled=transactions.filter(t=>R.reportOrderState(t)==='settled'&&within(R.reportDate(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt)));
  const gross=settled.some(t=>R.reportGross(t)===null)?null:sum(settled,R.reportGross);
- const missingHpp=settled.some(t=>!(Number(t.totalHpp)>0)&&!(t.items?.length&&t.items.every(i=>Number(i.hpp)>0&&Number(i.qty??i.jumlah)>0)));
- const issue=!data.ready?'Menunggu data iklan':invalid.has('')||[...invalid].some(m=>m<=start.slice(0,7))?'Data iklan ganda atau tidak valid':
+ const missingHpp=settled.some(t=>!(Number(t.totalHpp??t.totalHPP)>0)&&!(t.items?.length&&t.items.every(i=>Number(i.hpp)>0&&Number(i.qty??i.jumlah)>0)));
+ const issue=conflicting?'Nomor pesanan sama dengan data berbeda':!data.ready?'Menunggu data iklan':invalid.has('')||[...invalid].some(m=>m<=start.slice(0,7))?'Data iklan ganda atau tidak valid':
   c.invalid?'Top-up tidak valid':unmatched?'Pengeluaran iklan berbeda dari catatan harian':
   missingHpp?'HPP belum lengkap':book.missingSummary?'Pencairan belum lengkap':'';
  const extra=spend+c.total;
@@ -75,7 +81,7 @@ function month(data,transactions,start,end,categoryType){
   operatingCosts:book.operatingCosts+extra,advertisingCosts:book.advertisingCosts+extra,
   margin:gross>0&&netProfit!==null?100*netProfit/gross:null};
 }
-module.exports={prepare,month};
+module.exports={prepare,month,orderIndex};
 function metrics(months,year,today){
  const count=year<Number(today.slice(0,4))?12:year===Number(today.slice(0,4))?Number(today.slice(5,7)):0;
  const rows=months.slice(0,count).map((m,i)=>({...m,
@@ -93,12 +99,12 @@ function metrics(months,year,today){
 module.exports.metrics=metrics;
 // Split at calendar boundaries so even estimated VAT rounds exactly like the monthly table.
 function period(input,transactions,start,end,type){
- const parts=[];
+ const parts=[],orders=orderIndex(transactions);
  for(let cursor=start;cursor<=end;){
   const d=new Date(cursor+'T00:00:00Z');
   d.setUTCMonth(d.getUTCMonth()+1,1);
   const next=d.toISOString().slice(0,10);
-  parts.push(month(input,transactions,cursor,next>end?end:new Date(+d-86400000).toISOString().slice(0,10),type));
+  parts.push(month(input,transactions,cursor,next>end?end:new Date(+d-86400000).toISOString().slice(0,10),type,orders));
   cursor=next;
  }
  const result={};

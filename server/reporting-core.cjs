@@ -2,12 +2,13 @@ function statusKey(v){return String(v??'').trim().toLowerCase().replace(/[^a-z0-
 
 function reportOrderState(t){
  const keys=[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].map(statusKey);
- if(t.deleted===true||t.isDeleted===true||keys.some(k=>['deleted','dihapus','void','nonaktif'].includes(k)))return 'inactive';
+ if(t.deleted===true||t.isDeleted===true||t.deletedAt||t.archived===true||keys.some(k=>['deleted','dihapus','void','nonaktif'].includes(k)))return 'inactive';
  if(keys.some(k=>['baranghilang','hilang','lost'].includes(k)))return 'lost';
  if(keys.some(k=>['dibatalkan','batal','cancelled','canceled'].includes(k)))return 'cancelled';
  if(t.returnCompleted===true||keys.some(k=>['retur','returpengembalian','dikembalikan','pengembalian','returned'].includes(k)))return 'returned';
- if(t.konfirmasiSuksesCairManual===true||keys.some(k=>['sudahcair','idsuksesterkonfirmasi','cocok'].includes(k)))return 'settled';
  if(keys.some(k=>['selisih','duplikat','duplicate','mismatch'].includes(k)))return 'review';
+ if(['belumcair','pending','waiting','menunggu','menunggupencairan'].includes(keys[1]))return 'pending';
+ if(t.konfirmasiSuksesCairManual===true||keys.some(k=>['sudahcair','idsuksesterkonfirmasi'].includes(k)))return 'settled';
  return 'pending';
 }
 
@@ -23,23 +24,66 @@ function reportDate(v){
 
 function reportAmount(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;}
 
-function reportQty(t){return (t.items||[]).reduce((n,i)=>n+(reportAmount(i.qty??i.jumlah)||0),0);}
-
-function reportHpp(t){return reportAmount(t.totalHpp)??(t.items||[]).reduce((n,i)=>n+(reportAmount(i.hpp)||0)*(reportAmount(i.qty??i.jumlah)||0),0);}
-
+function reportQty(t){
+ const n=(t.items||[]).reduce((n,i)=>n+(reportAmount(i.qty??i.jumlah)||0),0);
+ return n||reportAmount(t.totalQty)||0;
+}
+function reportHpp(t){
+ const saved=reportAmount(t.totalHpp)??reportAmount(t.totalHPP);
+ return saved>0?saved:(t.items||[]).reduce((n,i)=>n+(reportAmount(i.hpp)||0)*(reportAmount(i.qty??i.jumlah)||0),0);
+}
 function reportGross(t){
- const items=t.items||[];if(!items.length||items.some(i=>reportAmount(i.omzetProduk)===null))return null;
+ const items=t.items||[];
+ if(!items.length||items.some(i=>reportAmount(i.omzetProduk)===null))return reportAmount(t.totalOmzetProduk);
  return items.reduce((n,i)=>n+reportAmount(i.omzetProduk),0);
 }
-
-function reportTransactions(rows){
- const r={totalOrders:0,totalQty:0,totalHpp:0,successfulOrders:0,pendingOrders:0,returnedOrders:0,lostOrders:0,cancelledOrders:0,reviewOrders:0,omzet:0,missingPriceOrders:0,pendingHpp:0};
- for(const t of rows){const state=reportOrderState(t);if(state==='inactive')continue;r.totalOrders++;
+function saleDay(t){return reportDate(t.tanggalTerkirim||t.tanggal||t.tanggalPesanan||t.createdAt);}
+function orderKey(t){
+ const shop=reportChannel(t),id=String(t.marketplaceOrderId||'').trim().toLowerCase();
+ return shop&&id?JSON.stringify([shop,id]):'';
+}
+function fingerprint(t){
+ return JSON.stringify([reportOrderState(t),saleDay(t),reportDate(t.tanggalPencairan),reportIncome(t),reportGross(t),reportHpp(t),reportQty(t),t.ongkirPembeli||0,t.settlementBatchId,
+ (t.items||[]).map(i=>JSON.stringify([i.sku,i.nama,i.warna,i.varian||i.ukuran,i.qty??i.jumlah,i.hpp,i.omzetProduk])).sort()]);
+}
+function uniqueOrders(rows){
+ const seen=new Map(),entries=[];
+ for(const t of rows){
+  if(reportOrderState(t)==='inactive')continue;
+  const key=orderKey(t),found=key&&seen.get(key);
+  if(!found){
+   const entry={t,copies:0,conflict:false};
+   if(key)seen.set(key,entry);
+   entries.push(entry);continue;
+  }
+  found.copies++;
+  const paidDay=r=>reportOrderState(r)==='settled'?reportDate(r.tanggalPencairan||r.tanggalTerkirim||r.tanggal||r.createdAt):'';
+  if(!found.dates)found.dates=[paidDay(found.t)];
+  found.dates.push(paidDay(t));
+  if(fingerprint(t)!==fingerprint(found.t))found.conflict=true;
+  if(saleDay(t)<saleDay(found.t))found.t=t;
+ }
+ return entries;
+}
+function emptySummary(){
+ return {totalOrders:0,totalQty:0,totalHpp:0,successfulOrders:0,pendingOrders:0,returnedOrders:0,lostOrders:0,cancelledOrders:0,reviewOrders:0,omzet:0,missingPriceOrders:0,pendingHpp:0,missingHpp:0,copies:0,conflicts:0,active:0};
+}
+function addOrder(r,{t,copies,conflict}){
+ r.totalOrders++;r.copies+=copies;
+ if(conflict){r.conflicts++;r.reviewOrders++;return;}
+ const state=reportOrderState(t);
  const field={settled:'successfulOrders',pending:'pendingOrders',returned:'returnedOrders',lost:'lostOrders',cancelled:'cancelledOrders',review:'reviewOrders'}[state];r[field]++;
- if(!['settled','pending','review'].includes(state))continue;
- r.totalQty+=reportQty(t);r.totalHpp+=reportHpp(t);if(state==='pending'||state==='review')r.pendingHpp+=reportHpp(t);
+ if(!['settled','pending','review'].includes(state))return;
+ r.active++;
+ const hpp=reportHpp(t);
+ if(!(Number(t.totalHpp)>0||Number(t.totalHPP)>0||t.items?.length&&t.items.every(i=>Number(i.hpp)>0&&Number(i.qty??i.jumlah)>0)))r.missingHpp++;
+ r.totalQty+=reportQty(t);r.totalHpp+=hpp;if(state!=='settled')r.pendingHpp+=hpp;
  const gross=reportGross(t);if(gross===null)r.missingPriceOrders++;else r.omzet+=gross;
- }return r;
+}
+function reportTransactions(rows){
+ const r=emptySummary();
+ for(const entry of uniqueOrders(rows))addOrder(r,entry);
+ return r;
 }
 
 function reportIsActive(record){return !record.deleted&&!record.isDeleted&&!['deleted','dihapus','void','nonaktif'].includes(statusKey(record.status));}
@@ -81,7 +125,14 @@ function reportFinancePeriod(transactions, records, start, end, categoryType) {
  const settled=(transactions||[]).filter(t=>reportOrderState(t)==='settled'&&inPeriod(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt));
  const sum=(rows,fn)=>rows.reduce((total,row)=>total+(fn(row)??0),0);
  const value=r=>reportAmount(r.jumlah??r.amount??r.nominal);
- const uncovered=settled.filter(t=>!payouts.some(r=>reportIncomeCoverage(t,r)));
+ const byBatch=new Map();
+ const batchKey=r=>JSON.stringify([reportChannel(r),r.settlementBatchId||'']);
+ for(const p of payouts){
+  const key=batchKey(p);
+  if(!byBatch.has(key))byBatch.set(key,[]);
+  byBatch.get(key).push(p);
+ }
+ const uncovered=settled.filter(t=>!byBatch.get(batchKey(t))?.some(r=>reportIncomeCoverage(t,r)));
  const payoutAmount=sum(payouts,value)+sum(uncovered,reportIncome);
  const soldHpp=sum(settled,reportHpp);
  const transactionFees=sum(settled,t=>reportAmount(t.biaya?.total??t.totalBiaya));
@@ -103,4 +154,4 @@ function reportDistributionOverlap(records,start,end){
  });
 }
 
-module.exports={releaseRows,statusKey,reportOrderState,reportDate,reportAmount,reportQty,reportHpp,reportGross,reportTransactions,reportIsActive,reportIsAdsExpense,reportIncome,reportChannel,reportIncomeCoverage,reportExpenseType,reportFinancePeriod,reportDistributionOverlap};
+module.exports={uniqueOrders,emptySummary,addOrder,saleDay,releaseRows,statusKey,reportOrderState,reportDate,reportAmount,reportQty,reportHpp,reportGross,reportTransactions,reportIsActive,reportIsAdsExpense,reportIncome,reportChannel,reportIncomeCoverage,reportExpenseType,reportFinancePeriod,reportDistributionOverlap};

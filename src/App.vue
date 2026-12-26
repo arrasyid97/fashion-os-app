@@ -2,9 +2,10 @@
 /* eslint-disable no-unused-vars -- Legacy POS handlers remain for historical transaction screens. */
 import { ref, shallowRef, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import Chart from 'chart.js/auto';
-import { reportDate, reportTransactions, reportIsActive } from './reporting.js';
+import { reportDate, reportOrderState, reportIsActive } from './reporting.js';
 import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
+import TransactionReport from './components/TransactionReport.vue';
 import DirectSale from './components/DirectSale.vue';
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
@@ -583,8 +584,7 @@ productsHasMore: true,     // Flag untuk menandakan apakah masih ada data produk
 
 summaryData: {},
 laporanKeuanganTahun: new Date().getFullYear(),
-laporanTransaksiTahun: new Date().getFullYear(),
-    laporanTransaksiChannel: '',
+
 hargaHppSelectedModelName: '',
 
 roasDashboard: {
@@ -1667,6 +1667,7 @@ try {
                 dataPromises.push(fetchProductionData(userId));
                 break;
             case 'laporan-transaksi':
+                break; // TransactionReport loads shared sales and finance snapshots after PIN unlock.
 case 'laporan-keuangan': {
     // Laporan harus pakai data mentah terbaru, bukan summary lama.
     // Summary lama bisa masih menyimpan transaksi yang sudah dihapus.
@@ -3742,6 +3743,7 @@ const laporanKeuanganData = computed(() => {
     const transactions = state.transaksi || [];
     const records = (state.keuangan || []).filter(reportIsActive);
     const input=monthlyFinance.prepare(records,reportAds.value.ads,reportAds.value.sources);
+    const reportOrders=monthlyFinance.orderIndex(transactions);
     input.ready=input.ready&&dataFetched.transactions&&dataFetched.finance;
     const months = [];
     const todayKey=reportDate(new Date());
@@ -3750,7 +3752,7 @@ const laporanKeuanganData = computed(() => {
         const monthName = new Date(year, month - 1, 1).toLocaleString('id-ID', { month: 'long' });
         const prefix = year + '-' + String(month).padStart(2,'0');
         const start = prefix + '-01', end = prefix + '-' + String(new Date(year,month,0).getDate()).padStart(2,'0');
-        const summary = monthlyFinance.month(input, transactions, start, end>todayKey?todayKey:end, getExpenseTypeByCategory);
+        const summary = monthlyFinance.month(input, transactions, start, end>todayKey?todayKey:end, getExpenseTypeByCategory, reportOrders);
         const distributedProfit = records.filter(record => record.isProfitDistribution === true &&
             Number(record.periodeLabaTahun || reportDate(record.tanggal).slice(0,4)) === year &&
             Number(record.periodeLabaBulan || reportDate(record.tanggal).slice(5,7)) === month
@@ -3837,26 +3839,6 @@ async function saveProfitDistribution() {
         isSavingProfitDistribution.value = false;
     }
 }
-
-const laporanTransaksiData = computed(() => {
-    const year = Number(uiState.laporanTransaksiTahun);
-    const all = (state.transaksi || []).filter(tx => !uiState.laporanTransaksiChannel || String(tx.channelId || tx.channel || '') === uiState.laporanTransaksiChannel);
-    const months = Array.from({length:12}, (_, index) => {
-        const prefix = year + '-' + String(index+1).padStart(2,'0');
-        const rows = all.filter(tx => reportDate(tx.tanggalTerkirim || tx.tanggal || tx.createdAt).slice(0,7) === prefix);
-        return {monthName:new Date(year,index,1).toLocaleString('id-ID',{month:'long'}),...reportTransactions(rows)};
-    });
-    const yearlyTotals=reportTransactions(all.filter(tx => reportDate(tx.tanggalTerkirim || tx.tanggal || tx.createdAt).slice(0,4) === String(year)));
-    return {months,yearlyTotals};
-});
-const laporanTransaksiChannels = computed(() => {
-    const map = new Map();
-    for(const tx of state.transaksi || []) {
-        const key=String(tx.channelId || tx.channel || '');
-        if(key&&!map.has(key))map.set(key, (state.settings.marketplaces || []).find(c=>String(c.id)===key)?.name || tx.channel || key);
-    }
-    return [...map].map(([id,name])=>({id,name}));
-});
 
 const reportAds = ref({loading:false,error:'',ads:null});
 const adMoney=n=>n==null?'—':formatCurrency(n);
@@ -8995,14 +8977,8 @@ const dashboardWorkflowMetrics = computed(() => {
         Boolean(String(transaction?.marketplaceOrderId || '').trim()) &&
         Boolean(String(transaction?.channelId || transaction?.channel || '').trim())
     );
-    const matchedTransactions = transactions.filter(transaction =>
-        String(transaction.statusDataMarketplace || '').trim().toLowerCase() === 'cocok'
-    );
-    const manuallyConfirmedTransactions = transactions.filter(transaction =>
-        transaction.konfirmasiSuksesCairManual === true ||
-        String(transaction.statusDataMarketplace || '').trim().toLowerCase() === 'id_sukses_terkonfirmasi'
-    );
-    const successfulTransactions = [...matchedTransactions, ...manuallyConfirmedTransactions];
+    const successfulTransactions = transactions.filter(t=>reportOrderState(t)==='settled');
+    const manuallyConfirmedTransactions = successfulTransactions.filter(t=>t.konfirmasiSuksesCairManual===true||String(t.statusDataMarketplace||'').toLowerCase()==='id_sukses_terkonfirmasi');
     const hpp = transaction => Number(transaction.totalHpp) || (transaction.items || []).reduce(
         (sum, item) => sum + ((Number(item.hpp) || 0) * (Number(item.qty) || 0)), 0
     );
@@ -9022,7 +8998,7 @@ const dashboardWorkflowMetrics = computed(() => {
     });
     // Alur terbaru: ID sukses hanya mengubah status. Penghasilan dashboard berasal dari ringkasan pencairan yang disimpan.
     const payoutIncome = incomeRecords.reduce((sum, record) => sum + (Number(record.jumlah ?? record.amount ?? record.nominal) || 0), 0);
-    const netIncome = payoutIncome;
+    const netIncome = payoutIncome + successfulTransactions.filter(t=>t.inputSource==='direct_sale').reduce((sum,t)=>sum+Number(t.totalDanaDilepasRincian??t.penghasilanBersihMarketplace??0),0);
     const totalHpp = successfulTransactions.reduce((sum, transaction) => sum + hpp(transaction), 0);
     const operatingCosts = (dashboardFilteredData.value.keuangan || [])
         .filter(record => (record.jenis === 'pengeluaran' || record.jenis === 'biaya') &&
@@ -22022,9 +21998,8 @@ SKU-BAJU-PUTIH-S"
 
 <div v-if="activePage === 'laporan-transaksi'" class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-100 p-4 sm:p-8">
 <div v-if="isLaporanTransaksiLocked" class="mx-auto mt-16 max-w-sm rounded-2xl border bg-white p-8 text-center shadow-xl"><h3 class="text-xl font-bold">Halaman Terkunci</h3><p class="my-3 text-sm text-slate-600">Masukkan PIN keamanan Anda untuk membuka.</p><form @submit.prevent="unlockLaporanTransaksi"><input type="password" v-model="uiState.laporanTransaksiPinInput" placeholder="••••" class="w-full rounded-md border p-2 text-center text-lg"><p v-if="uiState.laporanTransaksiPinError" class="my-2 text-xs text-red-600">{{ uiState.laporanTransaksiPinError }}</p><button type="submit" class="mt-2 w-full rounded-lg bg-indigo-600 py-2.5 font-bold text-white">Buka</button></form></div>
-<div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Operasional</p><h2 class="text-3xl font-bold">Laporan Transaksi</h2><p class="mt-1 text-sm text-slate-600">Ringkasan berdasarkan tanggal terkirim; status mengikuti hasil pencairan, retur, barang hilang, atau pembatalan. Omzet dari harga yang tersimpan saat impor (bukan dana cair).</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanTransaksiTahun" class="ml-2 w-28 rounded-md border p-2"></label><label class="text-sm font-medium">Toko <select v-model="uiState.laporanTransaksiChannel" class="ml-2 max-w-[220px] rounded-md border p-2"><option value="">Semua toko</option><option v-for="c in laporanTransaksiChannels" :key="c.id" :value="c.id">{{ c.name }}</option></select></label></header>
-<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[1150px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-3">Bulan</th><th class="p-3 text-right whitespace-nowrap">Pesanan tercatat</th><th class="p-3 text-right whitespace-nowrap">Pcs aktif</th><th class="p-3 text-right whitespace-nowrap">Omzet tercatat</th><th class="p-3 text-right whitespace-nowrap">HPP aktif</th><th class="p-3 text-right whitespace-nowrap">Sudah cair</th><th class="p-3 text-right whitespace-nowrap">Belum cair</th><th class="p-3 text-right whitespace-nowrap">HPP belum tuntas</th><th class="p-3 text-right whitespace-nowrap">Retur</th><th class="p-3 text-right whitespace-nowrap">Hilang</th><th class="p-3 text-right whitespace-nowrap">Batal</th><th class="p-3 text-right whitespace-nowrap">Perlu cek</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanTransaksiData.months" :key="month.monthName"><td class="p-3 font-semibold capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.omzet) }}<span v-if="month.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(month.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(month.reviewOrders) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-3 whitespace-nowrap">TOTAL {{ uiState.laporanTransaksiTahun }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.totalQty) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.omzet) }}<span v-if="laporanTransaksiData.yearlyTotals.missingPriceOrders" class="block text-xs text-amber-700">{{ formatNumber(laporanTransaksiData.yearlyTotals.missingPriceOrders) }} tanpa harga</span></td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.totalHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.successfulOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.pendingOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(laporanTransaksiData.yearlyTotals.pendingHpp) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.returnedOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.lostOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.cancelledOrders) }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatNumber(laporanTransaksiData.yearlyTotals.reviewOrders) }}</td></tr></tfoot></table></div>
-<p class="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-900">Retur, barang hilang, dan pembatalan tetap terlihat sebagai status terpisah; tidak ikut omzet, pcs, atau HPP aktif. HPP belum tuntas mencakup pesanan belum cair dan perlu pemeriksaan, bukan dana yang pasti akan diterima. Harga yang belum tercatat tidak dianggap omzet nol.</p></div></div>
+<TransactionReport v-else-if="currentUser?.uid" :key="currentUser.uid" :user-id="currentUser.uid" :stores="state.settings.marketplaces || []" />
+</div>
 
 <div v-if="activePage === 'laporan-keuangan'" class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
 <div v-if="isLaporanKeuanganLocked" class="mx-auto mt-16 max-w-sm rounded-2xl border bg-white p-8 text-center shadow-xl"><h3 class="text-xl font-bold">Halaman Terkunci</h3><p class="my-3 text-sm text-slate-600">Masukkan PIN keamanan Anda untuk membuka.</p><form @submit.prevent="unlockLaporanKeuangan"><input type="password" v-model="uiState.laporanKeuanganPinInput" placeholder="••••" class="w-full rounded-md border p-2 text-center text-lg"><p v-if="uiState.laporanKeuanganPinError" class="my-2 text-xs text-red-600">{{ uiState.laporanKeuanganPinError }}</p><button type="submit" class="mt-2 w-full rounded-lg bg-indigo-600 py-2.5 font-bold text-white">Buka</button></form></div>
