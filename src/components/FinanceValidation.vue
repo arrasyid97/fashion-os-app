@@ -26,7 +26,7 @@
 /* global defineProps */
 import {ref,computed,watch} from 'vue';
 import monthlyFinance from '../../server/monthly-finance.cjs';
-import {loadAdsV4} from '../shared-read-v4.js';
+import {loadAdsV4,loadPartnershipV3} from '../shared-read-v4.js';
 import {reportDate} from '../reporting.js';
 import {profitRequest,compareProfit} from '../profit-validation.js';
 const props=defineProps({userId:String,subscriptionActive:Boolean,transactions:{type:Array,default:()=>[]},finance:{type:Array,default:()=>[]},categoryType:Function,refreshData:Function});
@@ -40,7 +40,7 @@ function reset(){generation++;result.value=null;closed.value=null;attested.value
 watch([start,end,()=>props.userId,()=>props.transactions,()=>props.finance],reset);
 async function validate(){
  reset();const g=generation,uid=props.userId,a=start.value,b=end.value;busy.value=true;
- try{const r=await profitRequest(uid,'profit_validate',{start:a,end:b});if(g!==generation)return;const ads=await loadAdsV4(uid);if(g!==generation)return;const local=monthlyFinance.period(monthlyFinance.prepare(props.finance,ads),props.transactions,a,b,props.categoryType);result.value={...r,differences:compareProfit(local,r.calculation)};}
+ try{const r=await profitRequest(uid,'profit_validate',{start:a,end:b});if(g!==generation)return;const [ads,investment]=await Promise.all([loadAdsV4(uid),loadPartnershipV3(uid,true)]);if(g!==generation)return;const local=monthlyFinance.period(monthlyFinance.prepare(props.finance,ads,investment.records),props.transactions,a,b,props.categoryType);result.value={...r,differences:compareProfit(local,r.calculation)};}
  catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 async function refresh(){try{await props.refreshData?.();await validate();}catch(e){error.value=e.message;}}

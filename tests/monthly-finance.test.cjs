@@ -46,3 +46,28 @@ test('Penutupan lintas bulan menggunakan pembulatan yang sama',()=>{
  const data=M.prepare([],ads([{...log,spend:5},{...log,date:'2027-01-01',spend:5}]));
  assert.equal(M.period(data,[],'2026-12-01','2027-01-31').tax,2);
 });
+const old={id:'lama',tanggal:'2026-12-01',jenis:'pengeluaran',kategori:'Iklan Shopee',jumlah:113000,catatan:'Transfer, Biaya Admin: Rp 1.000'};
+test('Angka Desember tetap terlihat saat ada transaksi lama yang ambigu',()=>{
+ const t={...sale,totalHpp:2375300,penghasilanBersihMarketplace:3277745,items:[{qty:1,omzetProduk:4343976}]};
+ const receipt={...top,adPrincipal:1404621,adTax:154508,adAdmin:6913,jumlah:1566042};
+ const r=dec([old,receipt,{...old,id:'fee',adKind:'biaya',jumlah:6913}],ads([{...log,spend:1404621}]),[t]);
+ assert.equal(r.advertisingCosts,1572955);assert.equal(r.estimated,true);
+ assert.equal(r.netProfit,-670510);assert.equal(r.issue,'');assert.equal(r.balance,0);
+ assert.equal(r.margin.toFixed(1),'-15.4');
+ assert.equal(M.metrics([r],2026,'2026-12-26').total.netProfit,-670510);
+});
+test('Bukti tersimpan dari beberapa pemodal dipakai sekali',()=>{
+ const receipt={kind:'receipt',id:'lama',date:old.tanggal,platform:'shopee',paid:113000,size:100000};
+ const payment={allocationV2:{credit:{sources:[receipt]}}};
+ const r=M.month(M.prepare([old],ads(),[payment,payment]),[sale],'2026-12-01','2026-12-31');
+ assert.equal(r.balance,66000);assert.equal(r.admin,340);assert.equal(r.otherFees,340);assert.equal(r.estimated,false);
+});
+test('Catatan pemakaian lama yang cocok tidak dipotong lagi, biaya langsung tetap dihitung',()=>{
+ const r=dec([top,{...old,tanggal:log.date,jumlah:34000,catatan:'Pemakaian harian'},{...old,id:'fee',jumlah:2000,catatan:'Biaya langsung'}]);
+ assert.equal(r.netProfit,20090);assert.equal(r.estimated,false);
+});
+test('Pemakaian awal tanpa top-up tidak menambah admin baru atau memakai saldo masa depan',()=>{
+ const r=dec([old,{...top,tanggal:'2026-12-03'}],ads([{...log,spend:22000}]));
+ assert.equal(r.uncovered,22000);assert.equal(r.estimatedTax,2420);assert.equal(r.balance,200000);assert.equal(r.admin,0);
+ assert.equal(r.netProfit,35580);
+});

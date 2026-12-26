@@ -10,7 +10,7 @@ import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import monthlyFinance from '../server/monthly-finance.cjs';
-import {loadAdsV4} from './shared-read-v4.js';
+import {loadAdsV4,loadPartnershipV3} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import ModelManagement from './components/ModelManagement.vue';
 import BulkInventoryRegistration from './components/BulkInventoryRegistration.vue';
@@ -3738,7 +3738,7 @@ const laporanKeuanganData = computed(() => {
     const year = Number(uiState.laporanKeuanganTahun);
     const transactions = state.transaksi || [];
     const records = (state.keuangan || []).filter(reportIsActive);
-    const input=monthlyFinance.prepare(records,reportAds.value.ads);
+    const input=monthlyFinance.prepare(records,reportAds.value.ads,reportAds.value.sources);
     input.ready=input.ready&&dataFetched.transactions&&dataFetched.finance;
     const months = [];
     const todayKey=reportDate(new Date());
@@ -3866,9 +3866,9 @@ watch([activePage, currentUser, () => uiState.laporanKeuanganTahun], async ([pag
     if(!Number.isInteger(Number(year))||Number(year)<2000||Number(year)>2100)return;
     reportAds.value.loading=true;
     try{
-        const ads=await loadAdsV4(user.uid);
+        const [ads,investment]=await Promise.all([loadAdsV4(user.uid),loadPartnershipV3(user.uid).catch(()=>null)]);
 
-        if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',ads};
+        if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',ads,sources:investment?.records??null};
     }catch(e){if(generation===reportAdsGeneration)reportAds.value={loading:false,error:e.message||'Pendataan iklan belum dapat dibaca.',ads:null};}
 }, {immediate:true});
 
@@ -22021,8 +22021,8 @@ SKU-BAJU-PUTIH-S"
 <div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Keuangan</p><h2 class="text-3xl font-bold">Laporan Keuangan</h2><p class="mt-1 text-sm text-slate-600">Pencairan dihitung sekali per toko dan periode. HPP mengikuti pesanan yang sudah cair.</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanKeuanganTahun" class="ml-2 w-28 rounded-md border p-2"></label></header>
 <section class="grid gap-4 md:grid-cols-3">
 <article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Dana dilepas</p><p class="mt-1 text-xl font-bold">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</p></article>
-<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba/rugi menurut pembukuan {{financeMetrics.estimated ? "(estimasi)" : ""}}</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
-<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Sisa laba menurut pembukuan</p><p class="mt-1 text-xl font-bold text-indigo-700">{{ laporanKeuanganData.yearlyTotals.undistributedProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.undistributedProfit) }}</p><p class="mt-1 text-xs leading-5 text-slate-500">Laba bersih tahun ini dikurangi pembayaran bagi hasil yang sudah dicatat. Sisanya masih berada di usaha; sisa bagian pemodal dan pengelola terlihat di halaman Modal &amp; Bagi Hasil.</p></article>
+<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">{{laporanKeuanganData.yearlyTotals.netProfit<0?'Rugi bersih':'Laba bersih'}} {{financeMetrics.estimated ? "(estimasi)" : ""}}</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
+<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Sisa laba menurut pembukuan {{financeMetrics.estimated ? "(estimasi)" : ""}}</p><p class="mt-1 text-xl font-bold text-indigo-700">{{ laporanKeuanganData.yearlyTotals.undistributedProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.undistributedProfit) }}</p><p class="mt-1 text-xs leading-5 text-slate-500">Laba bersih tahun ini dikurangi pembayaran bagi hasil yang sudah dicatat. Sisanya masih berada di usaha; sisa bagian pemodal dan pengelola terlihat di halaman Modal &amp; Bagi Hasil.</p></article>
 </section>
 <section class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
 <h3 class="font-bold text-slate-900">Biaya iklan dan saldo tersisa</h3>
@@ -22033,14 +22033,21 @@ SKU-BAJU-PUTIH-S"
 <div class="my-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
  <div v-for="[label,value] in financeMetrics.cards" :key="label" class="rounded-xl bg-slate-50 p-3"><p class="text-xs text-slate-600">{{label}}</p><strong>{{value==null?'—':label.startsWith('Margin')?value.toFixed(1).replace('.',',')+'%':formatCurrency(value)}}</strong></div>
 </div>
-<p v-if="financeMetrics.estimated" class="text-sm text-amber-800">Laba sementara. Untuk pemakaian tanpa bukti top-up yang sesuai, PPN diperkirakan 11% dan admin belum diketahui.</p>
+<div v-if="financeMetrics.estimated" class="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+ <strong>Laba sementara · pemakaian iklan sudah dihitung</strong>
+ <p v-if="financeMetrics.uncovered">Dari total iklan, {{adMoney(financeMetrics.uncovered)}} memakai estimasi PPN 11% sebesar {{adMoney(financeMetrics.estimatedTax)}}. Admin hanya dihitung dari top-up yang teridentifikasi.</p>
+ <p v-if="financeMetrics.legacy.length">{{financeMetrics.legacy.length}} catatan lama belum dapat dibedakan antara top-up dan biaya. Nilainya tidak dipotong lagi dari laba.</p>
+ <p v-if="reportAds.sources===null">Riwayat saldo bagi hasil belum termuat. Angka memakai data Keuangan dan Pendataan Iklan.</p>
+ <details v-if="financeMetrics.legacy.length" class="mt-2"><summary class="cursor-pointer text-indigo-700">Rincian catatan lama</summary>
+ <p v-for="(r,i) in financeMetrics.legacy" :key="i">{{r.date||'Tanpa tanggal'}} · {{r.platform||'Iklan'}} · {{adMoney(r.paid)}}</p></details>
+</div>
 <div class="mt-3 overflow-x-auto"><table class="w-full text-right text-sm whitespace-nowrap"><thead class="bg-slate-50"><tr>
 <th v-for="h in ['Bulan','Shopee','TikTok','PPN','Admin','Biaya iklan lain','Total biaya iklan','Sisa saldo tercatat']" :key="h" class="p-3">{{h}}</th>
 </tr></thead><tbody><tr v-for="m in financeMetrics.rows" :key="m.monthName" class="border-t">
 <td class="p-3 capitalize">{{m.monthName}}<small v-if="m.estimated" class="block text-amber-800">Estimasi</small></td>
 <td v-for="k in ['shopee','tiktok','tax','admin','otherFees','advertisingCosts','balance']" :key="k" class="p-3">{{adMoney(m[k])}}</td>
 </tr></tbody></table></div>
-<p class="mt-2 text-xs text-slate-600">Tanda — berarti data belum tersedia. Saldo dihitung dari riwayat top-up yang dikenali sampai akhir periode. Cocokkan dengan marketplace jika riwayat belum lengkap. Margin dihitung dari laba bersih dibagi omzet pesanan cair.</p>
+<p class="mt-2 text-xs text-slate-600">Saldo tercatat hanya mencakup top-up yang dikenali sampai akhir periode. Saldo di marketplace bisa berbeda jika riwayat tidak lengkap. Margin dihitung dari laba bersih dibagi omzet pesanan cair.</p>
 </template>
 </section>
 <FinanceValidation :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :transactions="state.transaksi || []" :finance="state.keuangan || []" :category-type="getExpenseTypeByCategory" :refresh-data="refreshFinanceValidationData" />

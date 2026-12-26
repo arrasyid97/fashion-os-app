@@ -32,7 +32,7 @@ async function snapshot(db,tx,uid,period,options){
  const [settings,profile,...snaps]=await Promise.all([tx.get(root),tx.get(user),...queries.map(([,q])=>tx.get(q))]);
  const data=Object.fromEntries(queries.map(([k],i)=>[k,snaps[i].docs.map(d=>({...d.data(),id:d.id}))]));
  const versions=queries.map(([k],i)=>[k,snaps[i].docs.map(d=>[d.id,d.updateTime?.seconds??null,d.updateTime?.nanoseconds??null]).sort((a,b)=>a[0].localeCompare(b[0]))]);
- const digest=hash([!options?'finance-daily-v2':options.weekly?'daily-ads-auto-v7':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits,options.creditSources||[]]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
+ const digest=hash([!options?'finance-daily-v3':options.weekly?'daily-ads-auto-v7':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits,options.creditSources||[]]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
  return {data:{...data,financeDaily:!options,allocationOptions:options,settings:settings.data()||{},ads:['shopee','tiktok'].flatMap(p=>data[p+'_ads'].map(r=>({...r,platform:p}))),income:[...data.shopee_income,...data.tiktok_income],...period},digest,profile:profile.data()||{}};
 }
 async function validateProfit({db,userId,input}){

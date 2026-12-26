@@ -57,7 +57,7 @@ function assess(data){
  const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,credit,fromDaily,ads:sourceAds},allocationOptions,book):null;
  const dailyReport=data.financeDaily&&!allocationOptions;
  const M=dailyReport?require('./monthly-finance.cjs'):null;
- const c=dailyReport?M.period(M.prepare(original,{shopee_ads_daily:data.shopee_ads,tiktok_ads_daily:data.tiktok_ads}),ts,start,end,type):allocation?.calculation||book;
+ const c=dailyReport?M.period(M.prepare(original,{shopee_ads_daily:data.shopee_ads,tiktok_ads_daily:data.tiktok_ads},records),ts,start,end,type):allocation?.calculation||book;
  if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
  if(allocation&&!week&&allocation.snapshot.origin<start){
   const history=assess({...data,start:allocation.snapshot.origin,allocationOptions:null});
@@ -96,7 +96,7 @@ function assess(data){
   if(invalid.length)check('invalidAds','Nominal Pendataan Iklan',invalid.length,'Periksa nominal biaya harian.','payment');
  }
  const manual=expenses.filter(r=>R.reportIsAdsExpense(r)&&r.source!=='ads_daily_expense').length;
- if(dailyReport)check('ads','Pemakaian iklan dan biaya top-up',badAds+(c.issue?1:0),c.issue||(c.estimated?'PPN sebagian diperkirakan 11%. Cocokkan admin sebelum menyetujui laporan.':logs.size+' catatan harian. Top-up tidak dipotong dua kali.'));
+ if(dailyReport)check('ads','Pemakaian iklan dan biaya top-up',badAds+(c.issue?1:0)+c.legacyCount,c.issue||(c.legacyCount?'Laporan masih sementara. '+c.legacyCount+' catatan lama belum teridentifikasi sebagai saldo atau biaya langsung.':c.estimated?'PPN sebagian diperkirakan 11%. Admin hanya dihitung dari top-up yang dikenali.':logs.size+' catatan harian. Top-up tidak dipotong dua kali.'));
  else check('ads',fromDaily?'Pendataan Iklan':week?'Pemakaian iklan di Keuangan':'Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
  const topups=income.filter(r=>within(r.release,week?allocation.snapshot.origin:start,week?week.cutoff:end)&&Number(r.topup||0)!==0).length;
  check('topup','Potongan saldo iklan',topups,'Rincian pencairan dengan top-up harus direkonsiliasi manual agar tidak dipotong dua kali.');
