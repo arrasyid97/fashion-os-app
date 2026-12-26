@@ -203,13 +203,13 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <section v-if="review" class="panel ad-checks">
 <details class="ad-more"><summary>Pemakaian anggaran <span v-if="usageWeek?.n">{{usagePercent(usageWeek.ratio)}} · 7 hari</span></summary>
 <section v-if="advice.utilization" class="rounded-xl border bg-white p-3 space-y-3 text-sm">
-<h4 class="font-semibold">Pemakaian anggaran</h4>
+<h4 class="font-semibold">Pemakaian anggaran sampai {{review.end}}</h4><p class="text-xs text-slate-600">Semua rentang dihitung mundur dari tanggal yang sama. Hari ini belum dihitung. Persentase hanya memakai hari yang tercatat.</p>
 <div class="grid grid-cols-3 gap-2">
 <div v-for="u in advice.utilization" :key="u.days" class="min-w-0">
-<p class="text-xs text-slate-600">{{u.days}} hari</p>
+<p class="text-xs text-slate-600">{{u.days}} hari terakhir</p><p class="text-xs">{{adPeriod(u.start,u.end)}}</p>
 <strong class="tabular-nums">{{usagePercent(u.ratio)}}</strong>
 <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" :class="u.over?'bg-amber-500':'bg-indigo-600'" :style="{width:Math.min(100,(u.ratio||0)*100)+'%'}"></div></div>
-<p class="mt-1 text-xs">{{u.n}}/{{u.days}} tercatat</p>
+<p class="mt-1 text-xs">{{u.n}} dari {{u.days}} hari tercatat</p>
 </div></div>
 <div v-if="usageWeek?.n" class="bg-slate-50 p-3 rounded-lg space-y-1 text-xs">
 <p class="font-medium">Rata-rata harian · 7 hari terakhir</p>

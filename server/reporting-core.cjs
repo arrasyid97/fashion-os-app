@@ -11,12 +11,13 @@ function reportOrderState(t){
  return 'pending';
 }
 
+const jakartaDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'});
 function reportDate(v){
  if(!v)return '';
  if(v?.toDate)v=v.toDate(); else if(v?.seconds!==undefined)v=new Date(v.seconds*1000);
  if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v))return v;
  const d=v instanceof Date?v:new Date(v);if(!Number.isFinite(d.getTime()))return '';
- const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d).map(x=>[x.type,x.value]));
+ const p=Object.fromEntries(jakartaDay.formatToParts(d).map(x=>[x.type,x.value]));
  return p.year+'-'+p.month+'-'+p.day;
 }
 

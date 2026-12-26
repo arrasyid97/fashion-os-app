@@ -190,7 +190,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         const n=logged.length,paid=sum(logged,'spend'),limit=sum(logged,'cap');
         const rates=logged.map(r=>r.spend/r.cap);
         const series=logged.map(r=>r.spend);
-        return {days,n,paid,limit,ratio:n?paid/limit:null,avg:n?paid/n:null,avgLimit:n?limit/n:null,
+        return {start:shift(until,1-days),end:until,days,n,paid,limit,ratio:n?paid/limit:null,avg:n?paid/n:null,avgLimit:n?limit/n:null,
             min:n?Math.min(...series):null,max:n?Math.max(...series):null,
             near:rates.filter(v=>v>=.9).length,over:rates.filter(v=>v>1).length,
             spread:n?Math.round((Math.max(...rates)-Math.min(...rates))*100):null,

@@ -55,7 +55,9 @@ function assess(data){
  const sourceAds=week?ledgerAds:ads;
  const credit=fromDaily?require('./ad-credit.cjs').allocateCredit(original,ads,start,end,records,allocationOptions.creditSources):null;
  const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,credit,fromDaily,ads:sourceAds},allocationOptions,book):null;
- const c=allocation?.calculation||book;
+ const dailyReport=data.financeDaily&&!allocationOptions;
+ const M=dailyReport?require('./monthly-finance.cjs'):null;
+ const c=dailyReport?M.period(M.prepare(original,{shopee_ads_daily:data.shopee_ads,tiktok_ads_daily:data.tiktok_ads}),ts,start,end,type):allocation?.calculation||book;
  if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
  if(allocation&&!week&&allocation.snapshot.origin<start){
   const history=assess({...data,start:allocation.snapshot.origin,allocationOptions:null});
@@ -87,14 +89,15 @@ function assess(data){
  const logs=new Map(),posted=new Map();let badAds=0;
  for(const l of sourceAds){if(!within(l.date,checkFrom,end))continue;const k=adKey(l);if(logs.has(k)||!money(l.spend)||!l.channelId||!l.model){badAds++;continue;}logs.set(k,l.spend);}
  for(const e of expenses.filter(r=>r.source==='ads_daily_expense')){const k=adKey(e),v=amount(e.jumlah??e.amount??e.nominal);if(posted.has(k)||!money(v)||R.reportExpenseType(e,type)!=='operasional'||day(e.tanggal)!==day(e.adsDate)){badAds++;continue;}posted.set(k,v);}
- for(const [k,v] of logs)if((posted.get(k)??0)!==v)badAds++;
+ if(!dailyReport)for(const [k,v] of logs)if((posted.get(k)??0)!==v)badAds++;
  for(const [k,v] of posted)if(!logs.has(k)||logs.get(k)!==v)badAds++;
  if(fromDaily){
   const invalid=ads.filter(a=>R.reportIsActive(a)&&within(a.date,start,end)&&!money(a.spend));
   if(invalid.length)check('invalidAds','Nominal Pendataan Iklan',invalid.length,'Periksa nominal biaya harian.','payment');
  }
  const manual=expenses.filter(r=>R.reportIsAdsExpense(r)&&r.source!=='ads_daily_expense').length;
- check('ads',fromDaily?'Pendataan Iklan':week?'Pemakaian iklan di Keuangan':'Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
+ if(dailyReport)check('ads','Pemakaian iklan dan biaya top-up',badAds+(c.issue?1:0),c.issue||(c.estimated?'PPN sebagian diperkirakan 11%. Cocokkan admin sebelum menyetujui laporan.':logs.size+' catatan harian. Top-up tidak dipotong dua kali.'));
+ else check('ads',fromDaily?'Pendataan Iklan':week?'Pemakaian iklan di Keuangan':'Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
  const topups=income.filter(r=>within(r.release,week?allocation.snapshot.origin:start,week?week.cutoff:end)&&Number(r.topup||0)!==0).length;
  check('topup','Potongan saldo iklan',topups,'Rincian pencairan dengan top-up harus direkonsiliasi manual agar tidak dipotong dua kali.');
  const pending=week?week.pending.length:ts.filter(t=>R.reportOrderState(t)==='pending'&&within(t.tanggalTerkirim||t.tanggal,start,end)).length;

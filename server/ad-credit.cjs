@@ -34,7 +34,7 @@ function legacyCredit(e){
  if(size<=0||size+vat!==base||size%1000!==0)return null;
  return {size,vat,fee};
 }
-function allocateCredit(finance,logs,start,end,records=[],choices=[]){
+function allocateCredit(finance,logs,start,end,records=[],choices=[],report=null){
  // Reuse only confirmed sources from earlier payments. One period can have
  // several beneficiaries; their identical source records must count once.
  const saved=new Map(),confirmed=[],issues=[];
@@ -147,6 +147,7 @@ function allocateCredit(finance,logs,start,end,records=[],choices=[]){
  // an opening credit or consume a later deposit to pay an earlier spend.
  const vat11=n=>Number((BigInt(n)*11n+50n)/100n);
  const estimatedTax=vat11(missing);
+ if(report)report.balance=Array.from(pools.values()).reduce((n,lots)=>n+lots.reduce((s,lot)=>s+lot.size-lot.n,0),0);
  tax+=estimatedTax;
  const adjustment=history.reduce((v,h)=>v+h.actual+vat11(h.uncovered)-h.charged,0);
  return {autoVat:true,estimatedTax,adjustment,sources:confirmed,issues,tax,admin,other,missing,invalid:invalid+issues.length,total:tax+admin+other,used,legacy,review,gaps};

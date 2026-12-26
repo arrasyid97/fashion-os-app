@@ -2,14 +2,15 @@
 /* eslint-disable no-unused-vars -- Legacy POS handlers remain for historical transaction screens. */
 import { ref, shallowRef, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import Chart from 'chart.js/auto';
-import { reportDate, reportTransactions, reportIsActive, reportFinancePeriod } from './reporting.js';
+import { reportDate, reportTransactions, reportIsActive } from './reporting.js';
 import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
-import {loadAdsV4,summarizeAdsYear} from './shared-read-v4.js';
+import monthlyFinance from '../server/monthly-finance.cjs';
+import {loadAdsV4} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import ModelManagement from './components/ModelManagement.vue';
 import BulkInventoryRegistration from './components/BulkInventoryRegistration.vue';
@@ -3737,12 +3738,16 @@ const laporanKeuanganData = computed(() => {
     const year = Number(uiState.laporanKeuanganTahun);
     const transactions = state.transaksi || [];
     const records = (state.keuangan || []).filter(reportIsActive);
+    const input=monthlyFinance.prepare(records,reportAds.value.ads);
+    input.ready=input.ready&&dataFetched.transactions&&dataFetched.finance;
     const months = [];
-    for (let month = 1; month <= 12; month++) {
+    const todayKey=reportDate(new Date());
+    const through=year===Number(todayKey.slice(0,4))?Number(todayKey.slice(5,7)):year>=2000&&year<Number(todayKey.slice(0,4))?12:0;
+    for (let month = 1; month <= through; month++) {
         const monthName = new Date(year, month - 1, 1).toLocaleString('id-ID', { month: 'long' });
         const prefix = year + '-' + String(month).padStart(2,'0');
         const start = prefix + '-01', end = prefix + '-' + String(new Date(year,month,0).getDate()).padStart(2,'0');
-        const summary = reportFinancePeriod(transactions, records, start, end, getExpenseTypeByCategory);
+        const summary = monthlyFinance.month(input, transactions, start, end>todayKey?todayKey:end, getExpenseTypeByCategory);
         const distributedProfit = records.filter(record => record.isProfitDistribution === true &&
             Number(record.periodeLabaTahun || reportDate(record.tanggal).slice(0,4)) === year &&
             Number(record.periodeLabaBulan || reportDate(record.tanggal).slice(5,7)) === month
@@ -3794,7 +3799,7 @@ async function saveProfitDistribution() {
         profitDistributionForm.error = 'Isi nama penerima dan jumlah yang benar-benar dibayarkan.';
         return;
     }
-    if (available === null || available <= 0) {
+    if (!Number.isFinite(available) || available <= 0) {
         profitDistributionForm.error = 'Laba belum bisa dibagikan karena laporan belum lengkap atau periode masih rugi.';
         return;
     }
@@ -3850,19 +3855,21 @@ const laporanTransaksiChannels = computed(() => {
     return [...map].map(([id,name])=>({id,name}));
 });
 
-const reportAds = ref({loading:false,error:'',months:[]});
+const reportAds = ref({loading:false,error:'',ads:null});
+const adMoney=n=>n==null?'—':formatCurrency(n);
+const financeMetrics=computed(()=>monthlyFinance.metrics(laporanKeuanganData.value.months,Number(uiState.laporanKeuanganTahun),reportDate(new Date())));
 let reportAdsGeneration=0;
 watch([activePage, currentUser, () => uiState.laporanKeuanganTahun], async ([page,user,year]) => {
     const generation=++reportAdsGeneration;
-    reportAds.value={loading:false,error:'',months:[]};
+    reportAds.value={loading:false,error:'',ads:null};
     if(page!=='laporan-keuangan'||!user?.uid)return;
     if(!Number.isInteger(Number(year))||Number(year)<2000||Number(year)>2100)return;
     reportAds.value.loading=true;
     try{
         const ads=await loadAdsV4(user.uid);
-        const result={months:summarizeAdsYear(ads,Number(year))};
-        if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',months:result.months||[]};
-    }catch(e){if(generation===reportAdsGeneration)reportAds.value={loading:false,error:e.message||'Pendataan iklan belum dapat dibaca.',months:[]};}
+
+        if(generation===reportAdsGeneration)reportAds.value={loading:false,error:'',ads};
+    }catch(e){if(generation===reportAdsGeneration)reportAds.value={loading:false,error:e.message||'Pendataan iklan belum dapat dibaca.',ads:null};}
 }, {immediate:true});
 
 const roasResults = computed(() => {
@@ -22011,25 +22018,47 @@ SKU-BAJU-PUTIH-S"
 
 <div v-if="activePage === 'laporan-keuangan'" class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
 <div v-if="isLaporanKeuanganLocked" class="mx-auto mt-16 max-w-sm rounded-2xl border bg-white p-8 text-center shadow-xl"><h3 class="text-xl font-bold">Halaman Terkunci</h3><p class="my-3 text-sm text-slate-600">Masukkan PIN keamanan Anda untuk membuka.</p><form @submit.prevent="unlockLaporanKeuangan"><input type="password" v-model="uiState.laporanKeuanganPinInput" placeholder="••••" class="w-full rounded-md border p-2 text-center text-lg"><p v-if="uiState.laporanKeuanganPinError" class="my-2 text-xs text-red-600">{{ uiState.laporanKeuanganPinError }}</p><button type="submit" class="mt-2 w-full rounded-lg bg-indigo-600 py-2.5 font-bold text-white">Buka</button></form></div>
-<div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Keuangan</p><h2 class="text-3xl font-bold">Laporan Keuangan</h2><p class="mt-1 text-sm text-slate-600">Pencairan marketplace dicatat satu kali per toko/periode; HPP dihitung dari pesanan yang berhasil dikonfirmasi.</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanKeuanganTahun" class="ml-2 w-28 rounded-md border p-2"></label></header>
+<div v-else class="mx-auto max-w-7xl space-y-5"><header class="flex flex-wrap items-end justify-between gap-4"><div><p class="text-sm font-semibold uppercase tracking-wide text-indigo-600">Keuangan</p><h2 class="text-3xl font-bold">Laporan Keuangan</h2><p class="mt-1 text-sm text-slate-600">Pencairan dihitung sekali per toko dan periode. HPP mengikuti pesanan yang sudah cair.</p></div><label class="text-sm font-medium">Tahun <input type="number" v-model.number="uiState.laporanKeuanganTahun" class="ml-2 w-28 rounded-md border p-2"></label></header>
 <section class="grid gap-4 md:grid-cols-3">
 <article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Dana dilepas</p><p class="mt-1 text-xl font-bold">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</p></article>
-<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba/rugi menurut pembukuan</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
+<article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Laba/rugi menurut pembukuan {{financeMetrics.estimated ? "(estimasi)" : ""}}</p><p class="mt-1 text-xl font-bold" :class="laporanKeuanganData.yearlyTotals.netProfit===null?'text-amber-700':laporanKeuanganData.yearlyTotals.netProfit>=0?'text-emerald-700':'text-red-700'">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</p></article>
 <article class="rounded-xl border bg-white p-4"><p class="text-xs font-semibold uppercase text-slate-500">Sisa laba menurut pembukuan</p><p class="mt-1 text-xl font-bold text-indigo-700">{{ laporanKeuanganData.yearlyTotals.undistributedProfit===null?'Lengkapi data':formatCurrency(laporanKeuanganData.yearlyTotals.undistributedProfit) }}</p><p class="mt-1 text-xs leading-5 text-slate-500">Laba bersih tahun ini dikurangi pembayaran bagi hasil yang sudah dicatat. Sisanya masih berada di usaha; sisa bagian pemodal dan pengelola terlihat di halaman Modal &amp; Bagi Hasil.</p></article>
 </section>
 <section class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-<h3 class="font-bold text-slate-900">Pemeriksaan biaya iklan aktual</h3><p class="mt-1 text-sm text-slate-600">Bandingkan biaya iklan terpakai Shopee dan TikTok (tanggal iklan) dengan biaya iklan yang sudah dicatat di Keuangan. Biaya iklan masuk ke operasional setelah tombol Catat pengeluaran digunakan di Pendataan Iklan. Angka pembanding di sini tidak dipotong lagi; biaya yang sudah masuk Keuangan hanya dihitung satu kali. Top-up saldo bukan biaya iklan terpakai.</p>
-<p v-if="reportAds.loading" class="mt-3 text-sm text-slate-500">Membaca catatan iklan...</p>
-<p v-else-if="reportAds.error" class="mt-3 text-sm text-amber-800">{{ reportAds.error }} — pemeriksaan biaya iklan belum lengkap.</p>
-<div v-else class="mt-3 overflow-x-auto"><table class="w-full min-w-[560px] text-sm"><thead><tr class="bg-slate-50"><th class="p-3 text-left">Bulan</th><th class="p-3 text-right">Shopee terpakai</th><th class="p-3 text-right">TikTok terpakai</th><th class="p-3 text-right">Iklan di Keuangan</th></tr></thead><tbody><tr v-for="(month,i) in laporanKeuanganData.months" :key="month.monthName" class="border-b"><td class="p-3 capitalize">{{ month.monthName }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.shopeeCount ? formatCurrency(reportAds.months[i].shopee) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ reportAds.months[i]?.tiktokCount ? formatCurrency(reportAds.months[i].tiktok) : 'Belum ada data' }}</td><td class="p-3 text-right whitespace-nowrap">{{ formatCurrency(month.advertisingCosts) }}</td></tr></tbody></table></div>
-<p class="mt-2 text-xs text-amber-800">Periksa potongan iklan pada dana dilepas dan biaya iklan di pembukuan sebelum tutup bulan atau pembagian laba. Tidak adanya catatan iklan bukan bukti biaya Rp0.</p></section>
+<h3 class="font-bold text-slate-900">Biaya iklan dan saldo tersisa</h3>
+<p class="mt-1 text-sm text-slate-600">Top-up dicatat sebagai uang keluar. Laba dipotong saat saldo dipakai, termasuk bagian PPN dan admin. Catatan pemakaian yang disalin ke Keuangan tidak dipotong lagi.</p>
+<p v-if="reportAds.loading" class="mt-3 text-sm">Membaca catatan iklan…</p>
+<p v-else-if="reportAds.error" class="mt-3 text-sm text-amber-800">{{reportAds.error}} Laba belum tersedia.</p>
+<template v-else>
+<div class="my-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+ <div v-for="[label,value] in financeMetrics.cards" :key="label" class="rounded-xl bg-slate-50 p-3"><p class="text-xs text-slate-600">{{label}}</p><strong>{{value==null?'—':label.startsWith('Margin')?value.toFixed(1).replace('.',',')+'%':formatCurrency(value)}}</strong></div>
+</div>
+<p v-if="financeMetrics.estimated" class="text-sm text-amber-800">Laba sementara. Untuk pemakaian tanpa bukti top-up yang sesuai, PPN diperkirakan 11% dan admin belum diketahui.</p>
+<div class="mt-3 overflow-x-auto"><table class="w-full text-right text-sm whitespace-nowrap"><thead class="bg-slate-50"><tr>
+<th v-for="h in ['Bulan','Shopee','TikTok','PPN','Admin','Biaya iklan lain','Total biaya iklan','Sisa saldo tercatat']" :key="h" class="p-3">{{h}}</th>
+</tr></thead><tbody><tr v-for="m in financeMetrics.rows" :key="m.monthName" class="border-t">
+<td class="p-3 capitalize">{{m.monthName}}<small v-if="m.estimated" class="block text-amber-800">Estimasi</small></td>
+<td v-for="k in ['shopee','tiktok','tax','admin','otherFees','advertisingCosts','balance']" :key="k" class="p-3">{{adMoney(m[k])}}</td>
+</tr></tbody></table></div>
+<p class="mt-2 text-xs text-slate-600">Tanda — berarti data belum tersedia. Saldo dihitung dari riwayat top-up yang dikenali sampai akhir periode. Cocokkan dengan marketplace jika riwayat belum lengkap. Margin dihitung dari laba bersih dibagi omzet pesanan cair.</p>
+</template>
+</section>
 <FinanceValidation :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" :transactions="state.transaksi || []" :finance="state.keuangan || []" :category-type="getExpenseTypeByCategory" :refresh-data="refreshFinanceValidationData" />
 <section class="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-5">
 <h3 class="font-bold text-slate-900">Catat bagi hasil dan pengembalian modal</h3>
 <p class="mt-1 text-sm text-slate-600">Gunakan halaman Modal &amp; Bagi Hasil agar setiap pembayaran tertaut ke periode, laba, persentase kesepakatan, dan nominal yang benar-benar dibayarkan. Pembayaran modal dan bagi hasil tidak mengubah laba usaha.</p>
 <button type="button" @click="changePage('investasi')" class="mt-3 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white">Buka Modal &amp; Bagi Hasil</button>
 </section>
-<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full min-w-[720px] text-left text-sm"><thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="p-4">Bulan</th><th class="p-4 text-right">Total pencairan marketplace</th><th class="p-4 text-right">HPP pesanan berhasil</th><th class="p-4 text-right">Operasional (termasuk iklan tercatat)</th><th class="p-4 text-right">Laba menurut pembukuan</th></tr></thead><tbody class="divide-y"><tr v-for="month in laporanKeuanganData.months" :key="month.monthName"><td class="p-4 font-semibold capitalize">{{ month.monthName }}</td><td class="p-4 text-right">{{ formatCurrency(month.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(month.operatingCosts) }}</td><td class="p-4 text-right font-bold" :class="month.netProfit===null?'text-amber-700':month.netProfit>=0?'text-emerald-700':'text-red-700'">{{ month.netProfit===null?'Lengkapi data pencairan':formatCurrency(month.netProfit) }}</td></tr></tbody><tfoot class="border-t-2 bg-slate-50 font-bold"><tr><td class="p-4">TOTAL {{ uiState.laporanKeuanganTahun }}</td><td class="p-4 text-right">{{ formatCurrency(laporanKeuanganData.yearlyTotals.payoutAmount) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.soldHpp) }}</td><td class="p-4 text-right">-{{ formatCurrency(laporanKeuanganData.yearlyTotals.operatingCosts) }}</td><td class="p-4 text-right">{{ laporanKeuanganData.yearlyTotals.netProfit===null?'Lengkapi data pencairan':formatCurrency(laporanKeuanganData.yearlyTotals.netProfit) }}</td></tr></tfoot></table></div>
+<div class="overflow-x-auto rounded-2xl border bg-white shadow-sm"><table class="w-full whitespace-nowrap text-right text-sm">
+<thead class="bg-slate-50"><tr><th v-for="h in ['Bulan','Omzet pesanan cair','Dana dilepas','HPP','Iklan termasuk biaya','Operasional lain','Laba bersih','Margin','Perubahan laba bulanan']" :key="h" class="p-3">{{h}}</th></tr></thead>
+<tbody><tr v-for="m in financeMetrics.rows" :key="m.monthName" class="border-t">
+<td class="p-3 capitalize">{{m.monthName}}</td>
+<td v-for="k in ['gross','payoutAmount','soldHpp','advertisingCosts','nonAds']" :key="k" class="p-3">{{adMoney(m[k])}}</td>
+<td class="p-3 font-semibold" :class="m.issue?'text-amber-800':m.netProfit<0?'text-red-700':'text-emerald-700'">{{m.issue||adMoney(m.netProfit)}}<small v-if="m.estimated" class="block">Estimasi</small></td>
+<td class="p-3">{{m.margin==null?'—':m.margin.toFixed(1).replace('.',',')+'%'}}</td>
+<td class="p-3">{{m.delta>0?'+':''}}{{adMoney(m.delta)}}</td></tr></tbody>
+<tfoot class="border-t bg-slate-50 font-bold"><tr><td class="p-3">Total {{uiState.laporanKeuanganTahun}}</td><td v-for="k in ['gross','payoutAmount','soldHpp','advertisingCosts','nonAds','netProfit']" :key="k" class="p-3">{{adMoney(financeMetrics.total[k])}}</td><td colspan="2"></td></tr></tfoot></table></div>
+<p class="text-xs text-slate-600">Perubahan laba dibanding bulan sebelumnya dalam tahun yang dipilih. Bulan berjalan belum selesai. Laporan ini mengikuti tanggal pencairan. Modal &amp; Bagi Hasil mengikuti periode penjualan dan jadwal pembagian.</p>
 <p class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Dana dari Konfirmasi Pesanan Berhasil dihitung satu kali; jika rincian per pesanan telah tercakup dalam ringkasan pencairan, tidak ditambahkan ulang. Laba menurut pembukuan belum final apabila biaya iklan aktual, retur, atau pengeluaran lain belum direkonsiliasi. Pembelian produksi yang telah masuk HPP tidak dipotong ulang.</p></div></div>
 
 <div v-if="activePage === 'statistik-penjualan'" class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
