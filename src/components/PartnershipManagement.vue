@@ -200,7 +200,28 @@
 <div v-if="adTotal!==null" class="space-y-2">
  <h4 class="font-bold">{{useDaily?'Pendataan Iklan':'Riwayat iklan terkunci'}} · {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</h4>
  <div class="flex justify-between font-bold"><span>Total pemakaian</span><span>{{currency(adTotal)}}</span></div>
- <p v-if="useDaily" class="text-xs text-slate-600">Total seluruh toko dan model Shopee serta TikTok. Top-up dan transaksi iklan di Keuangan tidak dipotong lagi.</p>
+ <template v-if="creditCosts">
+  <p class="text-xs text-slate-600">Pemakaian dari Pendataan Iklan. PPN dan admin dibagi sesuai saldo top-up yang dipakai, mulai dari saldo tertua per platform.</p>
+  <div v-if="creditCosts.missing || creditCosts.invalid" class="rounded-lg bg-amber-50 p-3 text-amber-900">
+   <p v-if="creditCosts.missing">{{currency(creditCosts.missing)}} pemakaian belum memiliki saldo yang cocok.</p>
+   <p v-if="creditCosts.invalid">{{creditCosts.invalid}} top-up belum lengkap.</p>
+   Periksa tanggal, platform dan nominal top-up di Keuangan. Pembayaran menunggu data lengkap.
+  </div>
+  <template v-else>
+   <div class="flex justify-between"><span>PPN terpakai</span><strong>{{currency(creditCosts.tax)}}</strong></div>
+   <div class="flex justify-between"><span>Admin terpakai</span><strong>{{currency(creditCosts.admin)}}</strong></div>
+   <div class="flex justify-between rounded-lg bg-indigo-50 p-3 font-bold text-indigo-900"><span>Total biaya iklan</span><span>{{currency(adTotal+creditCosts.total)}}</span></div>
+  </template>
+  <details v-if="creditCosts.used?.length">
+   <summary class="cursor-pointer font-semibold text-indigo-700">Lihat pembagian per top-up</summary>
+   <div class="max-h-56 overflow-auto">
+    <div v-for="(part,i) in creditCosts.used" :key="i" class="border-b py-2 text-xs">
+     <strong>{{shortDay(part.date)}} · {{part.platform==='shopee'?'Shopee':'TikTok'}} · {{currency(part.spend)}}</strong>
+     <p>Top-up {{shortDay(part.topup)}} sebesar {{currency(part.size)}} · PPN {{currency(part.tax)}} · Admin {{currency(part.admin)}}</p>
+    </div>
+   </div>
+  </details>
+ </template>
  <p v-if="!ledgerSpend.length" class="rounded-lg bg-amber-50 p-2 text-amber-900">Tidak ada pemakaian tercatat. Pastikan periode ini memang tanpa iklan sebelum membagi laba.</p>
  <div class="flex justify-between" v-for="[name,value] in platformSpend" :key="name"><span>{{name}}</span><strong>{{currency(value)}}</strong></div>
  <details :key="periodStart+periodEnd" class="rounded-lg bg-slate-50 p-3">
@@ -408,6 +429,7 @@ const successMessage = ref('');
 const partnerForm = ref({ name: '', amount: '', profitShare: '', date: today });
 const capitalForm = ref({ partnerId: '', amount: '', date: today, note: '' });
 const reportPartnerId = ref('');
+import creditCore from '../../server/ad-credit.cjs';
 import weeklyCore from '../../server/weekly-profit.cjs';
 const {period:weekOf,weekly,sale}=weeklyCore;
 const lastDue=weekOf(new Date(Date.parse(today)-7*86400000).toISOString().slice(0,10));
@@ -470,6 +492,11 @@ const dailyAds=ref([]);
 const useDaily=computed(()=>!frozenAlloc.value||frozenAlloc.value.adsSource==='daily');
 const profitLedger=computed(()=>weeklyCore.withDailySpend(financeRecords.value,dailyAds.value,records.value,periodStart.value,periodEnd.value));
 watch(dailyAds,clearVerification);
+const creditCosts=computed(()=>{
+ if(!useDaily.value)return null;
+ if(frozenAlloc.value)return frozenAlloc.value.credit||null;
+ return creditCore.allocateCredit(financeRecords.value,dailyAds.value,periodStart.value,periodEnd.value);
+});
 const isSpend=e=>e.source==='ads_daily_expense'||e.adKind==='pemakaian';
 const spendValue=e=>Number(e.adKind==='pemakaian'?e.adSpend:e.jumlah??e.amount??e.nominal);
 const ledgerSpend=computed(()=>periodAds.value.filter(isSpend));
@@ -592,7 +619,7 @@ const summaryRows=computed(()=>{
  if(!a||!v.ok||v.differences.length)return [];
  const s=a.stats;
  const ads=s.paid+s.loss+s.empty;
- return [[useDaily.value?'Pemakaian dari Pendataan Iklan':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
+ return [[useDaily.value?'Total biaya iklan termasuk PPN dan admin':'Iklan dan biaya periode lama',ads+(a.manualFees||0)],['Biaya operasional lain',a.operatingCosts-ads-(a.manualFees||0)],['Laba bersih periode ini',a.periodProfit],['Saldo sebelumnya dan koreksi',a.correction],['Cadangan',a.reserve],['Laba yang dibagi',v.allocation.basis],...v.beneficiaries.map(b=>[b.name+' · '+b.percent+'%',b.due])];
 });
 watch([audit,groupValues,overrides],clearVerification,{deep:true});
 watch([periodStart,periodEnd,()=>props.userId],()=>{audit.value={cash:'',reserve:0,openingLoss:0};requiredCash.value=0;});

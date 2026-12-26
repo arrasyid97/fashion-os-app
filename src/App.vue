@@ -12613,6 +12613,18 @@ function exportGroupedProduksiToExcel() {
 }
 
 const adExpenseCategory = value => /(^|[^a-z])(iklan|advertising|ads)([^a-z]|$)/i.test(String(value||''));
+function topupDefaults(form){
+    if(!form||!adExpenseCategory(form.kategori)||form.adKind!=='saldo')return;
+    if(!form.customTax)form.adTax=Math.round(parseRupiahInput(form.jumlah)*0.11);
+    if(!form.customAdmin)form.adminFee=1000;
+}
+function changeAdType(form){
+    if(form.autoTopup&&!form.customAdmin)form.adminFee=0;
+    form.autoTopup=adExpenseCategory(form.kategori)&&form.adKind==='saldo';
+    form.customTax=false;
+    form.customAdmin=false;
+    topupDefaults(form);
+}
 async function submitBiaya() {
     if (!currentUser.value) return alert("Anda harus login.");
     const form = uiState.modalData;
@@ -12629,7 +12641,7 @@ async function submitBiaya() {
     const adminFee = paymentMethod === 'transfer' ? adminFeeInput : 0;
     const isAd = adExpenseCategory(form.kategori);
     if(isAd && !['saldo','biaya','pemakaian'].includes(form.adKind))return alert('Pilih jenis pengeluaran iklan.');
-    if(isAd && form.adKind==='pemakaian' && !/shopee|tik\s*tok|tokopedia/i.test(form.kategori))return alert('Pilih kategori Iklan Shopee atau Iklan TikTok.');
+    if(isAd && ['saldo','pemakaian'].includes(form.adKind) && !/shopee|tik\s*tok|tokopedia/i.test(form.kategori))return alert('Pilih kategori Iklan Shopee atau Iklan TikTok.');
     const adTopup = isAd && form.adKind==='saldo';
     if(adTopup && (!Number.isSafeInteger(form.adTax)||form.adTax<0))return alert('Isi pajak dalam rupiah atau 0 bila nihil.');
     const adTax = adTopup ? form.adTax : 0;
@@ -12657,7 +12669,7 @@ const tipeBiaya = selectedCategory?.type || getExpenseTypeByCategory(form.katego
 isLoading.value = true;
 try {
     const record = {
-        ...(isAd && form.adKind==='pemakaian' ? {adKind:'pemakaian',platform:/shopee/i.test(form.kategori)?'shopee':'tiktok',adSpend:jumlahPokok,adAdmin:adminFee} : isAd ? {adPrincipal:adTopup?jumlahPokok:0,adAdmin:adminFee,adTax:adTopup?adTax:jumlahPokok,adKind:form.adKind} : {}),
+        ...(isAd && form.adKind==='pemakaian' ? {adKind:'pemakaian',platform:/shopee/i.test(form.kategori)?'shopee':'tiktok',adSpend:jumlahPokok,adAdmin:adminFee} : isAd ? {adPrincipal:adTopup?jumlahPokok:0,adAdmin:adminFee,adTax:adTopup?adTax:jumlahPokok,adKind:form.adKind,...(adTopup?{adRecordedAt:Date.now(),platform:/shopee/i.test(form.kategori)?'shopee':'tiktok'}:{})} : {}),
         kategori: form.kategori,
         kategoriId: selectedCategory?.id || '',
         tipeBiaya: tipeBiaya,
@@ -25867,7 +25879,7 @@ BAJU-PUTIH-M</pre>
             <div>
                 <label class="block text-sm font-medium">Kategori</label>
                 <div class="flex items-center gap-2 mt-1">
-                    <select v-model="uiState.modalData.kategori" class="w-full p-2 border rounded-md" required>
+                    <select v-model="uiState.modalData.kategori" @change="changeAdType(uiState.modalData)" class="w-full p-2 border rounded-md" required>
                         <option value="" disabled>-- Pilih Kategori --</option>
                         <option v-for="cat in state.settings.categories" :key="cat.id" :value="cat.name">
     {{ cat.name }} - {{ (cat.type || 'operasional') === 'produksi' ? 'Produksi' : 'Operasional' }}
@@ -25885,17 +25897,17 @@ BAJU-PUTIH-M</pre>
         <div>
             <div v-if="adExpenseCategory(uiState.modalData.kategori)" class="mb-3 space-y-2 rounded-xl bg-indigo-50 p-3">
 <label class="block text-sm font-semibold">Jenis pengeluaran iklan
-<select required v-model="uiState.modalData.adKind" class="mt-1 w-full rounded border p-2">
+<select required v-model="uiState.modalData.adKind" @change="changeAdType(uiState.modalData)" class="mt-1 w-full rounded border p-2">
 <option value="pemakaian">Pemakaian iklan harian (semua toko di platform ini)</option>
 <option value="saldo">Top-up saldo iklan</option>
 <option value="biaya">Biaya lain tanpa isi saldo</option>
 </select></label>
-<label v-if="uiState.modalData.adKind==='saldo'" class="block text-sm">Pajak dan biaya tambahan di luar admin (Rp)
-<input required v-model.number="uiState.modalData.adTax" type="number" min="0" step="1" placeholder="Isi 0 jika tidak ada" class="w-full rounded border p-2"></label>
-<p class="text-xs">Untuk biaya terpakai, pilih Pemakaian iklan harian dan masukkan total satu tanggal per platform. Jangan bukukan lagi dari Pendataan Iklan. Top-up hanya untuk pengisian saldo.</p>
+<label v-if="uiState.modalData.adKind==='saldo'" class="block text-sm">PPN (otomatis 11%, bisa dikoreksi)
+<input required v-model.number="uiState.modalData.adTax" @input="uiState.modalData.customTax=true" type="number" min="0" step="1" placeholder="Isi 0 jika tidak ada" class="w-full rounded border p-2"></label>
+<p class="text-xs">Masukkan nominal saldo tanpa PPN dan admin. Admin transfer otomatis Rp1.000 per top-up dan bisa dikoreksi. Untuk bagi hasil, catat pemakaian di Pendataan Iklan.</p>
 </div>
 <label class="block text-sm font-medium">{{ adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='saldo' ? 'Saldo yang masuk ke akun iklan (Rp)' : adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='pemakaian' ? 'Biaya iklan terpakai hari ini (Rp)' : 'Jumlah Pokok Pengeluaran (Rp)' }}</label>
-            <input type="text" inputmode="numeric" v-model="uiState.modalData.jumlah" placeholder="Contoh: 103651" class="mt-1 w-full p-2 border rounded-md" required>
+            <input type="text" inputmode="numeric" v-model="uiState.modalData.jumlah" @input="topupDefaults(uiState.modalData)" placeholder="Contoh: 103651" class="mt-1 w-full p-2 border rounded-md" required>
         </div>
         
         <div class="pt-4 border-t space-y-4">
@@ -25916,7 +25928,7 @@ BAJU-PUTIH-M</pre>
                 </div>
                 <div>
                     <label class="block text-sm font-medium">Biaya Admin Transfer (jika ada)</label>
-                    <input type="text" inputmode="numeric" v-model="uiState.modalData.adminFee" class="mt-1 w-full p-2 border rounded-md" placeholder="Contoh: 6500">
+                    <input type="text" inputmode="numeric" v-model="uiState.modalData.adminFee" @input="uiState.modalData.customAdmin=true" class="mt-1 w-full p-2 border rounded-md" placeholder="Contoh: 6500">
                 </div>
             </div>
         </div>

@@ -9,6 +9,8 @@ function order(id,date,release){
 const list=Array.from({length:225},(_,i)=>order(i,i<100?2:9,i<90?14:i<100?16:i<220?19:null));
 const ads=[2,9].map(n=>({...shop,date:d(n),spend:1000}));
 const finance=ads.map(a=>({...a,tanggal:a.date,adsDate:a.date,source:'ads_daily_expense',jumlah:a.spend,jenis:'pengeluaran',kategori:'Iklan'}));
+const reserve=(platform='shopee',size=500000,tax=0,admin=0,n=1)=>({id:platform+n,jenis:'pengeluaran',kategori:'Iklan '+platform,adKind:'saldo',platform,adPrincipal:size,adTax:tax,adAdmin:admin,jumlah:size+tax+admin,tanggal:d(n)});
+finance.push(reserve(),reserve('tiktok'));
 const data={transactions:list,finance,ads,records:[],partners:[{id:'p',profitShare:50}],settings:{},start:d(1),end:d(7),today:d(14),allocationOptions:{weekly:true,splits:[],actual:1000,openingLoss:0,cash:99999,reserve:0}};
 const check=result=>assert.ok(result.ok,JSON.stringify(result.checks.filter(c=>!c.ok)));
 test('weekly cutoffs across months',()=>{
@@ -44,7 +46,7 @@ test('exclude returns, cancellations and future sales',()=>{
  assert.equal(weekly(rows,[],[],d(1),d(7),d(14)).rows.length,0);
 });
 test('combined range includes all saved daily spend even without finance postings',()=>{
- const combined={...data,end:d(14),today:d(21),finance:[],allocationOptions:{...data.allocationOptions,actual:2000}};
+ const combined={...data,end:d(14),today:d(21),finance:[reserve()],allocationOptions:{...data.allocationOptions,actual:2000}};
  const result=assess(combined);
  check(result);
  assert.equal(result.book.settledOrders,220);
@@ -58,14 +60,14 @@ test('combined range includes all saved daily spend even without finance posting
  assert.equal(changed.ok,false);
 });
 const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:5500000,adPrincipal:5000000,adTax:500000,adAdmin:0};
-test('large reserve, tax, manual and mirrored spend excluded; unrelated costs retained',()=>{
+test('large reserve principal and mirrored spend excluded; tax allocated; unrelated costs retained',()=>{
  const direct={...topup,adKind:'pemakaian',adSpend:455608,jumlah:455608};
  const other={tanggal:d(4),jenis:'pengeluaran',kategori:'Internet',jumlah:123};
- const result=assess({...data,finance:[...finance,topup,direct,other]});check(result);
- assert.equal(result.calculation.operatingCosts,1123);
- assert.equal(result.calculation.netProfit,2477);
+ const result=assess({...data,finance:[finance[0],topup,direct,other]});check(result);
+ assert.equal(result.calculation.operatingCosts,1223);
+ assert.equal(result.calculation.netProfit,2377);
  assert.equal(result.allocation.snapshot.adsSource,'daily');
- assert.equal(result.allocation.snapshot.manualFees,0);
+ assert.equal(result.allocation.snapshot.manualFees,100);
 });
 test('TikTok and Shopee, multiple stores, one range, no future or deleted logs',()=>{
  const logs=[...ads,{...ads[0],platform:'tiktok',spend:200},{...ads[0],channelId:'B',spend:15},{...ads[0],deleted:true}];
@@ -81,6 +83,37 @@ test('old paid range still reads the legacy expense ledger',()=>{
  const {withDailySpend}=require('../server/weekly-profit.cjs');
  const old={periodStart:d(1),periodEnd:d(7),allocationV2:{weeklyKeys:[]}};
  assert.equal(withDailySpend(finance,[],[old],d(1),d(7)),finance);
- const mixed=withDailySpend(finance,[{...ads[1],spend:200}],[old],d(8),d(14));
+ const mixed=withDailySpend(finance.slice(0,2),[{...ads[1],spend:200}],[old],d(8),d(14));
  assert.deepEqual(mixed.map(e=>e.jumlah),[1000,200]);
+});
+const {allocateCredit}=require('../server/ad-credit.cjs');
+const log=(n,spend,model='A',platform='shopee')=>({date:d(n),model,spend,platform,channelId:'shop'});
+test('100k spread over three days and models; admin sums to 1000',()=>{
+ const lots=[reserve('shopee',100000,11000,1000)];
+ const logs=[log(1,28000),log(1,6000,'B'),log(2,50000),log(3,16000)];
+ for(const [n,tax,admin] of [[1,3740,340],[2,5500,500],[3,1760,160]]){
+  const result=allocateCredit(lots,logs,d(n),d(n));assert.deepEqual([result.tax,result.admin],[tax,admin]);
+ }
+ assert.equal(allocateCredit(lots,logs,d(1),d(3)).total,12000);
+});
+test('crossing 100k, 200k and 500k lots; carry and platform separation',()=>{
+ const lots=[reserve('shopee',100000,11000,1000),reserve('shopee',200000,22000,1000,2),reserve('shopee',500000,55000,1000,3)];
+ const logs=[log(1,84000),log(8,50000),log(9,666000),log(8,1000,'T','tiktok')];
+ const one=allocateCredit(lots,logs,d(8),d(8));
+ assert.deepEqual([one.tax,one.admin,one.missing],[5500,330,1000]);
+ assert.equal(allocateCredit(lots,logs,d(1),d(9)).admin,3000);
+});
+test('cumulative rounding and no use of future topups',()=>{
+ const lots=[reserve('shopee',300000,33000,1000,2)];
+ const logs=[log(1,10000),log(2,100000),log(3,100000),log(4,100000)];
+ assert.equal(allocateCredit(lots,logs,d(1),d(4)).missing,10000);
+ assert.equal([2,3,4].reduce((n,i)=>n+allocateCredit(lots,logs,d(i),d(i)).admin,0),1000);
+ assert.equal(assess({...data,finance:[]}).ok,false);
+});
+test('locked charge is not subtracted again in next week',()=>{
+ const finance=[reserve('shopee',100000,11000,1000)];
+ const first=assess({...data,finance});check(first);assert.equal(first.calculation.netProfit,2480);
+ const records=[{recordType:'profit_share',allocationV2:first.allocation.snapshot,periodStart:d(1),periodEnd:d(7),profitBasis:2480,amountPaid:1240}];
+ const next=assess({...data,finance,records,start:d(8),end:d(14),today:d(21)});check(next);
+ assert.equal(next.calculation.netProfit,4080);
 });

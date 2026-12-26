@@ -27,12 +27,12 @@ async function snapshot(db,tx,uid,period,options){
   ['partners',db.collection('investors').where('userId','==',uid)],
   ['records',db.collection('investor_payments').where('userId','==',uid)],
   ['returns',db.collection('returns').where('userId','==',uid)],
-  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',first).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',first).where('release','<=',options?.weekly?require('./weekly-profit.cjs').period(period.end).due:period.end)]])
+  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',options?.weekly?'0001-01-01':first).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',first).where('release','<=',options?.weekly?require('./weekly-profit.cjs').period(period.end).due:period.end)]])
  ];
  const [settings,profile,...snaps]=await Promise.all([tx.get(root),tx.get(user),...queries.map(([,q])=>tx.get(q))]);
  const data=Object.fromEntries(queries.map(([k],i)=>[k,snaps[i].docs.map(d=>({...d.data(),id:d.id}))]));
  const versions=queries.map(([k],i)=>[k,snaps[i].docs.map(d=>[d.id,d.updateTime?.seconds??null,d.updateTime?.nanoseconds??null]).sort((a,b)=>a[0].localeCompare(b[0]))]);
- const digest=hash([options?.weekly?'daily-ads-v2':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
+ const digest=hash([options?.weekly?'daily-ads-fifo-v3':'topup-allocation-v1',options?[!!options.weekly,options.weekly?period.today:null,options.actual,options.cash,options.reserve,options.openingLoss,options.splits]:null,uid,period.start,period.end,settings.updateTime?.seconds??null,settings.updateTime?.nanoseconds??null,versions]);
  return {data:{...data,allocationOptions:options,settings:settings.data()||{},ads:['shopee','tiktok'].flatMap(p=>data[p+'_ads'].map(r=>({...r,platform:p}))),income:[...data.shopee_income,...data.tiktok_income],...period},digest,profile:profile.data()||{}};
 }
 async function validateProfit({db,userId,input}){

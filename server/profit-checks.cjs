@@ -53,7 +53,8 @@ function assess(data){
  const ledgerAds=projected.filter(e=>e.source==='ads_daily_expense'&&['pengeluaran','biaya'].includes(e.jenis)&&!e.excludeFromProfitCalculation&&!e.isCapitalPartnershipTransfer&&!e.isProfitDistribution)
   .map(e=>({...e,date:day(e.tanggal),spend:amount(e.jumlah??e.amount??e.nominal)}));
  const sourceAds=week?ledgerAds:ads;
- const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,fromDaily,ads:sourceAds},allocationOptions,book):null;
+ const credit=fromDaily?require('./ad-credit.cjs').allocateCredit(original,ads,start,end):null;
+ const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,credit,fromDaily,ads:sourceAds},allocationOptions,book):null;
  const c=allocation?.calculation||book;
  if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
  if(allocation&&!week&&allocation.snapshot.origin<start){
