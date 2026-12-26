@@ -9,17 +9,39 @@ const platform=e=>{
 // Round cumulative portions, not individual daily payments. The final portion
 // consumes exactly the remaining rupiah, even across monthly boundaries.
 const share=(fee,n,size)=>Number((BigInt(fee)*BigInt(n)+BigInt(size)/2n)/BigInt(size));
+// Old transfer forms saved principal + VAT + bank fee as one amount.
+// Accept only an exact reconstruction, never turn an arbitrary expense into credit.
+function legacyCredit(e){
+ if(e.adKind||e.adPrincipal!=null||!R.reportIsAdsExpense(e)||!platform(e))return null;
+ const text=String(e.catatan||'');
+ if(/refund|pengembalian|tanpa isi saldo|biaya langsung|pemakaian harian/i.test(text))return null;
+ const paid=R.reportAmount(e.jumlah??e.amount??e.nominal);
+ const match=text.match(/(?:biaya\s*)?admin(?:\s+bank|\s+transfer)?\s*[:=]?\s*(?:rp\.?\s*)?([\d.]+)/i);
+ const fee=R.reportAmount(e.adAdmin??e.adminFee)??(match?Number(match[1].replace(/\./g,'')):/tunai|cash/i.test(text)?0:1000);
+ if(!money(paid)||!money(fee)||paid<=fee)return null;
+ const base=paid-fee;
+ const size=Math.round(base*100/111);
+ const vat=Math.round(size*11/100);
+ if(size<=0||size+vat!==base||size%1000!==0)return null;
+ return {size,vat,fee};
+}
 function allocateCredit(finance,logs,start,end){
- const pools=new Map(),days=new Map(),used=[];
+ const pools=new Map(),days=new Map(),used=[],legacy=[],review=[],gaps=[];
  let tax=0,admin=0,missing=0,invalid=0;
  const pool=(name,store)=>JSON.stringify([name,String(store||'')]);
  for(const e of finance){
   if(!R.reportIsActive(e)||!['pengeluaran','biaya'].includes(e.jenis)||e.excludeFromProfitCalculation||e.isCapitalPartnershipTransfer||e.isProfitDistribution||e.source==='ads_daily_expense'||e.adKind==='pemakaian'||e.adKind==='biaya')continue;
-  if(e.adKind!=='saldo'&&!(e.adPrincipal>0&&R.reportIsAdsExpense(e)))continue;
-  const date=day(e.tanggal),name=platform(e),size=e.adPrincipal;
+  const date=day(e.tanggal),name=platform(e);
   if(date>end)continue;
-  const vat=e.adTax??Math.round(size*0.11),fee=e.adAdmin??1000;
+  const parsed=legacyCredit(e);
+  if(!parsed&&e.adKind!=='saldo'&&!(e.adPrincipal>0&&R.reportIsAdsExpense(e))){
+   if(!e.adKind&&e.adPrincipal==null&&R.reportIsAdsExpense(e))review.push({date,platform:name,paid:R.reportAmount(e.jumlah??e.amount??e.nominal)});
+   continue;
+  }
+  const size=parsed?.size??e.adPrincipal;
+  const vat=parsed?.vat??e.adTax??Math.round(size*0.11),fee=parsed?.fee??e.adAdmin??1000;
   if(!date||!name||!size||![size,vat,fee].every(money)||R.reportAmount(e.jumlah??e.amount??e.nominal)!==size+vat+fee){invalid++;continue;}
+  if(parsed)legacy.push({date,platform:name,...parsed});
   const id=pool(name,e.channelId);
   if(!pools.has(id))pools.set(id,[]);
   pools.get(id).push({date,name,id:String(e.id),time:e.adRecordedAt||0,size,vat,fee,n:0});
@@ -52,8 +74,11 @@ function allocateCredit(finance,logs,start,end){
    }
    cursors.set(key,pos);
   }
-  if(row.date>=start)missing+=row.left;
+  if(row.date>=start&&row.left){
+   missing+=row.left;
+   gaps.push({date:row.date,platform:row.name,store:row.store,amount:row.left});
+  }
  }
- return {tax,admin,missing,invalid,total:tax+admin,used};
+ return {tax,admin,missing,invalid,total:tax+admin,used,legacy,review,gaps};
 }
 module.exports={allocateCredit};

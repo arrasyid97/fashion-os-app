@@ -169,6 +169,25 @@
 <template v-else><strong>{{verifying?'Memeriksa data…':verificationError?'Validasi gagal':verification?'Periksa hasil validasi':'Laba bersih belum divalidasi'}}</strong><p class="text-xs">Periksa rincian lalu klik Hitung bagi hasil.</p><a href="#audit-iklan" class="block underline">Hitung bagi hasil</a></template></div>
                     </div>
 
+<section v-if="weekView" class="mt-4 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+ <h4 class="text-sm font-bold text-slate-900">Pesanan cair per toko</h4>
+ <div class="mt-3 grid grid-cols-3 gap-2">
+  <div v-for="[label,n] in [['Pesanan cair',byShop.orders],['Total pcs',byShop.pcs],['Toko dengan pesanan cair',byShop.stores]]" :key="label" class="rounded-lg bg-slate-50 p-3">
+   <span class="text-xs text-slate-600">{{label}}</span><strong class="block text-lg text-slate-900">{{n??'Belum lengkap'}}</strong>
+  </div>
+ </div>
+ <p class="my-3 text-xs text-slate-600">Termasuk pesanan susulan yang dihitung di periode ini. Toko dengan iklan tetap tampil meski belum ada pesanan cair.</p>
+ <div class="overflow-x-auto">
+  <table class="w-full whitespace-nowrap text-right text-xs">
+   <thead class="bg-slate-50"><tr><th v-for="h in ['Toko','Pesanan','Pcs','Dana cair','HPP','Omzet','Iklan terpakai']" :key="h" class="p-3 first:text-left">{{h}}</th></tr></thead>
+   <tbody><tr v-for="g in byShop.list" :key="g.key" class="border-b">
+    <th class="p-3 text-left">{{g.name}}<span class="block font-normal text-slate-500">{{g.platform}}</span></th>
+    <td class="p-3">{{g.orders}}</td><td class="p-3">{{g.pcs??'—'}}</td>
+    <td v-for="k in ['paid','hpp','gross','ads']" :key="k" class="p-3">{{g[k]===null?'—':currency(g[k])}}</td>
+   </tr></tbody>
+  </table>
+ </div>
+</section>
                     <p v-if="profitSummary.missingSummary" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Data pencairan pesanan belum lengkap. Pembagian laba dinonaktifkan.</p>
                     <p v-if="profitSummary.overlapping" class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rentang ini bertumpang tindih dengan periode bagi hasil yang sudah dicatat. Gunakan rentang yang sama persis atau periode baru yang tidak tumpang tindih.</p>
                     <details :open="profitSummary.overlapping||!!reviewNotice" class="mt-4 space-y-3 rounded-xl border border-slate-200 p-4 text-sm"><summary class="cursor-pointer font-semibold">Rincian transaksi dan pembayaran sebelumnya</summary><div>
@@ -192,7 +211,7 @@
 <div v-for="row in testPayments" :key="row.id" class="mt-2 flex flex-wrap justify-between gap-2"><span>{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{row.period||row.periodStart}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</span><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="font-semibold text-indigo-700" @click="changeTest(row,false)">Pulihkan</button><button type="button" :disabled="saving||loading||verifying||!subscriptionActive" class="text-red-700 font-semibold" @click="removeEntry(row,'testHistory')">Hapus data uji</button></div></details>
 <p v-if="reviewNotice" role="status" class="rounded-lg bg-slate-100 p-2">{{reviewNotice}}</p>
 </details>
-<p v-if="!profitSummary.validPeriod" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
+<p v-if="!profitSummary.validPeriod && !weekView" class="mt-2 text-sm text-amber-800">Pilih tanggal periode yang valid dan tidak melebihi hari ini.</p>
                     <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">Ringkasan di atas tetap menampilkan total pencairan, HPP, biaya, dan laba periode setelah pembayaran dicatat. Pembayaran mengurangi sisa bagian yang belum dibayarkan, bukan laba periode. Setelah berhasil disimpan, kolom nominal dikosongkan agar pembayaran tidak tercatat dua kali.</p>
                     <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
 <h3 id="audit-iklan" class="font-bold text-slate-800">Hitung bagi hasil</h3>
@@ -212,6 +231,19 @@
    <div class="flex justify-between"><span>Admin terpakai</span><strong>{{currency(creditCosts.admin)}}</strong></div>
    <div class="flex justify-between rounded-lg bg-indigo-50 p-3 font-bold text-indigo-900"><span>Total biaya iklan</span><span>{{currency(adTotal+creditCosts.total)}}</span></div>
   </template>
+  <details v-if="creditCosts.legacy?.length" class="rounded-lg bg-slate-50 p-3 text-xs">
+   <summary class="cursor-pointer font-semibold">{{creditCosts.legacy.length}} top-up format lama terbaca · Lihat rincian</summary>
+   <p class="my-2">Saldo dihitung dari total setelah admin dengan PPN 11%. Jika admin transfer tidak tercatat, asumsi Rp1.000. Cocokkan dengan bukti top-up.</p>
+   <div class="max-h-44 overflow-auto"><p class="border-t py-2" v-for="(l,i) in creditCosts.legacy" :key="i">{{shortDay(l.date)}} · {{l.platform}} · Saldo {{currency(l.size)}} + PPN {{currency(l.vat)}} + admin {{currency(l.fee)}} = {{currency(l.size+l.vat+l.fee)}}</p></div>
+  </details>
+  <details v-if="creditCosts.review?.length" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
+   <summary class="cursor-pointer font-semibold">{{creditCosts.review.length}} biaya lama belum dikenali sebagai top-up</summary>
+   <p v-for="(r,i) in creditCosts.review" :key="i" class="py-1">{{shortDay(r.date)}} · {{r.platform||'Platform belum diketahui'}} · {{currency(r.paid)}}</p>
+  </details>
+  <details v-if="creditCosts.gaps?.length" class="text-xs text-amber-900">
+   <summary class="cursor-pointer font-semibold">Tanggal pemakaian yang kekurangan saldo</summary>
+   <div class="max-h-44 overflow-auto"><p v-for="(gap,i) in creditCosts.gaps" :key="i" class="py-1">{{shortDay(gap.date)}} · {{gap.platform}} · {{stores.find(s=>String(s.id)===String(gap.store))?.name||gap.store}} · {{currency(gap.amount)}}</p></div>
+  </details>
   <details v-if="creditCosts.used?.length">
    <summary class="cursor-pointer font-semibold text-indigo-700">Lihat pembagian per top-up</summary>
    <div class="max-h-56 overflow-auto">
@@ -412,6 +444,7 @@ import {loadFinanceV4,loadAdsV4,loadSalesV4,loadPartnershipV3,markSharedDirty} f
 import { reportOrderState, reportGross, reportIsActive, reportIsAdsExpense, reportExpenseType, reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
+    stores: {type:Array,default:()=>[]},
     userId: { type: String, default: '' },
     subscriptionActive: { type: Boolean, default: true },
     categoryType: { type: Function, default: null }
@@ -505,12 +538,13 @@ const adTotal=computed(()=>{
  const values=ledgerSpend.value.map(spendValue);
  return values.every(n=>Number.isSafeInteger(n)&&n>=0)?values.reduce((a,b)=>a+b,0):null;
 });
-const grossPaid=computed(()=>{
- const rows=weekView.value?.rows||transactions.value.filter(t=>{
+const paidOrders=computed(()=>weekView.value?.rows||transactions.value.filter(t=>{
   const d=reportDate(t.tanggalPencairan||t.tanggalTerkirim||t.tanggal||t.createdAt);
   return reportOrderState(t)==='settled'&&d>=periodStart.value&&d<=periodEnd.value;
- });
- const values=rows.map(reportGross);
+ }));
+const byShop=computed(()=>weeklyCore.storeBreakdown(paidOrders.value,ledgerSpend.value,props.stores));
+const grossPaid=computed(()=>{
+ const values=paidOrders.value.map(reportGross);
  return values.every(Number.isFinite)?values.reduce((n,x)=>n+x,0):null;
 });
 

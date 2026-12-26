@@ -83,3 +83,31 @@ function withDailySpend(finance,ads,records,start,end){
  return keep.concat(daily);
 }
 module.exports.withDailySpend=withDailySpend;
+
+// The same settled rows drive both the money cards and the store table.
+function storeBreakdown(rows,spend,stores=[]){
+ const groups=new Map();
+ const names=new Map(stores.map(s=>[String(s.id),s.name]));
+ function group(t){
+  const platform=/shopee/i.test(t.platform)?'Shopee':/tik\s*tok|tokopedia/i.test(t.platform)?'TikTok':String(t.platform||'');
+  const id=String(t.channelId??'');
+  const name=names.get(id)||t.channelName||t.channel||id||'Toko belum diketahui';
+  const key=id?'store:'+id:JSON.stringify([platform.toLowerCase(),name]);
+  if(!groups.has(key))groups.set(key,{key,name,platform,orders:0,pcs:0,paid:0,hpp:0,gross:0,ads:0});
+  const entry=groups.get(key);
+  if(!entry.platform)entry.platform=platform;
+  return entry;
+ }
+ for(const t of rows){
+  const g=group(t);
+  g.orders++;
+  const items=t.items||[];
+  const fields={pcs:items.length&&items.every(i=>Number.isSafeInteger(Number(i.qty??i.jumlah))&&Number(i.qty??i.jumlah)>0)?R.reportQty(t):null,
+   paid:R.reportIncome(t),hpp:R.reportHpp(t),gross:R.reportGross(t)};
+  for(const [k,v] of Object.entries(fields))g[k]=g[k]===null||v===null?null:g[k]+v;
+ }
+ for(const e of spend)group(e).ads+=Number(e.jumlah??e.amount??e.nominal);
+ const list=[...groups.values()].sort((a,b)=>b.orders-a.orders||b.ads-a.ads);
+ return {list,orders:rows.length,pcs:list.some(g=>g.pcs===null)?null:list.reduce((n,g)=>n+g.pcs,0),stores:list.filter(g=>g.orders).length};
+}
+module.exports.storeBreakdown=storeBreakdown;

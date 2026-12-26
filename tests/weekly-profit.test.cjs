@@ -117,3 +117,26 @@ test('locked charge is not subtracted again in next week',()=>{
  const next=assess({...data,finance,records,start:d(8),end:d(14),today:d(21)});check(next);
  assert.equal(next.calculation.netProfit,4080);
 });
+const oldTransfer=(jumlah,fee=1000)=>({id:'lama',tanggal:d(1),kategori:'Iklan Shopee',jenis:'pengeluaran',jumlah,catatan:'(Pembayaran via Transfer, Biaya Admin: Rp '+fee.toLocaleString('id-ID')+')'});
+test('combined transfer restores principal and charges admin once, including mixed formats',()=>{
+ const old=oldTransfer(112000),modern=reserve('shopee',200000,22000,1000,2);
+ const credit=allocateCredit([old,modern],[log(1,34000),log(2,50000),log(3,50000)],d(1),d(7));
+ assert.equal(credit.legacy.length,1);
+ assert.equal(credit.legacy[0].size,100000);
+ assert.deepEqual([credit.missing,credit.tax,credit.admin],[0,14740,1170]);
+ const result=assess({...data,finance:[old]});check(result);
+ assert.equal(result.allocation.snapshot.credit.total,120);
+});
+test('old combined transfer with 1500 admin, unrecognized amounts and delayed credit',()=>{
+ const t={...oldTransfer(223500,1500),kategori:'Iklan Tiktok',tanggal:d(2)};
+ const x=allocateCredit([t,oldTransfer(113000),{...oldTransfer(112000),deleted:true}],[log(1,5000,'A','tiktok'),log(2,200000,'A','tiktok')],d(1),d(7));
+ assert.deepEqual([x.tax,x.admin,x.missing,x.gaps[0].date,x.review.length],[22000,1500,5000,d(1),1]);
+});
+test('store totals distinguish orders, pcs, delayed payments and ads-only stores',()=>{
+ const {storeBreakdown}=require('../server/weekly-profit.cjs');
+ const tx={...order(11,1,8),items:[{qty:2,hpp:10,omzetProduk:50},{jumlah:3,hpp:5,omzetProduk:70}]};
+ const b=storeBreakdown([tx,{...tx,id:'12',channelId:'B'}],[{...shop,jumlah:90},{...shop,channelId:'C',jumlah:10}],[{id:'A',name:'Toko Utama'}]);
+ assert.deepEqual([b.orders,b.pcs,b.stores,b.list.length],[2,10,2,3]);
+ assert.deepEqual([b.list[0].name,b.list[0].gross,b.list[0].paid,b.list[0].hpp,b.list[0].ads],['Toko Utama',120,100,35,90]);
+ assert.equal(b.list[2].orders,0);
+});

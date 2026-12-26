@@ -21688,6 +21688,7 @@ SKU-BAJU-PUTIH-S"
         </div>
         
         <PartnershipManagement
+            :stores="state.settings.marketplaces || []"
             v-else
             :user-id="currentUser?.uid || ''"
             :subscription-active="isSubscriptionActive"
