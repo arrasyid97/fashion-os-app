@@ -55,3 +55,23 @@ test('Penjualan satu pcs dan penolakan jumlah/harga tak valid',async()=>{
  const t=(await save({lines:[r],channel:'Online lainnya',method:'QRIS'})).transactions[0];
  assert.equal(t.totalQty,1);assert.equal(t.totalOmzetProduk,200000);
 });
+test('Ongkir sekali untuk 5 pcs, harga produk dan laba tidak berubah',async()=>{
+ const lines=[{id:'a',qty:1,price:140000},{id:'b',qty:3,price:120000},{id:'c',qty:1,price:120000}];
+ const q=quote({lines,shipping:20000,mode:'unit'});
+ assert.equal(q.payment,640000);assert.equal(q.total,620000);
+ for(const mode of ['same','bundle','unit']){
+  const {save}=setup();
+  const opts={mode,amount:mode==='same'?100000:470000,shipping:20000};
+  const r=(await save(opts)).transactions[0];
+  assert.equal(r.ongkirPembeli,20000);
+  assert.equal(r.totalPembayaran,r.totalOmzetProduk+20000);
+  assert.equal(R.reportIncome(r),r.totalOmzetProduk);
+  assert.equal(R.reportFinancePeriod([r],[],'2026-12-26','2026-12-26').netProfit,r.totalOmzetProduk-180000);
+  assert.equal((await save(opts)).replayed,true);
+  await assert.rejects(save({...opts,shipping:10000}),/sudah digunakan/);
+ }
+});
+test('Ongkir opsional, tanpa angka negatif, pecahan atau limpahan',()=>{
+ assert.deepEqual(quote({...input,shipping:0}),quote(input));
+ for(const shipping of [-1,1.5,'1000',Number.MAX_SAFE_INTEGER])assert.throws(()=>quote({...input,shipping}));
+});

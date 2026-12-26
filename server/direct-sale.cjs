@@ -10,9 +10,9 @@ async function directSale({db,userId,input,now=new Date()}){
  if(!['Offline','WhatsApp','Online lainnya'].includes(channel)||!['Tunai','Transfer','QRIS'].includes(method)||input.paid!==true)fail('Konfirmasi pembayaran yang diterima.');
  const customer=String(input.customer??'').trim();
  if(customer.length>100)fail('Nama pelanggan terlalu panjang.');
- const {items:cart,count,total}=quote(input);
+ const {items:cart,count,total,shipping,payment}=quote(input);
  const id='direct_'+digest([userId,requestId]),ref=db.collection('transactions').doc(id);
- const signature=digest([channel,method,mode,customer,cart]);
+ const signature=digest([channel,method,mode,customer,cart,...(shipping?[shipping]:[])]);
  const result=await db.runTransaction(async tx=>{
   const prior=await tx.get(ref);
   if(prior.exists){
@@ -41,7 +41,7 @@ async function directSale({db,userId,input,now=new Date()}){
    marketplaceOrderId:'PL-'+id.slice(7,19).toUpperCase(),inputSource:'direct_sale',directSignature:signature,customerName:customer,paymentMethod:method,priceMode:mode,
    tanggal:now,tanggalTerkirim:now,tanggalPesanan:now,tanggalPencairan:now,shipmentConfirmed:true,stockDeductionApplied:true,
    statusPencairan:'Sudah Cair',statusDataMarketplace:'cocok',penghasilanBersihMarketplace:total,totalDanaDilepasRincian:total,
-   totalOmzetProduk:total,totalQty:count,totalHpp,items,biaya:{total:0}};
+   ongkirPembeli:shipping,totalPembayaran:payment,totalOmzetProduk:total,totalQty:count,totalHpp,items,biaya:{total:0}};
   products.forEach((snap,i)=>{
    const after=stockAfter[cart[i].id];
    tx.update(snap.ref,{physical_stock:after,...(Object.hasOwn(snap.data(),'stokFisik')?{stokFisik:after}:{})});

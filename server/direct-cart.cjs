@@ -1,6 +1,6 @@
 'use strict';
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
-function quote({lines,mode,amount}){
+function quote({lines,mode,amount,shipping=0}){
  if(!Array.isArray(lines)||!lines.length||lines.length>100)fail('Pilih 1 sampai 100 varian per transaksi.');
  if(!['unit','same','bundle'].includes(mode))fail('Pilih cara mengisi harga.');
  const seen=new Set();
@@ -24,7 +24,9 @@ function quote({lines,mode,amount}){
   if(!positive(total))fail('Nominal terlalu besar.');
   return {id,qty,subtotal};
  });
- return {items,count,total};
+ if(!Number.isSafeInteger(shipping)||shipping<0)fail('Ongkir harus dalam rupiah bulat, minimal Rp0.');
+ if(!Number.isSafeInteger(total+shipping))fail('Total pembayaran terlalu besar.');
+ return {items,count,total,shipping,payment:total+shipping};
 }
 function variant(p,models){
  const id=p.model_id||p.modelId||'';

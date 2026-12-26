@@ -10,12 +10,14 @@
   <p>{{receipt.channel}} · {{receipt.paymentMethod}} · {{receipt.customerName||'Pelanggan umum'}}</p>
   <p class="text-xs">{{new Date(receipt.tanggal).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})}} WIB</p>
   <div v-for="r in receipt.items" :key="r.docId" class="line flex justify-between gap-2"><span>{{title(r)}} × {{r.qty}}</span><b>{{rp(r.omzetProduk)}}</b></div>
-  <div class="line flex justify-between"><strong>Total · {{receipt.totalQty}} pcs</strong><strong>{{rp(receipt.totalOmzetProduk)}}</strong></div>
+  <div class="line flex justify-between"><strong>Subtotal · {{receipt.totalQty}} pcs</strong><strong>{{rp(receipt.totalOmzetProduk)}}</strong></div>
+  <div class="flex justify-between"><span>Ongkir</span><span>{{rp(receipt.ongkirPembeli||0)}}</span></div>
+  <div class="line flex justify-between text-lg text-indigo-800"><strong>Total dibayar</strong><strong>{{rp(receipt.totalPembayaran??receipt.totalOmzetProduk)}}</strong></div>
   <button class="primary" @click="reset">Penjualan baru</button>
  </section>
  <section v-else-if="pending" class="panel mx-auto max-w-xl">
   <h2>{{busy?'Menyimpan penjualan…':'Konfirmasi penyimpanan tertunda'}}</h2>
-  <p>{{pending.channel}} · {{pending.method}} · {{rp(cart.quote(pending).total)}}</p>
+  <p>{{pending.channel}} · {{pending.method}} · {{rp(cart.quote(pending).payment)}}</p>
   <p v-if="!busy">{{retryMessage}} Coba lagi dengan nomor yang sama agar stok tidak terpotong dua kali.</p>
   <button :disabled="busy" class="primary" @click="send">Coba lagi</button>
  </section>
@@ -49,8 +51,8 @@
    <div class="flex justify-between"><h2>Keranjang</h2><b class="text-indigo-700">{{lines.length}} varian · {{count}} pcs</b></div>
    <p v-if="!lines.length" class="rounded-xl bg-slate-50 p-5 text-slate-500">Tambahkan produk. Beberapa model, warna, dan ukuran bisa digabung dalam satu pesanan.</p>
    <label>Cara mengisi harga<select v-model="mode" @change="amount=''"><option value="unit">Harga per varian</option><option value="same">Harga sama untuk semua pcs</option><option value="bundle">Total borongan</option></select></label>
-   <label v-if="mode!=='unit'">{{mode==='same'?'Harga per pcs (Rp)':'Total seluruh pesanan (Rp)'}}<input inputmode="numeric" placeholder="0" :value="display(amount)" @input="amount=money($event)"></label>
-   <p v-if="mode==='bundle'" class="text-xs text-slate-500">Total dibagi rata per pcs. Sisa pembulatan masuk ke barang pertama.</p>
+   <label v-if="mode!=='unit'">{{mode==='same'?'Harga per pcs (Rp)':'Total produk tanpa ongkir (Rp)'}}<input inputmode="numeric" placeholder="0" :value="display(amount)" @input="amount=money($event)"></label>
+   <p v-if="mode==='bundle'" class="text-xs text-slate-500">Harga borongan dibagi rata per pcs. Sisa pembulatan masuk ke barang pertama.</p>
    <div v-for="(row,i) in lines" :key="row.id" class="line">
     <div class="flex justify-between gap-2"><strong>{{title(row)}}</strong><button class="text-rose-700" @click="lines.splice(i,1)">Hapus</button></div>
     <p class="text-xs text-slate-500">{{row.sku}} · Stok {{stock(row)}} pcs</p>
@@ -61,7 +63,17 @@
     </div>
     <p v-if="row.qty>stock(row)" class="text-rose-700">Jumlah melebihi stok tersedia.</p>
    </div>
-   <div class="rounded-xl bg-indigo-50 p-4 text-indigo-950"><p>Total pembayaran</p><strong class="text-2xl">{{quote?rp(quote.total):'—'}}</strong></div>
+   <div class="line">
+    <label>Ongkir dibayar pembeli (Rp) <span class="font-normal text-slate-500">· Opsional</span>
+     <input type="text" inputmode="numeric" placeholder="0" :value="display(shipping)" @input="shipping=money($event)">
+    </label>
+    <p class="mt-1 text-xs text-slate-500">Isi sekali untuk seluruh pesanan. Kosongkan jika pembeli membayar kurir langsung.</p>
+   </div>
+   <div class="rounded-xl bg-indigo-50 p-4 text-indigo-950">
+    <div class="flex justify-between"><span>Subtotal produk</span><span>{{quote?rp(quote.total):'—'}}</span></div>
+    <div class="flex justify-between mt-1"><span>Ongkir</span><span>{{rp(shipping||0)}}</span></div>
+    <div class="mt-3 border-t border-indigo-200 pt-3"><p>Total pembayaran</p><strong class="text-2xl">{{quote?rp(quote.payment):'—'}}</strong></div>
+   </div>
    <div class="flex flex-wrap gap-2"><button v-for="m in methods" :key="m" class="pill" :aria-pressed="method===m" @click="method=m">{{m}}</button></div>
    <label class="flex items-start gap-2"><input type="checkbox" v-model="paid" class="mt-1">Saya sudah menerima pembayaran penuh.</label>
    <p class="text-xs text-slate-500">Setelah disimpan, stok fisik berkurang dan transaksi hari ini dicatat sebagai dana cair.</p>
@@ -81,7 +93,7 @@ import cart from '../../server/direct-cart.cjs';
 const props=defineProps({products:Array,models:Array,userId:String,subscriptionActive:Boolean});
 const emit=defineEmits(['completed','refresh','history']);
 const channels=['Offline','WhatsApp','Online lainnya'],methods=['Tunai','Transfer','QRIS'];
-const channel=ref('Offline'),method=ref('Tunai'),customer=ref(''),mode=ref('unit'),amount=ref(''),lines=ref([]),paid=ref(false),busy=ref(false),error=ref(''),receipt=ref(null);
+const channel=ref('Offline'),method=ref('Tunai'),customer=ref(''),mode=ref('unit'),amount=ref(''),shipping=ref(''),lines=ref([]),paid=ref(false),busy=ref(false),error=ref(''),receipt=ref(null);
 const model=ref(''),color=ref(''),size=ref(''),search=ref('');
 const key='direct-pending:'+props.userId;
 const pending=ref(null),retryMessage=ref('Hasil penyimpanan belum diterima.');
@@ -102,12 +114,12 @@ function clearFilters(){search.value=model.value=color.value=size.value='';}
 function canAdd(p){return p.ready&&p.stock>(lines.value.find(r=>r.id===p.id)?.qty||0);}
 function add(p){const row=lines.value.find(r=>r.id===p.id);if(row)row.qty=Number(row.qty||0)+1;else lines.value.push({...p,qty:1,price:''});}
 const count=computed(()=>lines.value.reduce((s,r)=>s+(Number(r.qty)||0),0));
-const payload=computed(()=>({mode:mode.value,amount:amount.value,customer:customer.value,method:method.value,channel:channel.value,lines:lines.value.map(({id,sku,qty,price})=>({id,sku,qty,price}))}));
+const payload=computed(()=>({mode:mode.value,amount:amount.value,shipping:shipping.value||0,customer:customer.value,method:method.value,channel:channel.value,lines:lines.value.map(({id,sku,qty,price})=>({id,sku,qty,price}))}));
 watch(payload,()=>{paid.value=false;error.value='';},{flush:'sync'});
 const problem=computed(()=>{try{cart.quote(payload.value);return '';}catch(e){return e.message;}});
 const quote=computed(()=>problem.value?null:cart.quote(payload.value));
 const ready=computed(()=>!busy.value&&props.subscriptionActive&&paid.value&&quote.value&&lines.value.every(r=>r.qty<=stock(r)));
-function reset(){receipt.value=null;customer.value='';lines.value=[];amount.value='';mode.value='unit';paid.value=false;clearFilters();}
+function reset(){shipping.value='';receipt.value=null;customer.value='';lines.value=[];amount.value='';mode.value='unit';paid.value=false;clearFilters();}
 async function save(){
  if(!ready.value||pending.value)return;
  pending.value={...payload.value,paid:true,action:'direct_sale',requestId:crypto.randomUUID()};
@@ -129,7 +141,7 @@ async function send(){
    retryMessage.value=response.status===401?'Sesi berakhir. Silakan masuk kembali.':'Hasil penyimpanan belum diterima.';
    if([400,403,409].includes(response.status)){
     const saved=pending.value;
-    channel.value=saved.channel;customer.value=saved.customer;method.value=saved.method;mode.value=saved.mode;amount.value=saved.amount;
+    channel.value=saved.channel;customer.value=saved.customer;method.value=saved.method;mode.value=saved.mode;amount.value=saved.amount;shipping.value=saved.shipping||0;
     lines.value=saved.lines.map(r=>({...lookup.value.get(r.id),...r}));
     clearPending();paid.value=false;error.value=result.message;emit('refresh');
    }
