@@ -8,7 +8,7 @@
   <p class="font-semibold text-emerald-700">✓ Penjualan tersimpan · Lunas</p>
   <h2 class="text-xl">{{receipt.marketplaceOrderId}}</h2>
   <p>{{receipt.channel}} · {{receipt.paymentMethod}} · {{receipt.customerName||'Pelanggan umum'}}</p>
-  <p class="text-xs">{{new Date(receipt.tanggal).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'})}} WIB</p>
+  <p class="text-xs">{{showDate(receipt.purchaseDate||reportDate(receipt.tanggal))}}</p>
   <div v-for="r in receipt.items" :key="r.docId" class="line flex justify-between gap-2"><span>{{title(r)}} × {{r.qty}}</span><b>{{rp(r.omzetProduk)}}</b></div>
   <div class="line flex justify-between"><strong>Subtotal · {{receipt.totalQty}} pcs</strong><strong>{{rp(receipt.totalOmzetProduk)}}</strong></div>
   <div class="flex justify-between"><span>Ongkir</span><span>{{rp(receipt.ongkirPembeli||0)}}</span></div>
@@ -17,6 +17,7 @@
  </section>
  <section v-else-if="pending" class="panel mx-auto max-w-xl">
   <h2>{{busy?'Menyimpan penjualan…':'Konfirmasi penyimpanan tertunda'}}</h2>
+  <p v-if="pending.purchaseDate">{{showDate(pending.purchaseDate)}}</p>
   <p>{{pending.channel}} · {{pending.method}} · {{rp(cart.quote(pending).payment)}}</p>
   <p v-if="!busy">{{retryMessage}} Coba lagi dengan nomor yang sama agar stok tidak terpotong dua kali.</p>
   <button :disabled="busy" class="primary" @click="send">Coba lagi</button>
@@ -26,6 +27,8 @@
    <section class="panel">
     <h2>Asal pesanan</h2>
     <div class="flex flex-wrap gap-2"><button v-for="c in channels" :key="c" class="pill" :aria-pressed="channel===c" @click="channel=c">{{c}}</button></div>
+    <label>Tanggal pembelian<input type="date" required v-model="purchaseDate" :max="today" @focus="refreshDay"></label>
+    <p v-if="!purchaseDate||purchaseDate>today" class="text-rose-700">Pilih tanggal hari ini atau sebelumnya.</p>
     <label>Nama pelanggan <span class="font-normal text-slate-500">(opsional)</span><input v-model.trim="customer" maxlength="100" placeholder="Pelanggan umum"></label>
    </section>
    <section class="panel">
@@ -76,7 +79,7 @@
    </div>
    <div class="flex flex-wrap gap-2"><button v-for="m in methods" :key="m" class="pill" :aria-pressed="method===m" @click="method=m">{{m}}</button></div>
    <label class="flex items-start gap-2"><input type="checkbox" v-model="paid" class="mt-1">Saya sudah menerima pembayaran penuh.</label>
-   <p class="text-xs text-slate-500">Setelah disimpan, stok fisik berkurang dan transaksi hari ini dicatat sebagai dana cair.</p>
+   <p class="text-xs text-slate-500">Stok berkurang saat disimpan. Penjualan dan dana cair dicatat pada {{purchaseDate?showDate(purchaseDate):'tanggal pembelian'}}.</p>
    <p v-if="!subscriptionActive" class="text-amber-800">Langganan aktif diperlukan untuk menyimpan.</p>
    <p v-if="lines.length&&!quote" class="text-amber-800">{{problem}}</p>
    <p v-if="error" role="alert" class="text-rose-700">{{error}}</p>
@@ -88,10 +91,14 @@
 <script setup>
 /* global defineProps, defineEmits */
 import {computed,ref,watch} from 'vue';
+import {reportDate} from '../reporting.js';
 import {auth} from '../firebase.js';
 import cart from '../../server/direct-cart.cjs';
 const props=defineProps({products:Array,models:Array,userId:String,subscriptionActive:Boolean});
 const emit=defineEmits(['completed','refresh','history']);
+const today=ref(reportDate(new Date())),purchaseDate=ref(today.value);
+function refreshDay(){today.value=reportDate(new Date());}
+const showDate=day=>new Date(day+'T12:00:00+07:00').toLocaleDateString('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'});
 const channels=['Offline','WhatsApp','Online lainnya'],methods=['Tunai','Transfer','QRIS'];
 const channel=ref('Offline'),method=ref('Tunai'),customer=ref(''),mode=ref('unit'),amount=ref(''),shipping=ref(''),lines=ref([]),paid=ref(false),busy=ref(false),error=ref(''),receipt=ref(null);
 const model=ref(''),color=ref(''),size=ref(''),search=ref('');
@@ -114,12 +121,12 @@ function clearFilters(){search.value=model.value=color.value=size.value='';}
 function canAdd(p){return p.ready&&p.stock>(lines.value.find(r=>r.id===p.id)?.qty||0);}
 function add(p){const row=lines.value.find(r=>r.id===p.id);if(row)row.qty=Number(row.qty||0)+1;else lines.value.push({...p,qty:1,price:''});}
 const count=computed(()=>lines.value.reduce((s,r)=>s+(Number(r.qty)||0),0));
-const payload=computed(()=>({mode:mode.value,amount:amount.value,shipping:shipping.value||0,customer:customer.value,method:method.value,channel:channel.value,lines:lines.value.map(({id,sku,qty,price})=>({id,sku,qty,price}))}));
+const payload=computed(()=>({purchaseDate:purchaseDate.value,mode:mode.value,amount:amount.value,shipping:shipping.value||0,customer:customer.value,method:method.value,channel:channel.value,lines:lines.value.map(({id,sku,qty,price})=>({id,sku,qty,price}))}));
 watch(payload,()=>{paid.value=false;error.value='';},{flush:'sync'});
 const problem=computed(()=>{try{cart.quote(payload.value);return '';}catch(e){return e.message;}});
 const quote=computed(()=>problem.value?null:cart.quote(payload.value));
-const ready=computed(()=>!busy.value&&props.subscriptionActive&&paid.value&&quote.value&&lines.value.every(r=>r.qty<=stock(r)));
-function reset(){shipping.value='';receipt.value=null;customer.value='';lines.value=[];amount.value='';mode.value='unit';paid.value=false;clearFilters();}
+const ready=computed(()=>purchaseDate.value&&purchaseDate.value<=today.value&&!busy.value&&props.subscriptionActive&&paid.value&&quote.value&&lines.value.every(r=>r.qty<=stock(r)));
+function reset(){refreshDay();purchaseDate.value=today.value;shipping.value='';receipt.value=null;customer.value='';lines.value=[];amount.value='';mode.value='unit';paid.value=false;clearFilters();}
 async function save(){
  if(!ready.value||pending.value)return;
  pending.value={...payload.value,paid:true,action:'direct_sale',requestId:crypto.randomUUID()};
@@ -141,7 +148,7 @@ async function send(){
    retryMessage.value=response.status===401?'Sesi berakhir. Silakan masuk kembali.':'Hasil penyimpanan belum diterima.';
    if([400,403,409].includes(response.status)){
     const saved=pending.value;
-    channel.value=saved.channel;customer.value=saved.customer;method.value=saved.method;mode.value=saved.mode;amount.value=saved.amount;shipping.value=saved.shipping||0;
+    purchaseDate.value=saved.purchaseDate||today.value;channel.value=saved.channel;customer.value=saved.customer;method.value=saved.method;mode.value=saved.mode;amount.value=saved.amount;shipping.value=saved.shipping||0;
     lines.value=saved.lines.map(r=>({...lookup.value.get(r.id),...r}));
     clearPending();paid.value=false;error.value=result.message;emit('refresh');
    }

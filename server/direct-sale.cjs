@@ -1,7 +1,7 @@
 'use strict';
 const {quote,variant,fail}=require('./direct-cart.cjs');
 const {createHash}=require('node:crypto');
-const {reportIsActive}=require('./reporting-core.cjs');
+const {reportIsActive,reportDate}=require('./reporting-core.cjs');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const date=v=>v?.toDate?.()??(v?.seconds?new Date(v.seconds*1000):new Date(v));
 async function directSale({db,userId,input,now=new Date()}){
@@ -12,7 +12,13 @@ async function directSale({db,userId,input,now=new Date()}){
  if(customer.length>100)fail('Nama pelanggan terlalu panjang.');
  const {items:cart,count,total,shipping,payment}=quote(input);
  const id='direct_'+digest([userId,requestId]),ref=db.collection('transactions').doc(id);
- const signature=digest([channel,method,mode,customer,cart,...(shipping?[shipping]:[])]);
+ const today=reportDate(now);
+ const day=input.purchaseDate===undefined?today:input.purchaseDate;
+ if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day<'0001-01-01'||day>today||
+    !Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)
+  fail('Pilih tanggal pembelian yang valid sampai hari ini (WIB).');
+ const purchased=day===today?now:new Date(day+'T12:00:00+07:00');
+ const signature=digest([channel,method,mode,customer,cart,...(shipping?[shipping]:[]),...(input.purchaseDate===undefined?[]:[day])]);
  const result=await db.runTransaction(async tx=>{
   const prior=await tx.get(ref);
   if(prior.exists){
@@ -39,7 +45,7 @@ async function directSale({db,userId,input,now=new Date()}){
   if(!Number.isFinite(totalHpp)||totalHpp>Number.MAX_SAFE_INTEGER)fail('HPP tidak valid.');
   const record={userId,channel,channelId:'direct-'+({'Offline':'offline','WhatsApp':'wa','Online lainnya':'online'})[channel],
    marketplaceOrderId:'PL-'+id.slice(7,19).toUpperCase(),inputSource:'direct_sale',directSignature:signature,customerName:customer,paymentMethod:method,priceMode:mode,
-   tanggal:now,tanggalTerkirim:now,tanggalPesanan:now,tanggalPencairan:now,shipmentConfirmed:true,stockDeductionApplied:true,
+   createdAt:now,purchaseDate:day,tanggal:purchased,tanggalTerkirim:purchased,tanggalPesanan:purchased,tanggalPencairan:purchased,shipmentConfirmed:true,stockDeductionApplied:true,
    statusPencairan:'Sudah Cair',statusDataMarketplace:'cocok',penghasilanBersihMarketplace:total,totalDanaDilepasRincian:total,
    ongkirPembeli:shipping,totalPembayaran:payment,totalOmzetProduk:total,totalQty:count,totalHpp,items,biaya:{total:0}};
   products.forEach((snap,i)=>{
@@ -51,6 +57,7 @@ async function directSale({db,userId,input,now=new Date()}){
  });
  const row={...result.record,id};
  for(const key of ['tanggal','tanggalPesanan','tanggalTerkirim','tanggalPencairan'])row[key]=date(row[key]).toISOString();
+ if(row.createdAt)row.createdAt=date(row.createdAt).toISOString();
  return {transactions:[row],replayed:result.replayed,...(!result.replayed?{stockAfter:result.stockAfter,stockDeltas:result.stockDeltas}:{})};
 }
 module.exports={directSale};

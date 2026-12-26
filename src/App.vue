@@ -20396,7 +20396,6 @@ async function handleBulkStockAdjusted(payload){
 </button>
 
 <div v-show="uiState.sidebarGroups.penjualan" class="ml-4 space-y-1">
-    <a href="#" @click.prevent="changePage('penjualan-langsung')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'penjualan-langsung' }">Penjualan Langsung</a>
     <a href="#" @click.prevent="changePage('impor-pesanan-shopee')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-shopee' }">Impor Pesanan Shopee</a>
     <a href="#" @click.prevent="changePage('impor-pesanan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-tiktok' }">Impor Pesanan TikTok</a>
     <a href="#" @click.prevent="changePage('konfirmasi-berhasil')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'konfirmasi-berhasil' }">Konfirmasi Pesanan Shopee</a>
@@ -20404,6 +20403,7 @@ async function handleBulkStockAdjusted(payload){
     <a href="#" @click.prevent="changePage('transaksi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'transaksi' }">Riwayat Transaksi</a>
     <a href="#" @click.prevent="changePage('retur')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'retur' }">Penanganan Pesanan</a>
     <a href="#" @click.prevent="changePage('statistik-penjualan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'statistik-penjualan' }">Statistik Penjualan</a>
+    <a href="#" @click.prevent="changePage('penjualan-langsung')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'penjualan-langsung' }">Penjualan Langsung</a>
 </div>
 
 <button type="button" @click="toggleSidebarGroup('produk')" class="w-full sidebar-link justify-between">

@@ -75,3 +75,23 @@ test('Ongkir opsional, tanpa angka negatif, pecahan atau limpahan',()=>{
  assert.deepEqual(quote({...input,shipping:0}),quote(input));
  for(const shipping of [-1,1.5,'1000',Number.MAX_SAFE_INTEGER])assert.throws(()=>quote({...input,shipping}));
 });
+test('Tanggal pembelian lampau berlaku untuk laporan dan pencairan lintas tahun',async()=>{
+ const {save,rows}=setup();
+ const purchaseDate='2025-12-31';
+ const t=(await save({purchaseDate})).transactions[0];
+ for(const key of ['tanggal','tanggalPesanan','tanggalTerkirim','tanggalPencairan'])assert.equal(R.reportDate(t[key]),purchaseDate);
+ assert.equal(R.reportDate(t.createdAt),'2026-12-26');
+ assert.equal(R.reportFinancePeriod([t],[],purchaseDate,purchaseDate).netProfit,290000);
+ assert.equal(R.reportFinancePeriod([t],[],'2026-12-26','2026-12-26').settledOrders,0);
+ assert.equal(W.weekly([t],[],[],'2025-12-22',purchaseDate,'2026-01-07').book.payoutAmount,470000);
+ assert.equal((await save({purchaseDate})).replayed,true);
+ await assert.rejects(save({purchaseDate:'2026-01-01'}),/sudah digunakan/);
+ assert.equal(rows['products/a'].physical_stock,1);
+});
+test('Tanggal tidak valid dan masa depan ditolak sebelum stok dipotong',async()=>{
+ const {save,rows}=setup();
+ for(const purchaseDate of ['2026-02-30','2026-12-27','',null,'2026-1-1'])await assert.rejects(save({purchaseDate}),/tanggal pembelian/);
+ assert.equal(rows['products/a'].physical_stock,3);
+ const t=(await save({purchaseDate:'2026-12-26'})).transactions[0];
+ assert.equal(t.tanggal,t.createdAt);
+});
