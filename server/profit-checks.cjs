@@ -13,10 +13,12 @@ function assess(data){
  const {transactions,finance,partners,records,ads,returns=[],income=[],settings,start,end,today,allocationOptions}=data;
  const checks=[];
  const check=(id,label,issues,detail,scope='finance')=>checks.push({id,label,issues,ok:issues===0,detail,scope});
- const f=finance.filter(R.reportIsActive),ts=transactions.filter(t=>R.reportOrderState(t)!=='inactive');
+ const original=finance.filter(R.reportIsActive),ts=transactions.filter(t=>R.reportOrderState(t)!=='inactive');
  const type=k=>(settings.categories||[]).find(c=>c.name===k)?.type;
  const W=require('./weekly-profit.cjs');
  const schedule={...W.period(end),start:W.schedule(start,records).start};
+ const f=allocationOptions?.weekly?W.withDailySpend(original,ads,records,start,end):original;
+ const fromDaily=f!==original;
  const week=allocationOptions?.weekly?W.weekly(ts,f,records,start,end,today,type):null;
  const priorWeeks=records.filter(r=>R.reportIsActive(r)&&r.allocationV2?.weeklyKeys);
  if(week){
@@ -51,7 +53,7 @@ function assess(data){
  const ledgerAds=projected.filter(e=>e.source==='ads_daily_expense'&&['pengeluaran','biaya'].includes(e.jenis)&&!e.excludeFromProfitCalculation&&!e.isCapitalPartnershipTransfer&&!e.isProfitDistribution)
   .map(e=>({...e,date:day(e.tanggal),spend:amount(e.jumlah??e.amount??e.nominal)}));
  const sourceAds=week?ledgerAds:ads;
- const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,ads:sourceAds},allocationOptions,book):null;
+ const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,fromDaily,ads:sourceAds},allocationOptions,book):null;
  const c=allocation?.calculation||book;
  if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
  if(allocation&&!week&&allocation.snapshot.origin<start){
@@ -86,13 +88,12 @@ function assess(data){
  for(const e of expenses.filter(r=>r.source==='ads_daily_expense')){const k=adKey(e),v=amount(e.jumlah??e.amount??e.nominal);if(posted.has(k)||!money(v)||R.reportExpenseType(e,type)!=='operasional'||day(e.tanggal)!==day(e.adsDate)){badAds++;continue;}posted.set(k,v);}
  for(const [k,v] of logs)if((posted.get(k)??0)!==v)badAds++;
  for(const [k,v] of posted)if(!logs.has(k)||logs.get(k)!==v)badAds++;
- // Never substitute a tracking amount for a missing ledger posting.
- if(week){
-  const missing=ads.filter(l=>within(l.date,checkFrom,end)&&l.spend>0&&!totals.has(slot(l))&&!posted.has(adKey(l)));
-  if(missing.length)check('missingAds','Pemakaian belum dibukukan',missing.length,'Ada '+missing.length+' biaya harian yang belum masuk Keuangan. Periksa sebelum membayar.','payment');
+ if(fromDaily){
+  const invalid=ads.filter(a=>R.reportIsActive(a)&&within(a.date,start,end)&&!money(a.spend));
+  if(invalid.length)check('invalidAds','Nominal Pendataan Iklan',invalid.length,'Periksa nominal biaya harian.','payment');
  }
  const manual=expenses.filter(r=>R.reportIsAdsExpense(r)&&r.source!=='ads_daily_expense').length;
- check('ads',week?'Pemakaian iklan di Keuangan':'Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
+ check('ads',fromDaily?'Pendataan Iklan':week?'Pemakaian iklan di Keuangan':'Iklan terpakai dan pembukuan',badAds+(allocation?0:manual),logs.size+' catatan iklan; '+manual+' biaya iklan manual tanpa tautan. Catatan kosong bukan bukti tidak beriklan.');
  const topups=income.filter(r=>within(r.release,week?allocation.snapshot.origin:start,week?week.cutoff:end)&&Number(r.topup||0)!==0).length;
  check('topup','Potongan saldo iklan',topups,'Rincian pencairan dengan top-up harus direkonsiliasi manual agar tidak dipotong dua kali.');
  const pending=week?week.pending.length:ts.filter(t=>R.reportOrderState(t)==='pending'&&within(t.tanggalTerkirim||t.tanggal,start,end)).length;

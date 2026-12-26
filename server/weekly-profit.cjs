@@ -63,3 +63,23 @@ function weekly(ts,finance,records,start,end,today,type){
  return {rows,all,late,pending,issues:[...new Set(issues)],due,cutoff,keys:rows.map(key).sort(),book:calculate(rows,start),cumulative:calculate(all,origin)};
 }
 module.exports={weekly,period,sale,schedule};
+
+// Build a read-only expense view shared by the calendar and payment validation.
+// Preserve the original basis for distributions locked before the switch.
+function withDailySpend(finance,ads,records,start,end){
+ const locks=records.filter(r=>R.reportIsActive(r)&&r.allocationV2&&r.periodEnd<=end);
+ const old=locks.filter(r=>r.allocationV2.adsSource!=='daily');
+ if(old.some(r=>r.periodStart===start&&r.periodEnd===end))return finance;
+ const from=locks.filter(r=>r.allocationV2.adsSource==='daily').reduce((s,r)=>r.periodStart<s?r.periodStart:s,start);
+ const inRange=v=>day(v)>=from&&day(v)<=end;
+ const keep=finance.filter(e=>!inRange(e.tanggal)||!['pengeluaran','biaya'].includes(e.jenis)||
+  !(R.reportIsAdsExpense(e)||e.source==='ads_daily_expense'||e.adKind));
+ const daily=ads.filter(a=>R.reportIsActive(a)&&inRange(a.date)).map(a=>({
+  id:JSON.stringify([a.platform,a.channelId,a.model,day(a.date)]),
+  channelId:a.channelId,channel:a.channel,model:a.model,platform:a.platform,
+  adsDate:day(a.date),tanggal:day(a.date),jumlah:a.spend,source:'ads_daily_expense',
+  kategori:'Iklan '+a.platform,jenis:'pengeluaran',tipeBiaya:'operasional',fromDaily:true
+ }));
+ return keep.concat(daily);
+}
+module.exports.withDailySpend=withDailySpend;

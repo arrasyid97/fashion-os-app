@@ -43,8 +43,8 @@ test('exclude returns, cancellations and future sales',()=>{
  const rows=[{...order(1,1,7),status:'Retur'},{...order(2,1,7),status:'Batal'},order(3,8,10),order(4,7,15)];
  assert.equal(weekly(rows,[],[],d(1),d(7),d(14)).rows.length,0);
 });
-test('combined 1–14 uses posted expenses, cutoff on 21, and no double counting',()=>{
- const combined={...data,end:d(14),today:d(21),ads:[],allocationOptions:{...data.allocationOptions,actual:2000}};
+test('combined range includes all saved daily spend even without finance postings',()=>{
+ const combined={...data,end:d(14),today:d(21),finance:[],allocationOptions:{...data.allocationOptions,actual:2000}};
  const result=assess(combined);
  check(result);
  assert.equal(result.book.settledOrders,220);
@@ -52,35 +52,35 @@ test('combined 1–14 uses posted expenses, cutoff on 21, and no double counting
  assert.equal(result.allocation.snapshot.actual,2000);
  assert.equal(assess({...combined,today:d(20)}).ok,false);
  assert.equal(assess({...combined,end:d(12)}).ok,false);
- assert.equal(assess({...combined,finance:[...finance,finance[0]]}).ok,false);
- const adsChanged=assess({...combined,ads:ads.map(a=>({...a,spend:900}))});
- assert.equal(adsChanged.calculation.operatingCosts,2000);
+ assert.equal(assess({...combined,ads:[...ads,ads[0]]}).ok,false);
+ const changed=assess({...combined,ads:ads.map(a=>({...a,spend:900}))});
+ assert.equal(changed.calculation.operatingCosts,1800);
+ assert.equal(changed.ok,false);
 });
-test('cash top-up principal is not spent twice',()=>{
- const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:1100,adPrincipal:1000,adTax:100,adAdmin:0};
- const result=assess({...data,finance:[...finance,topup]});
- check(result);
- assert.equal(result.calculation.operatingCosts,1100);
+const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:5500000,adPrincipal:5000000,adTax:500000,adAdmin:0};
+test('large reserve, tax, manual and mirrored spend excluded; unrelated costs retained',()=>{
+ const direct={...topup,adKind:'pemakaian',adSpend:455608,jumlah:455608};
+ const other={tanggal:d(4),jenis:'pengeluaran',kategori:'Internet',jumlah:123};
+ const result=assess({...data,finance:[...finance,topup,direct,other]});check(result);
+ assert.equal(result.calculation.operatingCosts,1123);
+ assert.equal(result.calculation.netProfit,2477);
+ assert.equal(result.allocation.snapshot.adsSource,'daily');
+ assert.equal(result.allocation.snapshot.manualFees,0);
 });
-test('missing posting is flagged instead of substituted',()=>assert.equal(assess({...data,finance:[],allocationOptions:{...data.allocationOptions,actual:0}}).ok,false));
-test('manual Keuangan daily spend is counted once, admin separate, no model posting required',()=>{
- const manual={id:'input',adKind:'pemakaian',tanggal:d(2),platform:'shopee',kategori:'Iklan Shopee',jenis:'pengeluaran',adSpend:1000,adAdmin:50,jumlah:1050};
- const input={...data,finance:[manual]};
- const result=assess(input);check(result);
- assert.equal(result.calculation.operatingCosts,1050);
- assert.equal(result.calculation.netProfit,2550);
- assert.equal(result.allocation.snapshot.actual,1000);
- assert.equal(result.allocation.snapshot.manualFees,50);
- check(assess({...input,ads:[]}));
- check(assess({...input,finance:[{...manual,deleted:true},manual]}));
- for(const extra of [manual,finance[0]])assert.equal(assess({...input,finance:[manual,extra]}).ok,false);
- assert.equal(assess({...input,finance:[{...manual,jumlah:1001}]}).ok,false);
+test('TikTok and Shopee, multiple stores, one range, no future or deleted logs',()=>{
+ const logs=[...ads,{...ads[0],platform:'tiktok',spend:200},{...ads[0],channelId:'B',spend:15},{...ads[0],deleted:true}];
+ const result=assess({...data,ads:logs,allocationOptions:{...data.allocationOptions,actual:1215}});
+ check(result);assert.equal(result.book.advertisingCosts,1215);
+ assert.equal(result.calculation.netProfit,2385);
 });
-test('Keuangan manual actual spend Rp455608, cancelled previous record, TikTok and separate top-up',()=>{
- const m={adKind:'pemakaian',tanggal:d(2),platform:'shopee',kategori:'Iklan Shopee',jenis:'pengeluaran',adSpend:455608,adAdmin:0,jumlah:455608};
- const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:455608,adPrincipal:455608,adTax:0,adAdmin:0};
- const result=assess({...data,finance:[m,topup,{...finance[0],isDeleted:true},{...m,platform:'tiktok',kategori:'Iklan TikTok',jumlah:100,adSpend:100}],allocationOptions:{...data.allocationOptions,actual:455708}});
- check(result);
- assert.equal(result.calculation.operatingCosts,455708);
- assert.equal(result.allocation.snapshot.actual,455708);
+test('a top-up alone cannot become ad spend',()=>{
+ const result=assess({...data,ads:[],finance:[topup],allocationOptions:{...data.allocationOptions,actual:0}});
+ check(result);assert.equal(result.calculation.operatingCosts,0);
+});
+test('old paid range still reads the legacy expense ledger',()=>{
+ const {withDailySpend}=require('../server/weekly-profit.cjs');
+ const old={periodStart:d(1),periodEnd:d(7),allocationV2:{weeklyKeys:[]}};
+ assert.equal(withDailySpend(finance,[],[old],d(1),d(7)),finance);
+ const mixed=withDailySpend(finance,[{...ads[1],spend:200}],[old],d(8),d(14));
+ assert.deepEqual(mixed.map(e=>e.jumlah),[1000,200]);
 });
