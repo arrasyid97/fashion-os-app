@@ -12628,7 +12628,8 @@ async function submitBiaya() {
     const paymentMethod = form.paymentMethod;
     const adminFee = paymentMethod === 'transfer' ? adminFeeInput : 0;
     const isAd = adExpenseCategory(form.kategori);
-    if(isAd && !['saldo','biaya'].includes(form.adKind))return alert('Pilih jenis pengeluaran iklan.');
+    if(isAd && !['saldo','biaya','pemakaian'].includes(form.adKind))return alert('Pilih jenis pengeluaran iklan.');
+    if(isAd && form.adKind==='pemakaian' && !/shopee|tik\s*tok|tokopedia/i.test(form.kategori))return alert('Pilih kategori Iklan Shopee atau Iklan TikTok.');
     const adTopup = isAd && form.adKind==='saldo';
     if(adTopup && (!Number.isSafeInteger(form.adTax)||form.adTax<0))return alert('Isi pajak dalam rupiah atau 0 bila nihil.');
     const adTax = adTopup ? form.adTax : 0;
@@ -12656,7 +12657,7 @@ const tipeBiaya = selectedCategory?.type || getExpenseTypeByCategory(form.katego
 isLoading.value = true;
 try {
     const record = {
-        ...(isAd ? {adPrincipal:adTopup?jumlahPokok:0,adAdmin:adminFee,adTax:adTopup?adTax:jumlahPokok,adKind:form.adKind} : {}),
+        ...(isAd && form.adKind==='pemakaian' ? {adKind:'pemakaian',platform:/shopee/i.test(form.kategori)?'shopee':'tiktok',adSpend:jumlahPokok,adAdmin:adminFee} : isAd ? {adPrincipal:adTopup?jumlahPokok:0,adAdmin:adminFee,adTax:adTopup?adTax:jumlahPokok,adKind:form.adKind} : {}),
         kategori: form.kategori,
         kategoriId: selectedCategory?.id || '',
         tipeBiaya: tipeBiaya,
@@ -12666,6 +12667,15 @@ try {
         userId: currentUser.value.uid,
         tanggal: new Date(form.tanggal)
     };
+    if(record.adKind==='pemakaian'){
+        const existing=await getDocsFromServer(query(collection(db,'keuangan'),where('userId','==',record.userId)));
+        const duplicate=existing.docs.some(d=>{
+            const row=d.data();
+            return reportIsActive(row)&&!row.excludeFromProfitCalculation&&reportDate(row.tanggal)===reportDate(record.tanggal)
+                && String(row.platform||'').toLowerCase()===record.platform&&(row.adKind==='pemakaian'||row.source==='ads_daily_expense');
+        });
+        if(duplicate)return alert('Pemakaian iklan untuk platform dan tanggal ini sudah ada di Keuangan. Periksa riwayat agar tidak terpotong dua kali.');
+    }
     const docRef = await addDoc(collection(db, "keuangan"), record);
     state.keuangan.unshift({ id: docRef.id, ...record });
     dataFetched.finance = true;
@@ -25876,14 +25886,15 @@ BAJU-PUTIH-M</pre>
             <div v-if="adExpenseCategory(uiState.modalData.kategori)" class="mb-3 space-y-2 rounded-xl bg-indigo-50 p-3">
 <label class="block text-sm font-semibold">Jenis pengeluaran iklan
 <select required v-model="uiState.modalData.adKind" class="mt-1 w-full rounded border p-2">
+<option value="pemakaian">Pemakaian iklan harian (semua toko di platform ini)</option>
 <option value="saldo">Top-up saldo iklan</option>
 <option value="biaya">Biaya lain tanpa isi saldo</option>
 </select></label>
 <label v-if="uiState.modalData.adKind==='saldo'" class="block text-sm">Pajak dan biaya tambahan di luar admin (Rp)
 <input required v-model.number="uiState.modalData.adTax" type="number" min="0" step="1" placeholder="Isi 0 jika tidak ada" class="w-full rounded border p-2"></label>
-<p class="text-xs">Admin transfer diisi terpisah di bawah. Catat pemakaian harian hanya di Pendataan Iklan.</p>
+<p class="text-xs">Untuk biaya terpakai, pilih Pemakaian iklan harian dan masukkan total satu tanggal per platform. Jangan bukukan lagi dari Pendataan Iklan. Top-up hanya untuk pengisian saldo.</p>
 </div>
-<label class="block text-sm font-medium">{{ adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='saldo' ? 'Saldo yang masuk ke akun iklan (Rp)' : 'Jumlah Pokok Pengeluaran (Rp)' }}</label>
+<label class="block text-sm font-medium">{{ adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='saldo' ? 'Saldo yang masuk ke akun iklan (Rp)' : adExpenseCategory(uiState.modalData.kategori) && uiState.modalData.adKind==='pemakaian' ? 'Biaya iklan terpakai hari ini (Rp)' : 'Jumlah Pokok Pengeluaran (Rp)' }}</label>
             <input type="text" inputmode="numeric" v-model="uiState.modalData.jumlah" placeholder="Contoh: 103651" class="mt-1 w-full p-2 border rounded-md" required>
         </div>
         

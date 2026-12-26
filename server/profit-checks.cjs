@@ -30,10 +30,28 @@ function assess(data){
  const book=week?.book||R.reportFinancePeriod(ts,f,start,end,type);
  // The finance ledger is authoritative for partner distributions. Ordinary
  // cash reports retain their separate reconciliation with daily entries.
- const ledgerAds=f.filter(e=>e.source==='ads_daily_expense'&&['pengeluaran','biaya'].includes(e.jenis)&&!e.excludeFromProfitCalculation&&!e.isCapitalPartnershipTransfer&&!e.isProfitDistribution)
+ // A manual daily total replaces the model breakdown for this platform/day.
+ // Project only in memory. Keep the ledger amount (including admin) in book.
+ const slot=e=>JSON.stringify([norm(e.platform),day(e.tanggal||e.date)]);
+ const totals=new Set();
+ let badTotals=0;
+ const projected=f.map(e=>{
+  if(!week||e.adKind!=='pemakaian'||e.excludeFromProfitCalculation||e.isProfitDistribution||e.isCapitalPartnershipTransfer||!['pengeluaran','biaya'].includes(e.jenis))return e;
+  const id=slot(e);
+  if(within(e.tanggal,require('./profit-allocation.cjs').baseline(records,start),end)){
+   if(totals.has(id)||!['shopee','tiktok'].includes(e.platform)||!money(e.adSpend)||!e.adSpend||!money(e.adAdmin)||e.adSpend+e.adAdmin!==amount(e.jumlah)||!R.reportIsAdsExpense(e)||R.reportExpenseType(e,type)!=='operasional')badTotals++;
+   totals.add(id);
+  }
+  return {...e,source:'ads_daily_expense',channelId:'__manual__',model:'Semua toko',adsDate:day(e.tanggal),jumlah:e.adSpend};
+ });
+ if(week){
+  badTotals+=f.filter(e=>e.source==='ads_daily_expense'&&!e.excludeFromProfitCalculation&&totals.has(slot(e))).length;
+  check('manualAds','Pengeluaran iklan harian',badTotals,'Gunakan satu total per platform dan tanggal atau rincian per model. Periksa nominal dan biaya ganda.','payment');
+ }
+ const ledgerAds=projected.filter(e=>e.source==='ads_daily_expense'&&['pengeluaran','biaya'].includes(e.jenis)&&!e.excludeFromProfitCalculation&&!e.isCapitalPartnershipTransfer&&!e.isProfitDistribution)
   .map(e=>({...e,date:day(e.tanggal),spend:amount(e.jumlah??e.amount??e.nominal)}));
  const sourceAds=week?ledgerAds:ads;
- const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,week,ads:sourceAds},allocationOptions,book):null;
+ const allocation=allocationOptions?require('./profit-allocation.cjs').allocate({...data,finance:projected,week,ads:sourceAds},allocationOptions,book):null;
  const c=allocation?.calculation||book;
  if(allocation)check('allocation','Alokasi iklan dan batas pembayaran',allocation.issues.length,allocation.issues.slice(0,5).join(' • ')||'Alokasi seimbang. Cocokkan rincian dengan laporan toko.','payment');
  if(allocation&&!week&&allocation.snapshot.origin<start){
@@ -61,7 +79,7 @@ function assess(data){
  check('payout','Pencairan marketplace',mismatch+(c.missingSummary?1:0),'Ringkasan harus cocok dengan rincian; periode pencairan tidak boleh terpotong.');
  check('hpp','HPP produk terjual',settled.filter(t=>{const items=t.items||[];return !items.length||items.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0||!Number.isSafeInteger(Number(i.qty??i.jumlah))||Number(i.qty??i.jumlah)<=0)||Math.abs(R.reportHpp(t)-sum(items,i=>Number(i.hpp)*Number(i.qty??i.jumlah)))>0.01;}).length,'Perbandingan HPP pesanan dengan rincian produk.');
  const checkFrom=week?allocation.snapshot.origin:start;
- const expenses=f.filter(r=>['pengeluaran','biaya'].includes(r.jenis)&&within(r.tanggal,checkFrom,end)&&!r.excludeFromProfitCalculation&&!r.isCapitalPartnershipTransfer&&!r.isProfitDistribution);
+ const expenses=projected.filter(r=>['pengeluaran','biaya'].includes(r.jenis)&&within(r.tanggal,checkFrom,end)&&!r.excludeFromProfitCalculation&&!r.isCapitalPartnershipTransfer&&!r.isProfitDistribution);
  check('expenses','Nominal dan jenis biaya',expenses.filter(r=>!money(amount(r.jumlah??r.amount??r.nominal))||!['operasional','produksi'].includes(R.reportExpenseType(r,type))).length,'Pengeluaran produksi yang masuk HPP tidak dipotong ulang.');
  const logs=new Map(),posted=new Map();let badAds=0;
  for(const l of sourceAds){if(!within(l.date,checkFrom,end))continue;const k=adKey(l);if(logs.has(k)||!money(l.spend)||!l.channelId||!l.model){badAds++;continue;}logs.set(k,l.spend);}
@@ -70,7 +88,7 @@ function assess(data){
  for(const [k,v] of posted)if(!logs.has(k)||logs.get(k)!==v)badAds++;
  // Never substitute a tracking amount for a missing ledger posting.
  if(week){
-  const missing=ads.filter(l=>within(l.date,checkFrom,end)&&l.spend>0&&!posted.has(adKey(l)));
+  const missing=ads.filter(l=>within(l.date,checkFrom,end)&&l.spend>0&&!totals.has(slot(l))&&!posted.has(adKey(l)));
   if(missing.length)check('missingAds','Pemakaian belum dibukukan',missing.length,'Ada '+missing.length+' biaya harian yang belum masuk Keuangan. Periksa sebelum membayar.','payment');
  }
  const manual=expenses.filter(r=>R.reportIsAdsExpense(r)&&r.source!=='ads_daily_expense').length;

@@ -225,7 +225,7 @@ function allocate(data,options,book){
  if(!Number.isSafeInteger(base))fail('Pencairan kumulatif belum lengkap.');
  const currentPrincipal=total(splits,e=>e.principal);
  const fees=feeAllocation(manual,rows,start,previous,existing,fail);
- const directFees=total(manual.filter(e=>e.date>=start&&!e.principal),e=>e.value);
+ const directFees=total(finance.filter(e=>e.adKind==='pemakaian'&&e.source==='ads_daily_expense'&&!e.excludeFromProfitCalculation&&day(e.tanggal)>=start&&day(e.tanggal)<=end),e=>e.adAdmin)+total(manual.filter(e=>e.date>=start&&!e.principal),e=>e.value);
  const operatingCosts=book.operatingCosts-currentSpend-currentPrincipal+charge-fees.added+fees.charged;
  const periodProfit=book.payoutAmount-book.soldHpp-operatingCosts;
  const openingLoss=locked[0]?.allocationV2.openingLoss??options.openingLoss;

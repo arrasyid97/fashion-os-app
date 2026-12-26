@@ -63,3 +63,24 @@ test('cash top-up principal is not spent twice',()=>{
  assert.equal(result.calculation.operatingCosts,1100);
 });
 test('missing posting is flagged instead of substituted',()=>assert.equal(assess({...data,finance:[],allocationOptions:{...data.allocationOptions,actual:0}}).ok,false));
+test('manual Keuangan daily spend is counted once, admin separate, no model posting required',()=>{
+ const manual={id:'input',adKind:'pemakaian',tanggal:d(2),platform:'shopee',kategori:'Iklan Shopee',jenis:'pengeluaran',adSpend:1000,adAdmin:50,jumlah:1050};
+ const input={...data,finance:[manual]};
+ const result=assess(input);check(result);
+ assert.equal(result.calculation.operatingCosts,1050);
+ assert.equal(result.calculation.netProfit,2550);
+ assert.equal(result.allocation.snapshot.actual,1000);
+ assert.equal(result.allocation.snapshot.manualFees,50);
+ check(assess({...input,ads:[]}));
+ check(assess({...input,finance:[{...manual,deleted:true},manual]}));
+ for(const extra of [manual,finance[0]])assert.equal(assess({...input,finance:[manual,extra]}).ok,false);
+ assert.equal(assess({...input,finance:[{...manual,jumlah:1001}]}).ok,false);
+});
+test('Keuangan manual actual spend Rp455608, cancelled previous record, TikTok and separate top-up',()=>{
+ const m={adKind:'pemakaian',tanggal:d(2),platform:'shopee',kategori:'Iklan Shopee',jenis:'pengeluaran',adSpend:455608,adAdmin:0,jumlah:455608};
+ const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:455608,adPrincipal:455608,adTax:0,adAdmin:0};
+ const result=assess({...data,finance:[m,topup,{...finance[0],isDeleted:true},{...m,platform:'tiktok',kategori:'Iklan TikTok',jumlah:100,adSpend:100}],allocationOptions:{...data.allocationOptions,actual:455708}});
+ check(result);
+ assert.equal(result.calculation.operatingCosts,455708);
+ assert.equal(result.allocation.snapshot.actual,455708);
+});

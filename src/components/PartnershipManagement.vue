@@ -162,7 +162,7 @@
                         <div class="rounded-xl bg-emerald-50 p-4"><p class="text-xs text-slate-600">Dana real cair</p><p class="mt-1 text-lg font-bold text-emerald-800">{{ currency(profitSummary.payout) }}</p></div>
                         <div class="rounded-xl bg-indigo-50 p-4"><p class="text-xs text-slate-600">HPP pesanan sukses cair</p><p class="mt-1 text-lg font-bold text-indigo-800">{{ currency(profitSummary.hpp) }}</p></div>
 <div class="rounded-xl p-4 bg-slate-50 text-sm">Omzet pesanan cair<strong class="block text-lg">{{grossPaid===null?'Belum lengkap':currency(grossPaid)}}</strong></div>
-<div class="rounded-xl p-4 bg-slate-50 text-sm">Pemakaian iklan · Keuangan<strong class="block text-lg">{{adTotal===null?'Belum terbaca':currency(adTotal)}}</strong></div>
+<div class="rounded-xl p-4 bg-slate-50 text-sm">Pengeluaran iklan termasuk top-up<strong class="block text-lg">{{adTotal===null?'Belum terbaca':currency(ledgerSummary.reduce((n,row)=>n+row[1],0))}}</strong><span v-if="adTotal!==null" class="block text-xs mt-1">Pemakaian harian {{currency(adTotal)}} · Saldo isi ulang dipisahkan saat hitung laba.</span></div>
 <div v-for="[label,value] in summaryRows" :key="label" class="rounded-xl p-4 bg-indigo-50 text-sm">{{label}}<strong class="block text-lg">{{currency(value)}}</strong></div>
 <div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm">
 <template v-if="periodEnd>=today || (weekView && weekView.due>today)"><strong>Menunggu jadwal bagi hasil</strong></template>
@@ -183,7 +183,7 @@
 <div class="mt-2 flex flex-wrap gap-3"><button type="button" v-if="row.periodStart&&row.periodEnd" class="font-semibold text-indigo-700" @click="setRange(row.periodStart,row.periodEnd)">Gunakan periode ini</button>
 <button type="button" class="font-semibold text-amber-900 underline" :disabled="saving||loading||verifying||!subscriptionActive" @click="changeTest(row,true)">Tandai sebagai data uji</button></div></div></div>
 <details v-if="periodAds.length"><summary class="cursor-pointer font-semibold">Rincian biaya iklan · {{periodAds.length}} catatan · {{currency(profitSummary.advertisingCosts)}}</summary>
-<p class="mt-2 text-xs text-slate-600">Untuk memperbaiki iklan uji, buka Pendataan Iklan pada toko, model dan tanggal yang sesuai. Simpan biaya aktual lalu perbarui pengeluarannya. Biaya manual diperiksa di Keuangan.</p>
+<p class="mt-2 text-xs text-slate-600">Periksa tanggal dan nominal di Keuangan. Jangan input ulang transaksi yang sudah tercatat.</p>
 <div class="mt-2 max-h-72 divide-y overflow-auto"><div v-for="e in periodAds" :key="e.id" class="py-2">
 <p>{{reportDate(e.tanggal)}} · {{e.kategori}} · <strong>{{currency(e.jumlah??e.amount??e.nominal)}}</strong></p>
 <p class="text-xs text-slate-600">{{e.catatan||e.model||e.channel}}</p>
@@ -198,17 +198,19 @@
 <h3 id="audit-iklan" class="font-bold text-slate-800">Hitung bagi hasil</h3>
 <section class="rounded-xl border bg-white p-4 space-y-3 text-sm">
 <div v-if="adTotal!==null" class="space-y-2">
- <div class="flex justify-between font-bold"><span>Pemakaian iklan</span><span>{{currency(adTotal)}}</span></div>
+ <h4 class="font-bold">Pengeluaran iklan di Keuangan · {{periodAds.length}} transaksi</h4>
+ <div v-for="[label,total] in ledgerSummary" :key="label" class="flex justify-between gap-2"><span>{{label}}</span><strong>{{currency(total)}}</strong></div>
+ <div class="flex justify-between font-bold border-t pt-2"><span>Pemakaian tanpa admin</span><span>{{currency(adTotal)}}</span></div>
  <p class="text-xs text-slate-600">Dari pengeluaran pemakaian iklan di Keuangan. Saldo top-up dipisahkan agar tidak dihitung dua kali.</p>
- <p v-if="!ledgerSpend.length" class="rounded-lg bg-amber-50 p-2 text-amber-900">Belum ada pemakaian iklan yang dibukukan di Keuangan. Periksa sebelum membagi laba.</p>
+ <p v-if="!ledgerSpend.length" class="rounded-lg bg-amber-50 p-2 text-amber-900">Belum ada pemakaian harian. Biaya langsung tetap mengurangi laba. Jika hanya mengisi saldo, catat pemakaian aktual secara terpisah.</p>
  <details :key="periodStart+periodEnd" class="rounded-lg bg-slate-50 p-3">
   <summary class="cursor-pointer font-semibold text-indigo-700">Lihat detail biaya iklan</summary>
   <div class="mt-3 flex justify-between" v-for="[name,value] in platformSpend" :key="name"><span>{{name}}</span><strong>{{currency(value)}}</strong></div>
   <div class="max-h-48 overflow-auto text-xs">
-   <div v-for="e in ledgerSpend" :key="e.id" class="flex justify-between gap-2 border-b py-2"><span>{{shortDay(reportDate(e.tanggal))}} · {{e.platform}} · {{e.model}}</span><span>{{currency(Number(e.jumlah??e.amount??e.nominal))}}</span></div>
+   <div v-for="e in ledgerSpend" :key="e.id" class="flex justify-between gap-2 border-b py-2"><span>{{shortDay(reportDate(e.tanggal))}} · {{e.platform}} · {{e.model || "Semua toko"}}</span><span>{{currency(spendValue(e))}}</span></div>
   </div>
   <template v-if="verifiedCosts">
-   <div class="mt-2 flex justify-between"><span>Pajak, admin dan biaya lain</span><strong>{{currency(verifiedCosts.manualFees)}}</strong></div>
+   <div class="mt-2 flex justify-between"><span>Pajak, admin dan biaya langsung</span><strong>{{currency(verifiedCosts.manualFees)}}</strong></div>
    <div class="mt-2 flex justify-between border-t pt-2 font-bold"><span>Total biaya iklan</span><span>{{currency(verifiedCosts.total)}}</span></div>
   </template>
   <p v-else class="mt-2 text-xs text-slate-600">Pajak dan admin mengikuti saldo yang terpakai. Total muncul setelah perhitungan berhasil.</p>
@@ -383,10 +385,10 @@
 <script setup>
 /* global defineProps, defineEmits */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { collection, deleteDoc, doc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, writeBatch, getDocsFromServer, query, where } from 'firebase/firestore';
 import { db } from '../firebase.js';
 import {profitRequest,compareProfit} from '../profit-validation.js';
-import {loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
+import {loadSalesV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
 import { reportOrderState, reportGross, reportIsActive, reportIsAdsExpense, reportExpenseType, reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
@@ -465,10 +467,21 @@ const requiredCash=ref(0);
 const audit=ref({cash:'',reserve:0,openingLoss:0}),groupValues=ref({}),overrides=ref({});
 const priorAlloc=computed(()=>records.value.find(r=>r.allocationV2)?.allocationV2);
 const frozenAlloc=computed(()=>records.value.find(r=>r.allocationV2&&r.periodStart===periodStart.value&&r.periodEnd===periodEnd.value)?.allocationV2);
-const ledgerSpend=computed(()=>periodAds.value.filter(e=>e.source==='ads_daily_expense'));
+const isSpend=e=>e.source==='ads_daily_expense'||e.adKind==='pemakaian';
+const spendValue=e=>Number(e.adKind==='pemakaian'?e.adSpend:e.jumlah??e.amount??e.nominal);
+const ledgerSpend=computed(()=>periodAds.value.filter(isSpend));
+const ledgerSummary=computed(()=>{
+ const sums=new Map();
+ const splits=new Map((frozenAlloc.value?.splits||topupRows().filter(r=>r.valid&&topupConfirmed.value).concat(exactSplits.value)).map(x=>[x.id,x.principal]));
+ for(const e of periodAds.value){
+  const label=isSpend(e)?'Pemakaian termasuk admin':e.adKind==='saldo'||(e.adPrincipal??splits.get(e.id))>0?'Top-up termasuk pajak dan admin':e.adKind==='biaya'||(e.adPrincipal??splits.get(e.id))===0?'Biaya langsung':'Belum dikonfirmasi';
+  sums.set(label,(sums.get(label)||0)+Number(e.jumlah??e.amount??e.nominal));
+ }
+ return [...sums];
+});
 const adTotal=computed(()=>{
  if(loadError.value||loading.value)return null;
- const values=ledgerSpend.value.map(e=>Number(e.jumlah??e.amount??e.nominal));
+ const values=ledgerSpend.value.map(spendValue);
  return values.every(n=>Number.isSafeInteger(n)&&n>=0)?values.reduce((a,b)=>a+b,0):null;
 });
 const grossPaid=computed(()=>{
@@ -486,7 +499,7 @@ const platformSpend=computed(()=>{
  const totals=new Map([['Shopee',0],['TikTok',0]]);
  for(const e of ledgerSpend.value){
   const k=/shopee/i.test(e.platform)?'Shopee':/tiktok/i.test(e.platform)?'TikTok':'Lainnya';
-  totals.set(k,(totals.get(k)||0)+Number(e.jumlah??e.amount??e.nominal));
+  totals.set(k,(totals.get(k)||0)+spendValue(e));
  }
  return [...totals];
 });
@@ -506,7 +519,7 @@ function creditLabel(g,e){
 // Only derive principal when both cost components were explicitly recorded.
 const exactSplits=computed(()=>frozenAlloc.value?[]:periodAds.value.flatMap(e=>{
  const paid=Number(e.jumlah??e.amount??e.nominal);
- if(e.source==='ads_daily_expense'||e.adPrincipal!=null||![paid,e.adAdmin,e.adTax].every(x=>Number.isSafeInteger(x)&&x>=0))return [];
+ if(isSpend(e)||e.adPrincipal!=null||![paid,e.adAdmin,e.adTax].every(x=>Number.isSafeInteger(x)&&x>=0))return [];
  const principal=paid-e.adAdmin-e.adTax;
  return principal>=0?[{id:e.id,principal}]:[];
 }));
@@ -514,7 +527,7 @@ const legacyGroups=computed(()=>{
  const groups=new Map(),exact=new Set(exactSplits.value.map(x=>x.id));
  const period=records.value.find(r=>reportIsActive(r)&&r.allocationV2&&r.periodStart===periodStart.value&&r.periodEnd===periodEnd.value);
  for(const e of periodAds.value){
-  if(e.source==='ads_daily_expense'||e.adPrincipal!=null||period||exact.has(e.id))continue;
+  if(isSpend(e)||e.adPrincipal!=null||period||exact.has(e.id))continue;
   const total=Number(e.jumlah??e.amount??e.nominal);
   const admin=e.adAdmin??Number(String(e.catatan||'').match(/Biaya Admin:\s*Rp\s*([\d.]+)/i)?.[1]?.replace(/\./g,'')||0);
   const category=e.kategori||e.tipe;
@@ -768,7 +781,7 @@ async function loadData() {
     loadError.value = '';
     try {
         const uid=props.userId;
-        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid,true),loadFinanceV4(uid),loadSalesV4(uid)]);
+        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid,true),getDocsFromServer(query(collection(db,'keuangan'),where('userId','==',uid))).then(snap=>snap.docs.map(d=>({...d.data(),id:d.id}))),loadSalesV4(uid)]);
         if(uid!==props.userId)return;
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
         testPayments.value=investment.records.filter(r=>!r.deleted&&!r.historyHidden&&r.partnershipTest===true);
