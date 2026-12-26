@@ -121,6 +121,13 @@
   <h3 class="font-bold text-slate-900">Kalender bagi hasil</h3>
   <input aria-label="Bulan penjualan" type="month" :value="calMonth" @change="changeMonth($event.target.value)" class="rounded-lg border border-slate-300 p-2 text-sm">
  </div>
+ <div class="mt-3 grid grid-cols-2 gap-2">
+  <button v-for="(label,i) in ['Awal periode','Akhir periode']" :key="label" type="button" class="rounded-xl border p-3 text-left text-xs" :class="selectEnd===!!i?'border-indigo-600 bg-indigo-50':'border-slate-200'" @click="selectEnd=!!i;calMonth=(i?periodEnd:periodStart).slice(0,7)">
+   {{label}}<strong class="block text-sm">{{shortDay(i?periodEnd:periodStart)}}</strong>
+  </button>
+ </div>
+ <p class="mt-2 text-sm text-slate-600">{{selectEnd?'Pilih minggu terakhir. Untuk satu minggu, pilih minggu yang sama.':'Pilih minggu pertama lalu minggu terakhir. Beberapa minggu bisa digabung.'}}</p>
+ <button type="button" class="mt-2 text-sm font-semibold text-indigo-700 underline" @click="selectDue">Pilih otomatis sampai minggu terakhir yang jatuh tempo</button>
  <div class="mt-3 grid grid-cols-7 gap-1 text-center text-xs">
   <span v-for="name in ['Sen','Sel','Rab','Kam','Jum','Sab','Min']" :key="name" class="py-2 font-semibold text-slate-500">{{ name }}</span>
   <div v-for="i in calOffset" :key="'gap'+i"></div>
@@ -129,8 +136,9 @@
  </div>
  <div class="mt-3 flex flex-wrap gap-3 text-xs font-semibold"><span class="text-emerald-700">● Terkunci</span><span class="text-indigo-700">● Bisa divalidasi</span><span class="text-amber-700">● Menunggu</span><span class="text-blue-700">● Berjalan</span></div>
  <div v-if="weekView" class="mt-4 rounded-xl bg-slate-50 p-3 text-sm">
-  <strong>Penjualan dan iklan {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</strong>
-  <p>Jadwal bagi hasil {{shortDay(weekView.due)}} · Dana dilepas sampai {{shortDay(weekView.cutoff)}}</p>
+  <strong>Periode bagi hasil · Penjualan dan iklan {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</strong>
+  <p>Bisa dibagikan mulai {{shortDay(weekView.due)}} · Dana dilepas sampai {{shortDay(weekView.cutoff)}}</p>
+  <p v-if="!priorAlloc && periodStart.slice(-2)!=='01'" class="mt-2 text-amber-900">Biaya sebelum {{shortDay(periodStart)}} tidak masuk periode pertama ini. Pilih tanggal 1 jika ingin menghitung sejak awal bulan.</p>
   <p v-if="frozenAlloc" class="font-semibold text-emerald-700">Terkunci · Lihat sisa pembayaran di bawah.</p>
   <p v-else-if="weekView.due>today" class="text-amber-800">Angka sementara. Validasi dibuka pada jadwal bagi hasil.</p>
   <div class="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -154,7 +162,7 @@
                         <div class="rounded-xl bg-emerald-50 p-4"><p class="text-xs text-slate-600">Dana real cair</p><p class="mt-1 text-lg font-bold text-emerald-800">{{ currency(profitSummary.payout) }}</p></div>
                         <div class="rounded-xl bg-indigo-50 p-4"><p class="text-xs text-slate-600">HPP pesanan sukses cair</p><p class="mt-1 text-lg font-bold text-indigo-800">{{ currency(profitSummary.hpp) }}</p></div>
 <div class="rounded-xl p-4 bg-slate-50 text-sm">Omzet pesanan cair<strong class="block text-lg">{{grossPaid===null?'Belum lengkap':currency(grossPaid)}}</strong></div>
-<div class="rounded-xl p-4 bg-slate-50 text-sm">Iklan terpakai semua toko<strong class="block text-lg">{{adTotal===null?'Belum terbaca':currency(adTotal)}}</strong></div>
+<div class="rounded-xl p-4 bg-slate-50 text-sm">Pemakaian iklan · Keuangan<strong class="block text-lg">{{adTotal===null?'Belum terbaca':currency(adTotal)}}</strong></div>
 <div v-for="[label,value] in summaryRows" :key="label" class="rounded-xl p-4 bg-indigo-50 text-sm">{{label}}<strong class="block text-lg">{{currency(value)}}</strong></div>
 <div v-if="!summaryRows.length" class="rounded-xl p-4 bg-amber-50 text-sm">
 <template v-if="periodEnd>=today || (weekView && weekView.due>today)"><strong>Menunggu jadwal bagi hasil</strong></template>
@@ -172,7 +180,7 @@
 <p class="font-semibold">{{row.beneficiaryName||row.investorName||partnerName(row.investorId)}} · {{currency(row.amountPaid??row.investorShare??row.totalPayment)}}</p>
 <p>{{row.periodStart||row.period||'Periode tidak lengkap'}} {{row.periodEnd?'sampai '+row.periodEnd:''}} · Dibayar {{displayDate(row.paymentDate)}}</p>
 <p v-if="conflicts(row)" class="font-semibold text-amber-800">Periode bertumpang tindih</p>
-<div class="mt-2 flex flex-wrap gap-3"><button type="button" v-if="row.periodStart&&row.periodEnd" class="font-semibold text-indigo-700" @click="periodStart=row.periodStart;periodEnd=row.periodEnd">Gunakan periode ini</button>
+<div class="mt-2 flex flex-wrap gap-3"><button type="button" v-if="row.periodStart&&row.periodEnd" class="font-semibold text-indigo-700" @click="setRange(row.periodStart,row.periodEnd)">Gunakan periode ini</button>
 <button type="button" class="font-semibold text-amber-900 underline" :disabled="saving||loading||verifying||!subscriptionActive" @click="changeTest(row,true)">Tandai sebagai data uji</button></div></div></div>
 <details v-if="periodAds.length"><summary class="cursor-pointer font-semibold">Rincian biaya iklan · {{periodAds.length}} catatan · {{currency(profitSummary.advertisingCosts)}}</summary>
 <p class="mt-2 text-xs text-slate-600">Untuk memperbaiki iklan uji, buka Pendataan Iklan pada toko, model dan tanggal yang sesuai. Simpan biaya aktual lalu perbarui pengeluarannya. Biaya manual diperiksa di Keuangan.</p>
@@ -191,10 +199,14 @@
 <section class="rounded-xl border bg-white p-4 space-y-3 text-sm">
 <div v-if="adTotal!==null" class="space-y-2">
  <div class="flex justify-between font-bold"><span>Pemakaian iklan</span><span>{{currency(adTotal)}}</span></div>
- <p class="text-xs text-slate-600">Otomatis dari Pendataan Iklan. Saldo top-up tidak dipotong dua kali.</p>
+ <p class="text-xs text-slate-600">Dari pengeluaran pemakaian iklan di Keuangan. Saldo top-up dipisahkan agar tidak dihitung dua kali.</p>
+ <p v-if="!ledgerSpend.length" class="rounded-lg bg-amber-50 p-2 text-amber-900">Belum ada pemakaian iklan yang dibukukan di Keuangan. Periksa sebelum membagi laba.</p>
  <details :key="periodStart+periodEnd" class="rounded-lg bg-slate-50 p-3">
   <summary class="cursor-pointer font-semibold text-indigo-700">Lihat detail biaya iklan</summary>
   <div class="mt-3 flex justify-between" v-for="[name,value] in platformSpend" :key="name"><span>{{name}}</span><strong>{{currency(value)}}</strong></div>
+  <div class="max-h-48 overflow-auto text-xs">
+   <div v-for="e in ledgerSpend" :key="e.id" class="flex justify-between gap-2 border-b py-2"><span>{{shortDay(reportDate(e.tanggal))}} · {{e.platform}} · {{e.model}}</span><span>{{currency(Number(e.jumlah??e.amount??e.nominal))}}</span></div>
+  </div>
   <template v-if="verifiedCosts">
    <div class="mt-2 flex justify-between"><span>Pajak, admin dan biaya lain</span><strong>{{currency(verifiedCosts.manualFees)}}</strong></div>
    <div class="mt-2 flex justify-between border-t pt-2 font-bold"><span>Total biaya iklan</span><span>{{currency(verifiedCosts.total)}}</span></div>
@@ -276,7 +288,8 @@
 <p v-for="(l,j) in g.lines" :key="j">{{l.id}} · {{l.qty}} pcs · Iklan {{currency(l.cost)}} <span v-if="alloc.fees">+ pajak dan admin {{currency(l.fee)}}</span> · {{bucketNames[l.bucket]}}</p></div>
 </div></details>
 </section>
-                            <p class="text-sm font-semibold" :class="verificationReady?'text-emerald-700':'text-amber-800'">{{verificationReady?'Siap mencatat pembayaran':verification.ok&&!verification.differences.length?'Periksa dan konfirmasi sebelum membayar':'Periksa data di bawah ini'}}</p>
+                            <p class="font-bold">Pembayaran untuk {{shortDay(periodStart)}} – {{shortDay(periodEnd)}}</p>
+<p class="text-sm font-semibold" :class="verificationReady?'text-emerald-700':'text-amber-800'">{{verificationReady?'Siap mencatat pembayaran':verification.ok&&!verification.differences.length?'Periksa dan konfirmasi sebelum membayar':'Periksa data di bawah ini'}}</p>
                             <p class="text-xs text-slate-600">Waktu pemeriksaan: {{new Date(verification.validatedAt).toLocaleString('id-ID')}}</p>
                             <div v-for="check in verification.checks.filter(item=>!item.ok)" :key="check.id" class="rounded-lg bg-white border p-2 text-xs">
                                 <p :class="check.ok?'text-emerald-700':'text-red-700'" class="font-semibold">{{check.ok?'✓':'✕'}} {{check.label}} <span v-if="!check.ok">({{check.issues}} masalah)</span></p><p class="mt-1 text-slate-600">{{check.detail}}</p>
@@ -373,7 +386,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { collection, deleteDoc, doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase.js';
 import {profitRequest,compareProfit} from '../profit-validation.js';
-import {loadAdsV4,loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
+import {loadSalesV4,loadFinanceV4,loadPartnershipV3,markSharedDirty} from '../shared-read-v4.js';
 import { reportOrderState, reportGross, reportIsActive, reportIsAdsExpense, reportExpenseType, reportFinancePeriod, reportDistributionOverlap, reportDate } from '../reporting.js';
 
 const props = defineProps({
@@ -400,16 +413,32 @@ const lastDue=weekOf(new Date(Date.parse(today)-7*86400000).toISOString().slice(
 const initial=lastDue.due<=today?lastDue:weekOf(new Date(Date.parse(lastDue.start)-86400000).toISOString().slice(0,10));
 const periodStart=ref(initial.start);
 const periodEnd=ref(initial.end);
-const calMonth=computed(()=>periodStart.value.slice(0,7));
+const loadedPeriod=ref(false);
+const calMonth=ref(initial.start.slice(0,7)),selectEnd=ref(false);
 const calOffset=computed(()=>(new Date(calMonth.value+'-01').getUTCDay()+6)%7);
 const shortDay=d=>d?new Date(d).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):'—';
+function setRange(start,end){
+ periodStart.value=start;
+ periodEnd.value=end;
+ calMonth.value=end.slice(0,7);
+ selectEnd.value=false;
+}
+function selectDue(){
+ const paid=records.value.filter(r=>['profit_share','owner_profit_share'].includes(r.recordType)&&r.periodEnd&&r.periodEnd<=initial.end);
+ const last=paid.map(r=>r.periodEnd).sort().pop();
+ const start=last?new Date(Date.parse(last)+86400000).toISOString().slice(0,10):initial.start.slice(0,7)+'-01';
+ if(start>initial.end)return pickWeek(initial.end);
+ setRange(start,initial.end);
+}
 function pickWeek(d){
  const old=records.value.find(r=>['profit_share','owner_profit_share'].includes(r.recordType)&&r.periodStart<=d&&r.periodEnd>=d);
- const w=old?{start:old.periodStart,end:old.periodEnd}:weeklyCore.schedule(d,records.value);
- periodStart.value=w.start;
- periodEnd.value=w.end;
+ if(old)return setRange(old.periodStart,old.periodEnd);
+ const w=weeklyCore.schedule(d,records.value);
+ if(selectEnd.value&&w.end>=periodStart.value)return setRange(periodStart.value,w.end);
+ setRange(w.start,w.end);
+ selectEnd.value=true;
 }
-function changeMonth(m){if(m&&m.length===7&&+m.slice(0,4)>=1000&&+m.slice(0,4)<9999)pickWeek(m+'-01');}
+function changeMonth(m){if(m&&m.length===7&&+m.slice(0,4)>=1000&&+m.slice(0,4)<9999)calMonth.value=m;}
 const calDays=computed(()=>Array.from({length:+weekOf(calMonth.value+'-22').end.slice(-2)},(_,i)=>{
  const date=calMonth.value+'-'+String(i+1).padStart(2,'0');
  const w=weekOf(date);
@@ -419,8 +448,8 @@ const calDays=computed(()=>Array.from({length:+weekOf(calMonth.value+'-22').end.
 }));
 const weekView=computed(()=>{
  const w=weeklyCore.schedule(periodStart.value,records.value);
- if(w.start!==periodStart.value||w.end!==periodEnd.value||(frozenAlloc.value&&!frozenAlloc.value.weeklyKeys))return null;
- return weekly(transactions.value,financeRecords.value,records.value,w.start,w.end,today,props.categoryType);
+ if(w.start!==periodStart.value||weekOf(periodEnd.value).end!==periodEnd.value||(frozenAlloc.value&&!frozenAlloc.value.weeklyKeys))return null;
+ return weekly(transactions.value,financeRecords.value,records.value,w.start,periodEnd.value,today,props.categoryType);
 });
 const weekCounts=computed(()=>{
  const {rows,late,pending}=weekView.value;
@@ -432,14 +461,15 @@ const verificationReady=computed(()=>verification.value?.ok===true&&verification
 let verificationGeneration=0;
 function clearVerification(){verificationGeneration++;verification.value=null;attested.value=false;verificationError.value='';verifying.value=false;}
 watch([periodStart,periodEnd,reportPartnerId,()=>props.userId,partners,records,financeRecords,transactions],clearVerification);
-const dailyAds=ref(null),requiredCash=ref(0);
+const requiredCash=ref(0);
 const audit=ref({cash:'',reserve:0,openingLoss:0}),groupValues=ref({}),overrides=ref({});
 const priorAlloc=computed(()=>records.value.find(r=>r.allocationV2)?.allocationV2);
 const frozenAlloc=computed(()=>records.value.find(r=>r.allocationV2&&r.periodStart===periodStart.value&&r.periodEnd===periodEnd.value)?.allocationV2);
+const ledgerSpend=computed(()=>periodAds.value.filter(e=>e.source==='ads_daily_expense'));
 const adTotal=computed(()=>{
- if(!dailyAds.value)return null;
- const entries=dailyAds.value.filter(x=>x.date>=periodStart.value&&x.date<=periodEnd.value);
- return entries.every(x=>Number.isSafeInteger(x.spend)&&x.spend>=0)?entries.reduce((n,x)=>n+x.spend,0):null;
+ if(loadError.value||loading.value)return null;
+ const values=ledgerSpend.value.map(e=>Number(e.jumlah??e.amount??e.nominal));
+ return values.every(n=>Number.isSafeInteger(n)&&n>=0)?values.reduce((a,b)=>a+b,0):null;
 });
 const grossPaid=computed(()=>{
  const rows=weekView.value?.rows||transactions.value.filter(t=>{
@@ -449,12 +479,17 @@ const grossPaid=computed(()=>{
  const values=rows.map(reportGross);
  return values.every(Number.isFinite)?values.reduce((n,x)=>n+x,0):null;
 });
-watch(dailyAds,clearVerification);
+
 const creditPanel=ref(null);
 const needsCredits=computed(()=>legacyGroups.value.length>0&&(!topupConfirmed.value||!topupSummary.value.valid));
-const platformSpend=computed(()=>[['Shopee','shopee_ads_daily'],['TikTok','tiktok_ads_daily']].map(([name,k])=>[
- name,(dailyAds.value?.[k]||[]).filter(x=>x.date>=periodStart.value&&x.date<=periodEnd.value).reduce((sum,x)=>sum+x.spend,0)
-]));
+const platformSpend=computed(()=>{
+ const totals=new Map([['Shopee',0],['TikTok',0]]);
+ for(const e of ledgerSpend.value){
+  const k=/shopee/i.test(e.platform)?'Shopee':/tiktok/i.test(e.platform)?'TikTok':'Lainnya';
+  totals.set(k,(totals.get(k)||0)+Number(e.jumlah??e.amount??e.nominal));
+ }
+ return [...totals];
+});
 const verifiedCosts=computed(()=>{
  const v=verification.value;
  if(!v?.ok||v.differences.length)return null;
@@ -655,7 +690,7 @@ const profitSummary = computed(() => {
     return { payout, hpp, expenses, advertisingCosts, profit, missingSummary, overlapping, validPeriod, settledOrders, ready, shareDue, paid, remaining: Math.max(0, shareDue - paid), partnerSharePercentTotal, ownerSharePercent, ownerShareDue, ownerPaid, ownerRemaining, label };
 });
 
-watch(() => props.userId, ()=>{removal.value=null;testPayments.value=[];reviewNotice.value="";loadData();}, { immediate: true });
+watch(() => props.userId, ()=>{loadedPeriod.value=false;removal.value=null;testPayments.value=[];reviewNotice.value="";loadData();}, { immediate: true });
 onMounted(() => document.addEventListener('click', resetGuardedAction, true));
 onBeforeUnmount(() => {
     document.removeEventListener('click', resetGuardedAction, true);
@@ -733,15 +768,15 @@ async function loadData() {
     loadError.value = '';
     try {
         const uid=props.userId;
-        const [investment,finance,sales,ads]=await Promise.all([loadPartnershipV3(uid,true),loadFinanceV4(uid),loadSalesV4(uid),loadAdsV4(uid).catch(()=>null)]);
+        const [investment,finance,sales]=await Promise.all([loadPartnershipV3(uid,true),loadFinanceV4(uid),loadSalesV4(uid)]);
         if(uid!==props.userId)return;
         partners.value=investment.partners.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'id'));
         testPayments.value=investment.records.filter(r=>!r.deleted&&!r.historyHidden&&r.partnershipTest===true);
         records.value=investment.records.filter(reportIsActive);
-        if(periodStart.value===initial.start&&periodEnd.value===initial.end)pickWeek(initial.end);
+        if(!loadedPeriod.value){selectDue();loadedPeriod.value=true;}
         financeRecords.value=finance;
         transactions.value=sales;
-        dailyAds.value=ads?[...ads.shopee_ads_daily,...ads.tiktok_ads_daily]:null;
+
         if (!reportPartnerId.value && partners.value.length) reportPartnerId.value = partners.value[0].id;
         if (!capitalForm.value.partnerId && partners.value.length) capitalForm.value.partnerId = partners.value[0].id;
         if (!returnForm.value.partnerId && partners.value.length) returnForm.value.partnerId = partners.value[0].id;
@@ -952,7 +987,7 @@ async function recordVerifiedPayment(owner){
     const limit=owner?profitSummary.value.ownerRemaining:profitSummary.value.remaining;
     const value=amount(form.value.amount||limit),v=verification.value;
     if(saving.value||!props.subscriptionActive||!profitSummary.value.ready||(!owner&&!partner)||!Number.isSafeInteger(value)||value<=0||value>limit||!v)return;
-    if(!window.confirm('Catat pembayaran yang benar-benar sudah dilakukan sebesar '+currency(value)+'? Server akan memeriksa kembali data sebelum menyimpan.'))return;
+    if(!window.confirm('Periode bagi hasil '+shortDay(v.start)+' – '+shortDay(v.end)+' · '+(owner?'Pengelola':partner.name)+'\nCatat pembayaran yang benar-benar sudah dilakukan sebesar '+currency(value)+'? Server akan memeriksa kembali data sebelum menyimpan.'))return;
     saving.value=true;loadError.value='';successMessage.value='';
     try{
         const result=await profitRequest(props.userId,'profit_record',{start:v.start,end:v.end,allocation:allocationInput(),digest:v.digest,attested:true,beneficiary:owner?'owner':partner.id,amount:value,paymentDate:form.value.date,method:form.value.method});

@@ -101,7 +101,7 @@ function allocate(data,options,book){
  if(previous.length){
   const last=previous.map(r=>r.periodEnd).sort().at(-1);
   const next=new Date(Date.parse(last)+86400000).toISOString().slice(0,10);
-  if(start!==next&&(!data.week||!previous.some(r=>r.allocationV2.weeklyKeys)))fail('Mulai dari '+next+' untuk memasukkan seluruh koreksi dan kerugian.');
+  if(start!==next)fail('Mulai dari '+next+' untuk memasukkan seluruh koreksi dan kerugian.');
  }
  for(const m of settings.modelProduk||[])named.set(String(m.id),m.namaModel);
  for(const a of ads){
@@ -161,7 +161,7 @@ function allocate(data,options,book){
  const rows=[...groups.values()];
  const spent=total(rows,g=>g.spend);
  const currentSpend=total(rows.filter(g=>g.date>=start),g=>g.spend);
- if(options.actual!==currentSpend||!money(options.actual))fail('Cocokkan total pemakaian aktual marketplace dengan Pendataan Iklan.');
+ if(options.actual!==currentSpend||!money(options.actual))fail('Muat ulang dan cocokkan pengeluaran iklan di Keuangan.');
  for(const t of transactions){
   const state=R.reportOrderState(t);
   if(state==='inactive'||!t.marketplaceOrderId)continue;
@@ -183,6 +183,7 @@ function allocate(data,options,book){
    const current=named.get(String(item.model_id||item.modelId));
    const find=m=>groups.get(key(t.platform,t.channelId,m,d));
    const g=find(model)||find(current);
+   if(!g&&data.week&&d>=weeklyStart)continue;
    if(!g){fail('Isi iklan harian termasuk Rp0 untuk '+(model||current||t.marketplaceOrderId)+' · '+d+' · '+(t.channel||t.platform));continue;}
    if(!money(qty)||qty===0){fail('Jumlah produk tidak valid '+t.marketplaceOrderId);continue;}
    g.lines.push({id:t.marketplaceOrderId,qty,resolved,state,sort:String(t.id)});

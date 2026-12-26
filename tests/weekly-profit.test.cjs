@@ -43,3 +43,23 @@ test('exclude returns, cancellations and future sales',()=>{
  const rows=[{...order(1,1,7),status:'Retur'},{...order(2,1,7),status:'Batal'},order(3,8,10),order(4,7,15)];
  assert.equal(weekly(rows,[],[],d(1),d(7),d(14)).rows.length,0);
 });
+test('combined 1–14 uses posted expenses, cutoff on 21, and no double counting',()=>{
+ const combined={...data,end:d(14),today:d(21),ads:[],allocationOptions:{...data.allocationOptions,actual:2000}};
+ const result=assess(combined);
+ check(result);
+ assert.equal(result.book.settledOrders,220);
+ assert.equal(result.calculation.netProfit,6800);
+ assert.equal(result.allocation.snapshot.actual,2000);
+ assert.equal(assess({...combined,today:d(20)}).ok,false);
+ assert.equal(assess({...combined,end:d(12)}).ok,false);
+ assert.equal(assess({...combined,finance:[...finance,finance[0]]}).ok,false);
+ const adsChanged=assess({...combined,ads:ads.map(a=>({...a,spend:900}))});
+ assert.equal(adsChanged.calculation.operatingCosts,2000);
+});
+test('cash top-up principal is not spent twice',()=>{
+ const topup={id:'top',tanggal:d(1),jenis:'pengeluaran',kategori:'Iklan Shopee',platform:'shopee',jumlah:1100,adPrincipal:1000,adTax:100,adAdmin:0};
+ const result=assess({...data,finance:[...finance,topup]});
+ check(result);
+ assert.equal(result.calculation.operatingCosts,1100);
+});
+test('missing posting is flagged instead of substituted',()=>assert.equal(assess({...data,finance:[],allocationOptions:{...data.allocationOptions,actual:0}}).ok,false));

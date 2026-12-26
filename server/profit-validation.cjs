@@ -27,7 +27,7 @@ async function snapshot(db,tx,uid,period,options){
   ['partners',db.collection('investors').where('userId','==',uid)],
   ['records',db.collection('investor_payments').where('userId','==',uid)],
   ['returns',db.collection('returns').where('userId','==',uid)],
-  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',first).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',first).where('release','<=',options?.weekly?require('./weekly-profit.cjs').period(period.start).due:period.end)]])
+  ...['shopee','tiktok'].flatMap(p=>[[p+'_ads',root.collection(p+'_ads_daily').where('date','>=',first).where('date','<=',period.end)],[p+'_income',root.collection(p+'_ads_income').where('release','>=',first).where('release','<=',options?.weekly?require('./weekly-profit.cjs').period(period.end).due:period.end)]])
  ];
  const [settings,profile,...snaps]=await Promise.all([tx.get(root),tx.get(user),...queries.map(([,q])=>tx.get(q))]);
  const data=Object.fromEntries(queries.map(([k],i)=>[k,snaps[i].docs.map(d=>({...d.data(),id:d.id}))]));
@@ -64,7 +64,7 @@ async function recordProfit({db,userId,input}){
  const beneficiary=String(input.beneficiary||''),value=input.amount,date=input.paymentDate,method=input.method;
  if(!beneficiary||!money(value)||value<=0||!validDate(date)||date<period.end||date>period.today||!['transfer','tunai'].includes(method))fail('Data pembayaran tidak valid.',400);
  if(!input.allocation)fail("Muat ulang halaman dan validasi alokasi iklan.");
- if(input.allocation.weekly&&date<require('./weekly-profit.cjs').period(period.start).due)fail('Tanggal pembayaran mendahului jadwal bagi hasil.');
+ if(input.allocation.weekly&&date<require('./weekly-profit.cjs').period(period.end).due)fail('Tanggal pembayaran mendahului jadwal bagi hasil.');
  const requestId=hash([userId,input.digest,beneficiary,value,date,method,period.start,period.end]);
  const paymentRef=db.collection('investor_payments').doc('validated-'+requestId),financeRef=db.collection('keuangan').doc('validated-'+requestId);
  const lock=db.collection('settings').doc(userId).collection('profit_validation_v1').doc('payment_lock');
