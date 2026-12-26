@@ -5,6 +5,7 @@ import Chart from 'chart.js/auto';
 import { reportDate, reportTransactions, reportIsActive } from './reporting.js';
 import 'chartjs-adapter-date-fns';
 import * as XLSX from 'xlsx'; // Import untuk fitur Export Excel
+import DirectSale from './components/DirectSale.vue';
 import MarketplaceOrderDispatch from './components/MarketplaceOrderDispatch.vue';
 import MarketplaceIncomeImport from './components/MarketplaceIncomeImport.vue';
 import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
@@ -110,6 +111,7 @@ const sidebarGroupForPage = {
     'gudang-kain': 'produksi',
     transaksi: 'penjualan',
     bulk_process: 'penjualan',
+    'penjualan-langsung': 'penjualan',
     'impor-pesanan-shopee': 'penjualan',
     'impor-pesanan-tiktok': 'penjualan',
     bulk_process_legacy: 'penjualan',
@@ -1628,6 +1630,7 @@ try {
                 break;
 
             case 'bulk_process':
+            case 'penjualan-langsung':
             case 'impor-pesanan-shopee':
             case 'impor-pesanan-tiktok':
                 dataPromises.push(
@@ -10092,7 +10095,8 @@ function changePage(pageName) {
 
         transaksi: 'penjualan',
         bulk_process: 'penjualan',
-        'impor-pesanan-shopee': 'penjualan',
+        'penjualan-langsung': 'penjualan',
+    'impor-pesanan-shopee': 'penjualan',
         'impor-pesanan-tiktok': 'penjualan',
         'konfirmasi-berhasil': 'penjualan',
     'konfirmasi-berhasil-tiktok': 'penjualan',
@@ -20392,6 +20396,7 @@ async function handleBulkStockAdjusted(payload){
 </button>
 
 <div v-show="uiState.sidebarGroups.penjualan" class="ml-4 space-y-1">
+    <a href="#" @click.prevent="changePage('penjualan-langsung')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'penjualan-langsung' }">Penjualan Langsung</a>
     <a href="#" @click.prevent="changePage('impor-pesanan-shopee')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-shopee' }">Impor Pesanan Shopee</a>
     <a href="#" @click.prevent="changePage('impor-pesanan-tiktok')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'impor-pesanan-tiktok' }">Impor Pesanan TikTok</a>
     <a href="#" @click.prevent="changePage('konfirmasi-berhasil')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'konfirmasi-berhasil' }">Konfirmasi Pesanan Shopee</a>
@@ -20645,6 +20650,11 @@ async function handleBulkStockAdjusted(payload){
 <section class="grid grid-cols-1 gap-4 lg:grid-cols-2"><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div class="flex items-center justify-between gap-3"><div><h2 class="font-bold text-slate-900">Pesanan belum cocok</h2><p class="mt-1 text-sm text-slate-500">Belum masuk perhitungan penghasilan marketplace.</p></div><span class="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">{{ formatNumber(dashboardPremiumData.orderMenungguCocok) }}</span></div><p class="mt-4 text-sm text-slate-600">Cocokkan transaksi dengan data pesanan terkirim sebelum menghitung laba.</p></div><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 class="font-bold text-slate-900">Stok dan produksi</h2><p class="mt-1 text-sm text-slate-500">Pantau kesiapan barang untuk pesanan berikutnya.</p><div class="mt-4 flex flex-wrap gap-3 text-sm"><span class="rounded-full bg-rose-50 px-3 py-2 text-rose-700">Stok menipis: {{ formatNumber(dashboardPremiumData.produkHampirHabis.length) }}</span><span class="rounded-full bg-indigo-50 px-3 py-2 text-indigo-700">Produksi berjalan: {{ formatNumber(dashboardPremiumData.batchBelumSelesai) }}</span><span class="rounded-full bg-amber-50 px-3 py-2 text-amber-700">Maklun terlambat: {{ formatNumber(dashboardPremiumData.maklunTerlambat) }}</span></div></div></section>
 </div></div></div>
 
+<DirectSale v-if="activePage === 'penjualan-langsung' && currentUser?.uid"
+ :key="currentUser.uid" :user-id="currentUser.uid" :subscription-active="isSubscriptionActive"
+ :products="state.produk || []" :models="state.settings.modelProduk || []"
+ @completed="handleMarketplaceImportCompleted" @refresh="refreshMarketplaceDispatchProducts"
+ @history="changePage('transaksi')" />
 <div v-if="activePage === 'transaksi'">
     <MarketplaceTransactionHistory :transactions="state.transaksi || []" :marketplaces="state.settings.marketplaces || []" :user-id="currentUser?.uid || ''" @deleted="handleMarketplaceOrderDeleted" />
 </div>
