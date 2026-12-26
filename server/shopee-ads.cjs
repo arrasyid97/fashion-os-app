@@ -26,7 +26,8 @@ const shift=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString()
 const amount=(v,label,min=0,max=100000000000)=>{if(v===null||v===''||v===undefined||typeof v==='boolean'||!Number.isSafeInteger(Number(v))||Number(v)<min||Number(v)>max)fail(label+' tidak valid.');return Number(v);};
 const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined?null:amount(v,label,min,max);
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
-const initial={base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
+const bepPolicy=require('./roas-bep.cjs');
+const initial={bepRoas:null,base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
     const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
     s.mode=input.mode==='max'?'max':'target';
@@ -35,6 +36,8 @@ function settings(input={}) {
     if(s.growthLimit%10)fail('Pilih batas kenaikan 10 sampai 50% dengan kelipatan 10.');
     s.stage='auto';
     s.launchDays=amount(input.launchDays??7,'Hari tes produk baru',3,30);
+    s.bepRoas=bepPolicy.readBep(input.bepRoas);
+    if(Number.isNaN(s.bepRoas))fail('ROAS impas harus 0,01 sampai 1000 dengan maksimal dua angka desimal.');
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
     if(s.roas!==null&&(!Number.isFinite(s.roas)||s.roas<=0||s.roas>1000))fail('Target ROAS tidak valid.');
     if(s.cap<s.base||s.base<1||s.lossLimit<1||s.maxTest<1||s.manualCap!==null&&s.manualCap<s.base)fail('Periksa batas harian, budget awal dan batas tes.');
@@ -99,6 +102,9 @@ function selectGrowth(result,stock){
         reason:'Penjualan dan laba terjaga. Uji satu kenaikan selama tujuh hari penuh. Pertahankan target dan setelan lain. Evaluasi ulang sebelum menaikkan lagi.'};
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
+    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform);
+}
+function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
     const window=end=>Array.from({length:7},(_,i)=>map.get(shift(end,i-6))||{});
     const sum=(w,k)=>w.reduce((n,r)=>n+(Number(r[k])||0),0);
@@ -110,7 +116,7 @@ function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
         const omzet=w.every(r=>Number.isFinite(r.omzet)&&!r.missingPriceQty)?sum(w,'omzet'):null;
         const actualComplete=records&&w.every(r=>r.final===true&&Number.isFinite(r.profit));
         const profit=actualComplete?sum(w,'profit'):null;
-        return {complete,actualComplete,days:w.filter(r=>r.logged).length,qty,orders,cpo:orders?spend/orders:null,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
+        return {duplicate:w.some(r=>r.duplicate),proxyQty:w.some(r=>r.proxyQty),complete,actualComplete,days:w.filter(r=>r.logged).length,qty,orders,cpo:orders?spend/orders:null,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
     };
     const end=asOf===today?shift(asOf,-1):asOf;
     const w=window(end),prev=window(shift(end,-7)),a=summarize(w),b=summarize(prev);

@@ -114,7 +114,7 @@
                         <summary aria-label="Informasi perhitungan laba" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 bg-white text-xs font-bold text-slate-500 hover:border-indigo-400 hover:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-300">?</summary>
                         <div class="absolute left-0 top-8 z-30 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs font-normal leading-5 text-slate-600 shadow-xl">Laba periode dihitung dari total pencairan tersimpan dikurangi HPP pesanan yang berhasil cair dan biaya operasional pada periode tersebut. Bagian pemodal dihitung dari laba positif sesuai persentase kesepakatan; bagian pengelola adalah sisa dari 100%.</div>
                     </details></div>
-<p class="text-sm text-slate-600">Laba setelah alokasi iklan dan bagian masing-masing muncul setelah data periode ini lolos validasi.</p>
+<p class="text-sm text-slate-600">Pilih periode untuk melihat laba atau rugi. Validasi menentukan jumlah yang bisa dibagikan.</p>
                 </div>
 <section class="mt-4 rounded-2xl border border-slate-200 bg-white p-4">
  <div class="flex flex-wrap items-center justify-between gap-2">
@@ -152,6 +152,16 @@
   <p v-for="msg in weekView.issues" :key="msg" class="text-rose-700">{{msg}}</p>
  </div>
  <p v-else class="mt-3 text-sm">Periode lama · {{periodStart}} – {{periodEnd}}</p>
+</section>
+<section v-if="periodStart && periodEnd && periodStart<=periodEnd" class="mt-4 rounded-xl p-4" :class="periodResult?.value<0?'bg-rose-50 text-rose-900':periodResult?.value>0?'bg-emerald-50 text-emerald-900':'bg-slate-50 text-slate-800'" aria-live="polite">
+ <p class="text-xs">{{shortDay(periodStart)}} – {{shortDay(periodEnd)}} · Semua toko</p>
+ <template v-if="periodResult">
+  <h3 class="mt-1 font-semibold">{{periodResult.value<0?'Rugi':periodResult.value>0?'Laba bersih':'Impas'}} {{periodResult.final?'periode ini':'sementara'}}</h3>
+  <strong class="block text-2xl">{{currency(Math.abs(periodResult.value))}}</strong>
+  <p v-if="!periodResult.final" class="mt-1 text-sm">Dana cair {{currency(profitSummary.payout)}} − HPP {{currency(profitSummary.hpp)}} − biaya termasuk iklan {{currency(periodResult.costs)}}</p>
+  <p class="mt-1 text-xs">{{periodResult.final?'Sebelum koreksi dan cadangan.':'Hanya pesanan cair. Angka dapat berubah setelah validasi alokasi biaya iklan.'}}</p>
+ </template>
+ <p v-else class="font-semibold">{{loading?'Menghitung laba…':'Laba belum tersedia. Data pencairan, HPP atau biaya belum lengkap.'}}</p>
 </section>
                 <div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <label class="block"><span class="mb-1 block text-xs font-medium">Pemodal</span><select v-model="reportPartnerId" class="w-full rounded-lg border border-slate-300 p-2 text-sm"><option value="">Pilih pemodal</option><option v-for="partner in partners" :key="partner.id" :value="partner.id">{{ partner.name }}</option></select></label>
@@ -530,6 +540,16 @@ const creditCosts=computed(()=>{
  if(!useDaily.value)return null;
  if(frozenAlloc.value)return frozenAlloc.value.credit||null;
  return creditCore.allocateCredit(financeRecords.value,dailyAds.value,periodStart.value,periodEnd.value,records.value);
+});
+const periodResult=computed(()=>{
+ if(loading.value||loadError.value)return null;
+ const v=verification.value;
+ const checked=v?.ok&&v.start===periodStart.value&&v.end===periodEnd.value&&!v.differences.length;
+ const saved=frozenAlloc.value?.periodProfit??(checked?v.allocation?.snapshot?.periodProfit:null);
+ if(Number.isSafeInteger(saved))return {value:saved,final:true};
+ const p=profitSummary.value,c=creditCosts.value;
+ if(!weekView.value||weekView.value.rows.some(t=>!(Number(t.totalHpp)>0)&&!(t.items?.length&&t.items.every(i=>Number(i.hpp)>0&&Number(i.qty??i.jumlah)>0)))||p.missingSummary||c?.invalid||![p.payout,p.hpp,p.expenses,p.profit,c?.total].every(Number.isSafeInteger))return null;
+ return {value:p.profit-c.total,costs:p.expenses+c.total,final:false};
 });
 const isSpend=e=>e.source==='ads_daily_expense'||e.adKind==='pemakaian';
 const spendValue=e=>Number(e.adKind==='pemakaian'?e.adSpend:e.jumlah??e.amount??e.nominal);

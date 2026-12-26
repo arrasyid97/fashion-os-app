@@ -75,6 +75,12 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <label v-else>Anggaran harian GMV Max<button type="button" class="help-btn" aria-label="Bantuan anggaran GMV Max" @click.stop.prevent="openHelp('cap')">?</button><input v-model.number="form.settings.cap" class="field" type="number" min="1" required></label>
             <label v-if="platform==='tiktok'">Mode GMV Max<button type="button" class="help-btn" aria-label="Bantuan Mode GMV Max" @click.stop.prevent="openHelp('mode')">?</button><select v-model="form.settings.mode" class="field"><option value="target">Target ROI</option><option value="max">Max Delivery</option></select></label>
             <label v-if="platform==='shopee'?form.settings.rapidBoost!=='na':form.settings.mode!=='max'">{{platform==='shopee'?'Target ROAS':'Target ROI'}}<button type="button" class="help-btn" aria-label="Bantuan Target ROAS / ROI" @click.stop.prevent="openHelp('target')">?</button><input v-model.number="form.settings.roas" class="field" type="number" min="0.01" step="0.01"></label>
+            <label>ROAS impas (BEP)
+              <input v-model="form.settings.bepRoas" type="text" inputmode="decimal" class="field" placeholder="Contoh 4,50" maxlength="10">
+              <small class="block text-xs text-slate-600">Isi batas impas model ini. Gunakan angka tanpa tanda ×.</small>
+              <small v-if="Number.isNaN(bepInput)" class="text-xs text-red-700">Masukkan 0,01–1000, maksimal dua angka desimal.</small>
+              <small v-else-if="bepInput && activeTarget && activeTarget<=bepInput" class="text-xs text-amber-800">Target belum di atas batas impas.</small>
+            </label>
             <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)<button type="button" class="help-btn" aria-label="Bantuan Fase produk otomatis" @click.stop.prevent="openHelp('phase')">?</button></p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
             <label>Target sisa / pcs<button type="button" class="help-btn" aria-label="Bantuan Target sisa / pcs" @click.stop.prevent="openHelp('profitTarget')">?</button><input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
@@ -95,11 +101,29 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <section class="panel ad-summary">
 <div class="ad-title"><h3 class="font-bold text-lg">Evaluasi iklan<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3><span class="phase">{{data.analysis.phase}}</span></div>
 <p v-if="!day.logged||form.spend!==day.spend||form.condition!==day.condition||(platform==='shopee'&&form.settings.rapidBoost!==(day.settings?.rapidBoost||'unknown'))" class="text-xs text-slate-500">Evaluasi memakai data yang sudah disimpan.</p>
+<section v-if="bepInput>0" class="my-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+ <strong>ROAS impas {{multiple(bepInput)}}</strong>
+ <p v-if="!day.logged||growthDirty" class="text-xs text-amber-800">Simpan biaya harian untuk memperbarui evaluasi. Saran di bawah memakai data tersimpan.</p>
+ <p v-if="dailyBep?.actual!=null">Tanggal dipilih · {{multiple(dailyBep.actual)}} · {{dailyBep.label}}</p>
+ <p v-if="!advice.breakEven" class="text-xs">Simpan ROAS impas untuk membandingkan tujuh hari penuh.</p>
+ <template v-else>
+  <p class="font-semibold" :class="advice.breakEven.state==='below'?'text-rose-700':advice.breakEven.actual>advice.breakEven.bep?'text-emerald-700':'text-slate-700'">7 hari · {{advice.breakEven.label}}</p>
+  <div class="grid grid-cols-3 gap-1 text-xs">
+   <span>Aktual<strong class="block text-sm">{{multiple(advice.breakEven.actual)}}</strong></span>
+   <span>Impas<strong class="block text-sm">{{multiple(advice.breakEven.bep)}}</strong></span>
+   <span>Target<strong class="block text-sm">{{multiple(advice.breakEven.target)}}</strong></span>
+  </div>
+  <p v-if="advice.breakEven.shortfall>0">Omzet kurang {{rp(advice.breakEven.shortfall)}} untuk impas pada biaya iklan yang sama.</p>
+  <p v-if="advice.breakEven.target && advice.breakEven.target<=advice.breakEven.bep" class="text-xs text-amber-800">Target tersimpan belum di atas impas.</p>
+ </template>
+ <p class="text-xs text-slate-600">Omzet mencakup pesanan organik. Laba bersih mengikuti dana cair dan biaya aktual.</p>
+</section>
+<p v-else class="text-xs text-slate-600">Isi ROAS impas di Anggaran dan target untuk mengevaluasi batas laba.</p>
 <div class="ad-tip">
 <div class="tip-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M14 6h7v7"/></svg> Saran untuk {{model}}</div>
-<h4>{{advice.action}}</h4><p>{{advice.reason}}</p></div>
+<h4 v-if="growthDirty">Simpan perubahan untuk melihat saran terbaru</h4><template v-else><h4>{{advice.action}}</h4><p>{{advice.reason}}</p><p v-if="advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
 <div v-if="review" class="week-label"><b>Evaluasi 7 hari</b><span>{{adPeriod(review.start,review.end)}}</span></div>
-        <dl class="ad-kpis"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.roas??'Belum diisi'}}</dd></div><div><dt>ROAS aktual</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
+        <dl class="ad-kpis"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.current.roas??'Belum diisi'}}</dd></div><div><dt>ROAS aktual</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
 <p v-if="data.analysis.alert" role="status" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{{data.analysis.alert}}</p>
 <details class="ad-more"><summary>Dasar rekomendasi dan cara hitung</summary>
 <p v-if="data.analysis.phaseReason">{{data.analysis.phaseReason}}</p>
@@ -238,7 +262,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
         <td data-title="Tanggal"><button class="text-indigo-700 underline" @click="date=r.date">{{r.date.split('-').reverse().join('/')}}</button><small v-if="platform==='shopee'&&r.logged">Akselerasi {{boostLabel(r.settings?.rapidBoost)}}</small></td>
         <td data-title="Penjualan">{{count(r.orderCount)}} pesanan<small>{{count(r.qty)}} pcs</small></td>
-        <td data-title="Omzet">{{rp(r.omzet)}}<small>ROAS {{actualRoas(r)}}</small></td>
+        <td data-title="Omzet">{{rp(r.omzet)}}<small>ROAS {{actualRoas(r)}}</small><small v-if="r.settings?.bepRoas">Impas {{multiple(r.settings.bepRoas)}}</small></td>
         <td data-title="Iklan">{{r.logged?rp(r.spend):'Belum diisi'}}</td>
         <td data-title="Biaya iklan">{{rp(r.cpo)}} / pesanan<small>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}} / pcs</small></td>
         <td data-title="Interaksi">{{count(r.views)}} tayangan<small>{{count(r.clicks)}} klik · {{count(r.cart)}} keranjang</small></td>
@@ -267,6 +291,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 import {ref,computed,watch,onMounted,nextTick} from 'vue';
 import {auth} from '../firebase.js';
 import {loadMonitorV4, markSharedDirty} from '../shared-read-v4.js';
+import bepPolicy from '../../server/roas-bep.cjs';
 import analytics from '../../server/ads-analytics.cjs';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'},settingsData:{type:Object,default:()=>({})}});
 const emit=defineEmits(['expense-updated']);
@@ -307,11 +332,15 @@ const stockCheck=ref('');
 const growthDirty=computed(()=>{
  const saved=data.value?.analysis.current;
  if(!saved)return false;
- const fields=['lossLimit','cap','roas','target','mode','rapidBoost','base'];
+ const fields=['lossLimit','cap','bepRoas','roas','target','mode','rapidBoost','base'];
  return form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
  fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
 });
 const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
+const bepInput=computed(()=>bepPolicy.readBep(form.value.settings.bepRoas));
+const activeTarget=computed(()=>(props.platform==='shopee'?form.value.settings.rapidBoost==='na':form.value.settings.mode==='max')?null:form.value.settings.roas);
+const dailyBep=computed(()=>bepPolicy.compare(day.value,bepInput.value,activeTarget.value));
+const multiple=n=>Number.isFinite(n)?n.toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:4})+'×':'—';
 const review=computed(()=>data.value?.analysis.evaluation);
 const usageWeek=computed(()=>data.value?.analysis.utilization?.[0]);
 const usagePercent=v=>Number.isFinite(v)?(v*100).toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
@@ -506,6 +535,8 @@ function showInvalid(event){
 }
 async function save(){
  if(busy.value||!props.subscriptionActive)return;
+ const savedBep=bepInput.value;
+ if(Number.isNaN(savedBep)){error.value='Periksa ROAS impas di Anggaran dan target.';return;}
  const {base,cap}=form.value.settings;
  if(props.platform==='shopee'&&(!Number.isSafeInteger(base)||base<1||!Number.isSafeInteger(cap)||(hasExtraBudget.value?cap<=base:cap!==base))){
   error.value='Periksa anggaran harian dan batas total di Anggaran dan target.';return;
@@ -514,11 +545,11 @@ async function save(){
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
  busy.value=true;error.value='';message.value='';
  try{
-  const result=await api('save',{...form.value,settings:{...form.value.settings,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap==null?null:Math.max(form.value.settings.manualCap,form.value.settings.base)}});
+  const result=await api('save',{...form.value,settings:{...form.value.settings,bepRoas:savedBep,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap==null?null:Math.max(form.value.settings.manualCap,form.value.settings.base)}});
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
-  if(error.value||!day.value.logged||day.value.spend!==spend|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
+  if(error.value||!day.value.logged||day.value.spend!==spend||(day.value.settings?.bepRoas??null)!==savedBep|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
    error.value='Server menerima catatan. Muat ulang untuk memeriksa nominal sebelum membukukan biaya.';return;
   }
   message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';
@@ -549,7 +580,7 @@ async function exportAds(){
    const byDate=new Map(logs.map(l=>[l.date,l]));
    for(const l of logs){
     const s=l.settings||{};
-    raw.push([...id,l.date,l.spend,l.views,l.clicks,l.cart,l.condition,s.base,s.cap,s.mode,s.roas,s.rapidBoost,s.target,s.margin,s.lossLimit,s.minTest,s.maxTest,String(channelId)]);
+    raw.push([...id,l.date,l.spend,l.views,l.clicks,l.cart,l.condition,s.base,s.cap,s.mode,s.roas,s.bepRoas??null,s.rapidBoost,s.target,s.margin,s.lossLimit,s.minTest,s.maxTest,String(channelId)]);
    }
    const first=logs[0].date,last=logs[logs.length-1].date;
    if(!ctx.channel||!ctx.models.includes(model)||byDate.size!==logs.length){
@@ -575,7 +606,7 @@ async function exportAds(){
    for(const r of rows){
     const s=r.settings,cost=r.logged?r.spend:null;
     const status=[!r.logged&&'Belum diisi',r.date===today&&'Hari berjalan',r.pendingQty&&'Belum cair',r.missingPayout&&'Dana belum lengkap',r.missingPriceQty&&'Harga belum lengkap',r.missingCost&&'HPP belum lengkap',r.duplicate&&'Duplikat',r.unresolved&&'Perlu diperiksa',r.shipDateQty&&'Pakai tanggal kirim'].filter(Boolean).join(' • ');
-    dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(cost,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(cost,s.cap),s.mode,s.roas,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount]);
+    dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(cost,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(cost,s.cap),s.mode,s.roas,s.bepRoas??null,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount]);
    }
   }
   const book=X.utils.book_new(),keys=['Platform','Toko','Model'];
@@ -587,8 +618,8 @@ async function exportAds(){
    X.utils.book_append_sheet(book,ws,name);
   }
   sheet('Ringkasan',[...keys,'Mulai','Catatan terakhir','Hari diisi','Cakupan s.d. '+today,'Biaya iklan','Tayangan','Klik','CPC','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pcs','Pcs belum cair','Pcs cair'],summaryRows);
-  sheet('Harian',[...keys,'Tanggal','Status','Biaya iklan','Tayangan','Klik','CPC','CTR (%)','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pesanan','Iklan per pcs','Pcs belum cair','Pcs cair','HPP','Estimasi laba','Laba aktual','Kondisi','Anggaran awal','Batas harian','Serapan (%)','Mode','Target ROAS atau ROI','Akselerasi','Iklan dibukukan','Dana teralokasi','Pesanan teralokasi'],dailyRows);
-  sheet('Data asli',[...keys,'Tanggal','Biaya iklan','Tayangan','Klik','Keranjang','Kondisi','Anggaran awal','Batas harian','Mode','Target ROAS atau ROI','Kode akselerasi','Target laba per pcs','Margin','Batas rugi','Tes minimum','Tes maksimum','ID toko'],raw);
+  sheet('Harian',[...keys,'Tanggal','Status','Biaya iklan','Tayangan','Klik','CPC','CTR (%)','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pesanan','Iklan per pcs','Pcs belum cair','Pcs cair','HPP','Estimasi laba','Laba aktual','Kondisi','Anggaran awal','Batas harian','Serapan (%)','Mode','Target ROAS atau ROI','ROAS impas','Akselerasi','Iklan dibukukan','Dana teralokasi','Pesanan teralokasi'],dailyRows);
+  sheet('Data asli',[...keys,'Tanggal','Biaya iklan','Tayangan','Klik','Keranjang','Kondisi','Anggaran awal','Batas harian','Mode','Target ROAS atau ROI','ROAS impas','Kode akselerasi','Target laba per pcs','Margin','Batas rugi','Tes minimum','Tes maksimum','ID toko'],raw);
   sheet('Panduan',['Keterangan','Cara membaca laporan Fashion OS'],[
    ['Tanggal laporan',today],['Ringkasan','Hanya hari yang diisi, termasuk hari ini jika dicatat.'],
    ['Harian','Sejak catatan pertama tiap model di toko sampai hari ini.'],
