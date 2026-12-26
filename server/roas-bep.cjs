@@ -30,7 +30,7 @@ function evaluate(result,platform){
  const out={...result,breakEven:metric};
  const unsafe=metric.target!==null&&metric.target<=metric.bep;
  const weak=['below','even','between','waiting'].includes(metric.state);
- const lowering=Number.isFinite(result.roas)&&result.roas<metric.bep&&result.roas!==base.roas;
+ const lowering=Number.isFinite(result.roas)&&result.roas<=metric.bep&&result.roas!==base.roas;
  const prevent=weak||unsafe||lowering;
  if(!prevent)return out;
  const rising=result.growth||result.choice||result.cap>base.cap||result.base>base.base;
@@ -60,3 +60,46 @@ function evaluate(result,platform){
  return out;
 }
 module.exports={readBep,compare,evaluate};
+
+// Compare equal, completed windows against today's chosen business threshold.
+function outlook(days,threshold,target,ready7,ready14){
+ const bep=readBep(threshold);
+ if(!Number.isFinite(bep))return null;
+ const measure=(start,n)=>{
+  const rows=days.slice(start,start+n),valid=rows.filter(Boolean);
+  const spend=valid.reduce((v,r)=>v+r.spend,0);
+  const omzet=valid.reduce((v,r)=>v+r.omzet,0);
+  return {...compare({spend,omzet,logged:valid.length===n},bep,target),valid:valid.length,n};
+ };
+ const week=measure(0,7),prior=measure(7,7),fortnight=measure(0,14),month=measure(0,30),older=measure(30,30);
+ const change=(a,b)=>a.actual!==null&&b.actual>0?100*(a.actual/b.actual-1):null;
+ const trend=change(week,prior),longTrend=change(month,older);
+ const weak=r=>['below','even'].includes(r.state);
+ let next;
+ if(week.valid===7&&week.actual===null)next='Belum ada biaya iklan selama tujuh hari. Periksa apakah iklan aktif dan anggaran terserap.';
+ else if(!ready7||week.actual===null)next='Lengkapi tujuh hari penuh dengan setelan tetap. Cek biaya, omzet dan kondisi iklan yang belum tercatat.';
+ else if(weak(week)&&weak(prior))next='Dua pekan belum melewati impas. Periksa batas rugi hari ini. Bandingkan biaya per pesanan dan konversi sebelum melanjutkan uji.';
+ else if(weak(week))next='Cek biaya per pesanan dan konversi hari ini. Pantau setiap hari sampai ROAS kembali di atas impas.';
+ else if(!ready14||prior.actual===null)next='Kumpulkan dua pekan yang bisa dibandingkan sebelum menguji kenaikan anggaran.';
+ else if(weak(prior)||weak(month))next='Pemulihan perlu dikonfirmasi. Tunggu sampai kedua pekan dan tren 30 hari yang lengkap melewati impas.';
+ else if(week.target!==null&&week.target<=bep)next='Tinjau target sebelum menguji anggaran. Target saat ini belum memberi ruang di atas impas.';
+ else if(trend<0)next='ROAS melemah. Bandingkan biaya per klik dan pesanan per klik antarminggu untuk mencari penyebabnya.';
+ else if(week.state==='between')next='Uji satu perubahan pada materi atau penawaran selama tujuh hari. Pantau selisih terhadap target.';
+ else if(longTrend<0)next='Hasil mingguan membaik atau stabil, tetapi ROAS 30 hari turun. Periksa laba cair per pcs sebelum memperbesar uji.';
+ else next='Pantau laba cair per pcs dan stok. Setelah satu perubahan, ukur tujuh hari penuh dan bandingkan dengan pekan sebelumnya.';
+ return {week,prior,fortnight,month,older,trend,longTrend,next,ready14};
+}
+function growthBlock(plan,percent,omzet,cap){
+ if(!plan)return null;
+ const {week,prior,month,trend,longTrend,ready14}=plan;
+ if(!ready14||prior.actual===null||week.actual===null)return 'Dua pekan belum lengkap';
+ if(prior.actual<=week.bep||week.actual<=week.bep)return 'Kedua pekan harus melewati impas';
+ if(month.actual!==null&&month.actual<=week.bep)return 'ROAS 30 hari belum melewati impas';
+ const simulated=compare({omzet,spend:7*cap},week.bep,week.target);
+ if(!['above','target'].includes(simulated.state))return 'ROAS saat anggaran habis belum melewati impas atau belum mencapai target';
+ if(percent>=20&&(trend<0||prior.state==='between'||longTrend<0))return 'Tren melemah atau pekan sebelumnya belum mencapai target';
+ if(percent>=30&&(month.actual===null||month.state==='between'))return 'Perlu 30 hari lengkap di atas impas dan memenuhi target jika ada';
+ return null;
+}
+module.exports.outlook=outlook;
+module.exports.growthBlock=growthBlock;

@@ -113,6 +113,17 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
    <span>Impas<strong class="block text-sm">{{multiple(advice.breakEven.bep)}}</strong></span>
    <span>Target<strong class="block text-sm">{{multiple(advice.breakEven.target)}}</strong></span>
   </div>
+  <div v-if="advice.outlook && !growthDirty" class="mt-3 border-t border-slate-200 pt-3 space-y-2">
+   <p class="font-semibold">Perkembangan ROAS</p>
+   <div v-for="[label,r] in [['Pekan sebelumnya',advice.outlook.prior],['14 hari',advice.outlook.fortnight],['30 hari',advice.outlook.month]]" :key="label" class="flex justify-between gap-3 text-xs">
+    <span>{{label}}</span><span class="text-right" :class="r.state==='below'?'text-rose-700':''">{{r.actual===null?(r.valid===r.n?'Tanpa biaya':r.valid+' dari '+r.n+' hari valid'):multiple(r.actual)+' · '+r.label}}</span>
+   </div>
+   <p v-if="advice.outlook.trend!=null" class="text-xs">ROAS 7 hari dibanding pekan sebelumnya {{signedTrend(advice.outlook.trend)}}</p>
+   <p v-if="advice.outlook.longTrend!=null" class="text-xs">ROAS 30 hari dibanding 30 hari sebelumnya {{signedTrend(advice.outlook.longTrend)}}</p>
+   <p class="text-xs text-slate-500">Semua periode memakai BEP saat ini. ROAS dihitung dari total omzet dibagi total biaya iklan.</p>
+   <p class="font-semibold">Yang perlu dipantau</p><p>{{advice.outlook.next}}</p>
+   <p class="text-xs">Evaluasi mingguan berikutnya setelah {{adPeriod(advice.outlook.reviewDate,advice.outlook.reviewDate)}}. Cek batas rugi setiap hari.</p>
+  </div>
   <p v-if="advice.breakEven.shortfall>0">Omzet kurang {{rp(advice.breakEven.shortfall)}} untuk impas pada biaya iklan yang sama.</p>
   <p v-if="advice.breakEven.target && advice.breakEven.target<=advice.breakEven.bep" class="text-xs text-amber-800">Target tersimpan belum di atas impas.</p>
  </template>
@@ -149,11 +160,12 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
 <p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
 <p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan laba {{rp(advice.choice.projectedProfit)}}.</p>
+<p v-if="advice.outlook">ROAS jika batas habis dan omzet tetap {{multiple(advice.choice.fullRoas)}}</p>
 <p>Jika batas habis, laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
 <p class="text-xs text-slate-600">Kedua simulasi memakai penjualan, pencairan dan HPP pekan terakhir. Hasil aktual bisa berbeda.</p>
 </div></template>
 <details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
-<p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs</p>
+<p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs<span v-if="advice.outlook"> · ROAS {{multiple(o.fullRoas)}} jika anggaran habis dan omzet tetap</span></p>
 <p v-for="o in advice.growth.blocks" :key="o.percent" class="mt-1">+{{o.percent}}% · {{o.block}}</p>
 <p class="mt-2 text-xs">Stok diperkirakan dari pcs pekan terakhir ditambah persentase kenaikan. Stok simulasi tidak mengubah inventaris.</p>
 </details>
@@ -340,6 +352,7 @@ const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,
 const bepInput=computed(()=>bepPolicy.readBep(form.value.settings.bepRoas));
 const activeTarget=computed(()=>(props.platform==='shopee'?form.value.settings.rapidBoost==='na':form.value.settings.mode==='max')?null:form.value.settings.roas);
 const dailyBep=computed(()=>bepPolicy.compare(day.value,bepInput.value,activeTarget.value));
+const signedTrend=n=>n.toLocaleString('id-ID',{maximumFractionDigits:1,signDisplay:'exceptZero'})+'%';
 const multiple=n=>Number.isFinite(n)?n.toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:4})+'×':'—';
 const review=computed(()=>data.value?.analysis.evaluation);
 const usageWeek=computed(()=>data.value?.analysis.utilization?.[0]);

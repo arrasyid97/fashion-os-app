@@ -175,6 +175,11 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         }).filter(Boolean),
         boost,priorBoost
     };
+    const outlook=base.bepRoas?bepPolicy.outlook(Array.from({length:60},(_,i)=>{
+        const row=map.get(shift(end,-i));
+        return row&&validDay(row)?row:null;
+    }),base.bepRoas,hasTarget?base.roas:null,ready7,ready14):null;
+    if(outlook)outlook.reviewDate=shift(end,7);
     const alert=last.logged&&last.spend>last.cap?'Pemakaian melebihi batas tercatat. Periksa anggaran di marketplace.':
         last.condition==='Saldo habis'?'Saldo habis. Periksa saldo toko.':
         last.condition==='Tambahan tidak jalan'?'Periksa tambahan anggaran Shopee.':'';
@@ -206,7 +211,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const trialSpend=Math.min(u.limit,Math.round(u.paid*1.1));
     const trial=u.n===7&&!u.over&&u.paid>0&&trialSpend>u.paid&&a.actualComplete&&a.complete&&consistent&&a.qty>0?
         {paid:trialSpend,profit:a.profit-(trialSpend-u.paid),per:(a.profit-(trialSpend-u.paid))/a.qty}:null;
-    const finish=()=>({utilization,usageNote,trial,evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
+    const finish=()=>({outlook,utilization,usageNote,trial,evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
     if(launch){phase='Produk baru / pengujian';phaseReason='Riwayat masih pendek atau penjualan awal sedikit. Batas tes tetap berlaku setelah hari tes berakhir.';}
     else if(compare&&a.qty>b.qty*1.05&&a.cpa!==null&&(b.cpa===null||a.cpa<=b.cpa*1.15)){phase='Pertumbuhan';phaseReason='Penjualan meningkat; biaya per pcs masih terkendali.';}
     else if(compare&&(a.qty<b.qty*.85||a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.25&&a.qty<=b.qty*1.1)){phase='Penurunan';phaseReason='Performa melemah dalam dua periode pembanding, bukan karena satu hari buruk.';}
@@ -327,9 +332,9 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
                 percent>=30&&(a.serapan<.9||b.serapan<.9)?'Serapan perlu 90% di kedua pekan':
                 percent>=30&&a.cpa>b.cpa?'Biaya per pcs naik':
                 percent===50&&Math.min(a.per,b.per)<required?'Laba kedua pekan perlu minimal Rp20.000/pcs dan memenuhi target':
-                proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':null;
+                proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':bepPolicy.growthBlock(outlook,percent,a.omzet,proposed);
             if(block)blocks.push({percent,block});
-            else options.push({percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty,projectedSpend,projectedProfit:a.profit+a.spend-projectedSpend});
+            else options.push({fullRoas:a.omzet/(7*proposed),percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty,projectedSpend,projectedProfit:a.profit+a.spend-projectedSpend});
         }
         const result=finish();
         result.growth={options,blocks,growthPct,limit,floor};
