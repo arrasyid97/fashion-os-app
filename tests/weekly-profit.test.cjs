@@ -157,3 +157,26 @@ test('legacy exception does not change TikTok, direct costs, or explicit VAT',()
  const x=allocateCredit([{...old,kategori:'Iklan TikTok'},{...old,adKind:'biaya'},reserve('shopee',200000,23000,1000)],[log(2,200000)],d(1),d(7));
  assert.equal(x.legacy.length,0);assert.deepEqual([x.tax,x.admin,x.other],[23000,1000,0]);
 });
+test('confirm a historical payment only when eligible; use remaining credit next week once',()=>{
+ const finance=[oldTransfer(113000)];
+ const receipt={kind:'receipt',id:'lama',date:d(1),platform:'shopee',paid:113000,size:100000};
+ const logs=[log(1,22000),log(8,78000)];
+ assert.equal(allocateCredit(finance,logs,d(1),d(7)).missing,22000);
+ const first=allocateCredit(finance,logs,d(1),d(7),[],[receipt]);
+ assert.deepEqual([first.tax,first.admin,first.other,first.missing],[2420,220,220,0]);
+ const saved={periodEnd:d(7),allocationV2:{credit:{sources:first.sources}}};
+ const rest=allocateCredit(finance,[...logs,log(9,100)],d(8),d(14),[saved,saved]);
+ assert.deepEqual([rest.admin,rest.other,rest.missing],[780,780,100]);
+ assert.equal(allocateCredit([{...finance[0],tanggal:d(2)}],logs,d(1),d(7),[],[receipt]).missing,22000);
+ assert.equal(allocateCredit(finance,logs,d(1),d(7),[],[{...receipt,size:113000}]).missing,22000);
+});
+test('opening credit only covers its remaining value, carries and is saved in server snapshot',()=>{
+ const source={kind:'opening',date:d(1),platform:'shopee',size:100000,left:22000,fee:1000};
+ const x=allocateCredit([],[log(1,22000),log(2,100)],d(1),d(7),[],[source]);
+ assert.deepEqual([x.tax,x.admin,x.missing],[2420,220,100]);
+ const result=assess({...data,finance:[],allocationOptions:{...data.allocationOptions,creditSources:[source]}});
+ check(result);assert.equal(result.calculation.netProfit,2480);
+ assert.deepEqual(result.allocation.snapshot.credit.sources,[source]);
+ const invalid=assess({...data,finance:[],allocationOptions:{...data.allocationOptions,creditSources:[{...source,left:120000}]}});
+ assert.equal(invalid.ok,false);
+});
