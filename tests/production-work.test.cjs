@@ -111,3 +111,32 @@ test('Stok opname dari halaman Stok Kain tetap dapat memperbarui saldo sendiri',
  assert.equal(rows.get('fabric_stock/roll').sisaYard,13);
  assert.deepEqual(rows.get(root+'/lots/old'),before);
 });
+
+test('60 yard dibagi M dan L, termasuk koreksi dan batas roll',async()=>{
+ const {run,rows,cuts}=productionFixture();
+ const model=rows.get('settings/u').modelProduk;
+ model[1]={...model[0],id:'m1',ukuran:'L'};
+ const m={...cuts[0],basis:90,roll:1,unit:'yard',capacity:60,perCm:210,qty:10};
+ const l={...m,modelId:'m1',perCm:220,qty:15};
+ const input={action:'manualCut',unit:'cm',rows:[m,l],workDate:from,operationId:'split'};
+ await assert.rejects(run({...input,rows:[m,{...l,perCm:220.01}]}),/melebihi/);
+ const {lotIds}=await run(input);
+ const lot=rows.get(root+'/lots/'+lotIds[0]);
+ assert.equal(lot.measurement.totalCm,2100);
+ assert.equal(lot.cost,513333);
+ const report=await run({action:'report',from,to});
+ assert.equal(report.cuts.reduce((n,c)=>n+(c.measure?.totalCm||0),0),5400);
+ assert.equal(report.cuts.reduce((n,c)=>n+(c.measure?.cost||0),0),1320000);
+ const edit={action:'correctCut',lotId:lotIds[0],expectedVersion:0,expectedQty:10,expectedYard:lot.yard,qty:10,perCm:211,reason:'Ukur ulang',operationId:'adjust'};
+ await assert.rejects(run(edit),/melebihi/);
+ await run({...edit,perCm:209.5});
+ assert.equal(rows.get(root+'/lots/'+lotIds[0]).measurement.totalCm,2095);
+ assert.equal(rows.get('fabric_stock/roll').sisaYard,15);
+});
+test('Roll berbeda, tiga alokasi, desimal dan konversi standar',()=>{
+ const {validateRolls}=require('../server/production-length.cjs');
+ const r={fabric:'K',color:'B',basis:91.44,roll:1,unit:'cm',capacity:274.32,perCm:91.44,qty:1,rate:22000};
+ assert.equal(validateRolls([r,r,r,{...r,roll:2},{...r,color:'C'}]).reduce((n,m)=>n+m.cost,0),110000);
+ assert.throws(()=>validateRolls([r,r,r,r]),/melebihi/);
+ for(const perCm of [0,-1,1.111,NaN])assert.throws(()=>validateRolls([{...r,perCm}]));
+});
