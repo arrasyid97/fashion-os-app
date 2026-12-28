@@ -33,7 +33,7 @@ Pilih toko dan tempel daftar pesanan. Fashion OS otomatis melewati nomor yang su
 <div class="grid gap-2 sm:grid-cols-3 text-sm">
 <p class="rounded-lg bg-emerald-50 p-3">Belum dikonfirmasi <b class="block text-lg">{{settlementRows.length}}</b></p>
 <p class="rounded-lg bg-slate-50 p-3">Sudah di riwayat <b class="block text-lg">{{skippedIds.length}}</b></p>
-<p class="rounded-lg bg-indigo-50 p-3">Dana baru <b class="block text-lg">{{amountsReady?formatCurrency(newTotal):'Belum lengkap'}}</b></p>
+<p class="rounded-lg bg-indigo-50 p-3">Dana bersih baru <b class="block text-lg">{{amountsReady?formatCurrency(newTotal):'Belum lengkap'}}</b></p>
 </div>
 <details v-if="skippedIds.length" class="text-sm"><summary class="cursor-pointer">Nomor yang dilewati ({{skippedIds.length}})</summary><p class="break-words">{{skippedIds.join(', ')}}</p></details>
 <details v-if="issues.length" open class="rounded-lg bg-amber-50 p-3 text-sm"><summary>Perlu diperiksa · {{issues.length}} tidak ikut disimpan</summary><p v-for="x in issues" :key="x.orderId">{{x.orderId}} · {{x.error}}</p></details>
@@ -42,9 +42,14 @@ Pilih toko dan tempel daftar pesanan. Fashion OS otomatis melewati nomor yang su
 <label v-if="settlementRows.some(r=>!r.originalDate)" class="block text-sm">Tanggal bersama untuk baris tanpa tanggal (opsional)
 <input type="date" v-model="sharedDay" :max="localDateKey(new Date())" :disabled="settlementBusy" class="rounded border p-2"></label>
 <div v-for="r in settlementRows" :key="r.orderId" class="grid gap-2 border-b py-3 text-sm md:grid-cols-3">
-<div class="break-words"><b>{{r.orderId}}</b><p v-for="(i,j) in r.items" :key="j">{{i.nama}} {{i.warna}} {{i.ukuran}} × {{i.qty}}</p></div>
-<label>Dana dilepas (Rp)<input type="number" min="0" step="1" v-model.number="r.net" :disabled="settlementBusy" class="block w-full rounded border p-2"></label>
+<div class="break-words"><b>{{r.orderId}}</b><p v-if="r.net<0||r.net===0" class="text-amber-800">{{r.net<0?'Potongan marketplace':'Dana nol'}} · {{r.returned?'Retur selesai':'Tidak menandai penjualan sukses'}}</p><p v-for="(i,j) in r.items" :key="j">{{i.nama}} {{i.warna}} {{i.ukuran}} × {{i.qty}}</p></div>
+<label>Dana dilepas (Rp)<input type="number" step="1" v-model.number="r.net" :disabled="settlementBusy" class="block w-full rounded border p-2"></label>
 <label>Tanggal dana dilepas<input type="date" v-model="r.releaseDate" :disabled="settlementBusy" :max="localDateKey(new Date())" class="block w-full rounded border p-2"></label>
+</div>
+<div v-if="settlementRows.some(r=>r.net<0)" class="rounded-lg bg-slate-50 p-3 text-sm">
+ Dana positif <b>{{formatCurrency(settlementRows.reduce((n,r)=>n+Math.max(0,Number(r.net)||0),0))}}</b>
+ · Potongan <b class="text-rose-700">{{formatCurrency(settlementRows.reduce((n,r)=>n+Math.min(0,Number(r.net)||0),0))}}</b>
+ <p>Potongan otomatis masuk Keuangan. Saat barang kembali, cukup catat di Penanganan Pesanan. Stok tidak berubah saat konfirmasi dana.</p>
 </div>
 <p class="text-sm">Total hanya untuk pesanan baru. Cocokkan nominal dan tanggal dengan laporan marketplace sebelum menyimpan.</p>
 <button type="button" :disabled="!canConfirmSettlement" @click="confirmSettlement" class="rounded-lg bg-emerald-700 px-4 py-3 font-semibold text-white disabled:opacity-50">Konfirmasi {{settlementRows.length}} pesanan baru</button>
@@ -69,8 +74,8 @@ Pilih toko dan tempel daftar pesanan. Fashion OS otomatis melewati nomor yang su
                 <h4 class="font-semibold text-slate-800">{{ pendingSearch.trim()?'Semua tanggal':(selectedPendingDay || 'Pilih tanggal') }} · {{ selectedPendingTransactions.length }} pesanan</h4>
                 <div v-if="selectedPendingTransactions.length" class="mt-2 divide-y rounded-lg border border-slate-200">
                     <div v-for="tx in selectedPendingTransactions" :key="tx.id" class="flex flex-wrap items-center justify-between gap-3 p-3">
-                        <div><p class="font-mono text-sm font-semibold">{{ tx.marketplaceOrderId || 'ID tidak tersedia' }}</p><p class="text-xs text-slate-500">{{ pendingDateKey(tx) }} · {{ tx.channel || tx.channelId }} · HPP {{ formatCurrency(transactionHpp(tx)) }}</p><p v-for="(item,index) in tx.items" :key="index" class="mt-1 text-xs text-slate-600">{{item.nama||item.sku}} · {{item.warna}} · {{item.ukuran||item.varian}} · {{item.qty}} pcs</p></div>
-                        <div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-amber-400 px-3 py-1 text-xs font-semibold text-amber-900 disabled:opacity-50" :disabled="!!cancelling||settlementBusy||!subscriptionActive||!tx.marketplaceOrderId" @click="cancelOrder(tx)">{{ cancelling===tx.id?'Memproses…':'Batalkan pesanan' }}</button><button type="button" :disabled="!!cancelling||settlementBusy" @click="markLost(tx.marketplaceOrderId, tx.channelId)" class="rounded border border-red-300 px-3 py-1 text-xs font-semibold text-red-700">Konfirmasi hilang</button></div>
+                        <div><p class="font-mono text-sm font-semibold">{{ tx.marketplaceOrderId || 'ID tidak tersedia' }}</p><p v-if="tx.marketplaceAdjustment" class="text-sm font-semibold text-amber-800">{{formatCurrency(tx.marketplaceAdjustment.net)}} tercatat · Menunggu penyelesaian barang</p><p class="text-xs text-slate-500">{{ pendingDateKey(tx) }} · {{ tx.channel || tx.channelId }} · HPP {{ formatCurrency(transactionHpp(tx)) }}</p><p v-for="(item,index) in tx.items" :key="index" class="mt-1 text-xs text-slate-600">{{item.nama||item.sku}} · {{item.warna}} · {{item.ukuran||item.varian}} · {{item.qty}} pcs</p></div>
+                        <div class="flex flex-wrap gap-2"><button type="button" class="rounded border border-amber-400 px-3 py-1 text-xs font-semibold text-amber-900 disabled:opacity-50" :disabled="!!cancelling||settlementBusy||!subscriptionActive||!tx.marketplaceOrderId" v-if="!tx.marketplaceAdjustment" @click="cancelOrder(tx)">{{ cancelling===tx.id?'Memproses…':'Batalkan pesanan' }}</button><button type="button" :disabled="!!cancelling||settlementBusy" @click="markLost(tx.marketplaceOrderId, tx.channelId)" class="rounded border border-red-300 px-3 py-1 text-xs font-semibold text-red-700">Konfirmasi hilang</button></div>
                     </div>
                 </div>
                 <p v-else class="mt-2 text-sm text-slate-500">{{pendingSearch.trim()?'Nomor tidak ditemukan di daftar tertunda.':'Tidak ada pesanan tertunda pada tanggal ini.'}}</p>
@@ -132,9 +137,9 @@ const selectedMarketplaceId=ref('');
 const dateOrder=ref('auto');
 const sharedDay=ref(''),skippedIds=ref([]),issues=ref([]),checkedOrders=ref(false);
 const payoutText=ref(''),settlementData=ref(null),settlementRows=ref([]),settlementBusy=ref(false),settlementError=ref(''),settlementMessage=ref('');
-const amountsReady=computed(()=>settlementRows.value.every(r=>Number.isSafeInteger(r.net)&&r.net>=0));
+const amountsReady=computed(()=>settlementRows.value.every(r=>Number.isSafeInteger(r.net)));
 const newTotal=computed(()=>settlementRows.value.reduce((n,r)=>n+(Number(r.net)||0),0));
-const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&amountsReady.value&&Number.isSafeInteger(newTotal.value)&&newTotal.value>0&&settlementRows.value.every(r=>r.releaseDate&&r.releaseDate<=localDateKey(new Date())));
+const canConfirmSettlement=computed(()=>!settlementBusy.value&&props.subscriptionActive&&amountsReady.value&&Number.isSafeInteger(newTotal.value)&&settlementRows.value.length>0&&settlementRows.value.every(r=>r.releaseDate&&r.releaseDate<=localDateKey(new Date())));
 function releaseDay(raw,format,start,end,line){
  const match=raw.trim().match(/^(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)?$/i);
  const fail=msg=>{throw Error('Baris '+line+' · '+msg);};
@@ -194,8 +199,8 @@ function parsePayoutText(source,platform,format,start,end,common=''){
   if(!id&&!amount&&(type<0||!kind))continue;
   if(kind==='sku'){skipped++;if(id)skuIds.add(id.toUpperCase());continue;}
   if(kind!=='order'||!/^[a-z0-9_-]{1,120}$/i.test(id)||/^\d+e[+-]?\d+$/i.test(id))throw Error('Baris '+row+' perlu nomor pesanan utuh. Untuk data Order dan SKU, salin juga kolom Lihat berdasarkan.');
-  const raw=amount.replace(/^Rp\.?\s*/i,'').replace(/,00$/,'');
-  if(raw&&!/^(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+)$/.test(raw))throw Error('Periksa dana pada baris '+row+'. Gunakan rupiah bulat, misalnya 120.000.');
+  const raw=amount.replace(/^[−–]/,'-').replace(/^-\s*Rp\.?\s*/i,'-').replace(/^Rp\.?\s*/i,'').replace(/^[−–]/,'-').replace(/,00$/,'');
+  if(raw&&!/^-?(?:\d+|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+)$/.test(raw))throw Error('Periksa dana pada baris '+row+'. Gunakan rupiah bulat, misalnya 120.000.');
   const net=raw?Number(raw.replace(/[.,]/g,'')):null;
   let original=common;
   if(rawDay){
@@ -257,7 +262,7 @@ async function confirmSettlement(){
  try{
   const r=await settlementRequest('settlement_confirm',settlementRows.value.map(({orderId,net,releaseDate})=>({orderId,net,releaseDate})));
   if(g!==revision)return;
-  const transactions=r.transactions.map(t=>({...t,tanggalPencairan:new Date(t.tanggalPencairan)}));
+  const transactions=r.transactions.map(t=>({...t,...(t.tanggalPencairan?{tanggalPencairan:new Date(t.tanggalPencairan)}:{})}));
   const keuanganRecords=r.keuanganRecords.map(x=>({...x,tanggal:new Date(x.tanggal)}));
   markSharedDirty('sales','finance');emit('completed',{transactions,financeUpdate:true,keuanganRecords});
   skippedIds.value.push(...settlementRows.value.map(x=>x.orderId));settlementRows.value=[];

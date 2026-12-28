@@ -54,6 +54,7 @@ function analyze(data,finance,year,channel,today){
    for(const [map,key] of [[models,name],[variants,variant]])map.set(key,(map.get(key)||0)+qty);
   }
  }
+ const deductions=finance.filter(r=>r.sumber==='marketplace_adjustment'&&r.jenis==='pengeluaran'&&R.reportIsActive(r)&&(!channel||shop(r)===channel)&&R.reportDate(r.tanggal)>=year+'-01-01'&&R.reportDate(r.tanggal)<=end).reduce((n,r)=>n+Number(r.jumlah||0),0);
  const relevant=finance.filter(r=>r.isMarketplaceIncomeReport&&(!channel||(shop(r)||'__unknown')===channel));
  for(const r of R.releaseRows(relevant.filter(R.reportIsActive))){
   const day=R.reportDate(r.periodeSelesai||r.tanggal);
@@ -71,6 +72,6 @@ function analyze(data,finance,year,channel,today){
  }
  const rank=m=>[...m].sort((a,b)=>b[1]-a[1]).slice(0,10);
  return {total,december,previous,months,shops:[...shops.values()].sort((a,b)=>b.omzet-a.omzet),models:rank(models),variants:rank(variants),issues,unplaced,
-  reconciliation:{receipts,book,missing,conflicts,count:paid.length,delta:book-receipts,differences}};
+  reconciliation:{deductions,receipts,book,missing,conflicts,count:paid.length,delta:book-receipts,differences}};
 }
 module.exports={index,analyze};

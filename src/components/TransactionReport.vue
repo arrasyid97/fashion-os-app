@@ -87,6 +87,7 @@
      <div>Dana di pembukuan<strong class="block">{{rp(rec.book)}}</strong></div>
      <div>Selisih<strong class="block">{{rec.missing||rec.conflicts?'Belum lengkap':rp(rec.delta)}}</strong></div>
     </div>
+    <p v-if="rec.deductions" class="mt-3 rounded-lg bg-slate-50 p-3">Potongan marketplace <b class="text-rose-700">−{{rp(rec.deductions)}}</b> · Dana setelah potongan <b>{{rp(rec.receipts-rec.deductions)}}</b>. Potongan sudah masuk biaya operasional.</p>
     <p class="mt-2" :class="rec.missing||rec.conflicts||rec.differences.length?'text-amber-800':'text-emerald-800'">{{rec.missing||rec.conflicts?'Ada tanggal, nominal, atau nomor pesanan yang belum konsisten.':rec.differences.length?'Ada selisih per kanal atau bulan.':'Total pencairan yang tercatat sama.'}}</p>
     <p v-for="(d,i) in rec.differences" :key="i" class="text-amber-800">{{d.month}} · {{d.name}} · {{rp(d.delta)}}</p>
     <small>Jika ringkasan pencairan toko belum ada, pembukuan memakai rincian pesanan yang sama. Perbandingan ini tidak memverifikasi mutasi bank.</small>

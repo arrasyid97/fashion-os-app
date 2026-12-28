@@ -55,6 +55,28 @@ async function settlement({db,userId,input}){
    const hits=index.get(o.orderId.toUpperCase())||[];
    const t=hits[0];
    if(hits.length!==1){issues.push({orderId:o.orderId,error:t?'Nomor ganda di toko':'Tidak ditemukan di toko ini'});continue;}
+   // An adjustment is independent of physical returns and successful sales.
+   if(Number.isSafeInteger(o.net)&&o.net<=0){
+    const prev=t.marketplaceAdjustment;
+    if(t.deleted||t.isDeleted||t.archived||t.deletedAt||[t.status,t.statusPencairan,t.statusDataMarketplace,t.orderOutcome].some(v=>['deleted','dihapus','void','nonaktif','batal','dibatalkan','cancelled','canceled'].includes(key(v)))){
+     issues.push({orderId:o.orderId,error:'Pesanan sudah dihapus atau dibatalkan'});continue;
+    }
+    if(prev){
+     if(prev.net===o.net&&(!o.releaseDate||prev.date===o.releaseDate))skipped.push(o.orderId);
+     else issues.push({orderId:o.orderId,error:'Potongan sebelumnya berbeda. Tidak dicatat dua kali.'});
+     continue;
+    }
+    const row={...o,items:[],returned:!!t.returnCompleted};
+    if(!o.releaseDate&&!save){rows.push(row);continue;}
+    const ordered=dayKey(t.tanggalPesanan)||dayKey(t.tanggalTerkirim||t.tanggal);
+    if(!o.releaseDate||dayKey(o.releaseDate)!==o.releaseDate||o.releaseDate>today||ordered>o.releaseDate){
+     issues.push({orderId:o.orderId,error:'Periksa tanggal penyesuaian marketplace.'});continue;
+    }
+    const id='marketplace-adjustment-'+digest([userId,channelId,o.orderId.toUpperCase()]);
+    const adj={net:o.net,date:o.releaseDate,expenseId:o.net?id:null};
+    matched.push({t,adjustment:adj,update:{marketplaceAdjustment:adj}});
+    rows.push(row);continue;
+   }
    if(t.konfirmasiSuksesCairManual===true||key(t.statusPencairan)==='sudahcair'||t.settlementBatchId){
     skipped.push(o.orderId);continue;
    }
@@ -76,14 +98,26 @@ async function settlement({db,userId,input}){
   if(!save)return {rows,skipped,issues};
   if(skipped.length||issues.length||matched.length!==orders.length)fail(409,issues[0]?.orderId?issues[0].orderId+' · '+issues[0].error:'Riwayat berubah. Periksa ulang daftar agar pesanan tidak dihitung dua kali.');
   const total=orders.reduce((n,o)=>n+o.net,0);
-  if(!Number.isSafeInteger(total)||total<=0||total!==input.officialTotal||input.confirmed!==true)fail(400,'Periksa dan konfirmasi total pesanan baru.');
-  const groups=new Map();
+  if(!Number.isSafeInteger(total)||total!==input.officialTotal||input.confirmed!==true)fail(400,'Periksa dan konfirmasi total pesanan baru.');
+  const groups=new Map(),keuanganRecords=[],transactions=[];
   for(const m of matched){
+   if(m.adjustment){
+    const {net,date,expenseId:id}=m.adjustment;
+    if(!net)continue;
+    if((await get(db.collection('keuangan').doc(id))).exists)fail(409,'Potongan sudah tercatat.');
+    const amount=-net;
+    keuanganRecords.push({id,userId,channelId:channel.id,channel:channel.name||channelId,
+     jenis:'pengeluaran',kategori:'Potongan Marketplace',tipeBiaya:'operasional',
+     jumlah:amount,amount,nominal:amount,tanggal:new Date(date+'T12:00:00+07:00'),
+     originalTransactionId:m.t.id,marketplaceOrderId:m.t.marketplaceOrderId,
+     status:'aktif',sumber:'marketplace_adjustment',catatan:'Potongan marketplace · '+m.t.marketplaceOrderId});
+    continue;
+   }
    const d=m.update.tanggalDanaDilepas;
    if(!groups.has(d))groups.set(d,[]);
    groups.get(d).push(m);
   }
-  const keuanganRecords=[],transactions=[];
+
   for(const [date,group] of groups){
    const id='settled-orders-'+digest([userId,channelId,date,group.map(m=>m.t.id).sort()]);
    const ref=db.collection('keuangan').doc(id);
