@@ -24,6 +24,7 @@ defineExpose({reload});
 watch(()=>props.userId,()=>{worker.value='';model.value='';reload();});
 watch([from,to],()=>{generation++;loaded.value=false;busy.value=false;data.value={cuts:[],sewing:[]};error.value='';});
 onMounted(reload);
+const losses=computed(()=>(data.value.defects||[]).filter(d=>!model.value||norm(d.model)===norm(model.value)).sort((a,b)=>b.date.localeCompare(a.date)));
 const allRows=computed(()=>[...data.value.cuts.map(x=>({...x,kind:'cut'})),...data.value.sewing.map(x=>({...x,kind:'sew'}))]);
 const options=k=>[...new Map(allRows.value.map(x=>x[k]||'Belum tercatat').map(v=>[norm(v),v])).values()].sort((a,b)=>a.localeCompare(b,'id'));
 const matches=x=>(!worker.value||norm(x.worker||'Belum tercatat')===norm(worker.value))&&(!model.value||norm(x.model)===norm(model.value));
@@ -53,7 +54,7 @@ async function post(body){
  saving.value=true;error.value='';notice.value='';
  try{
   const token=await u.getIdToken();
-  const response=await fetch('/api/combination-production',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({...body,live:!!data.value.live,operationId:crypto.randomUUID()})});
+  const response=await fetch('/api/combination-production',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({...body,independent:!!data.value.independent,live:!!data.value.live,operationId:crypto.randomUUID()})});
   const r=await response.json();
   if(!response.ok)throw Error(r.message||'Perbarui laporan sebelum mencoba lagi.');
   if(r.changed==='workspace'){
@@ -66,15 +67,15 @@ async function post(body){
 }
 function startNew(){
  if(localStorage.getItem('fashion-os-combination-pending-'+props.userId)){error.value='Selesaikan penyimpanan produksi yang tertunda sebelum mulai baru.';return;}
- if(window.confirm('Arsipkan SEMUA potongan, pekerjaan jahit, dan hasil QC lama akun ini, termasuk di luar filter tanggal? Laporan aktif akan mulai dari nol. Stok barang jadi dan kain tidak berubah.'))post({action:'startProduction',confirmArchive:true,version:data.value.version});
+ if(window.confirm('Arsipkan SEMUA potongan, pekerjaan jahit, cacat kain dan hasil QC lama akun ini, termasuk di luar filter tanggal? Laporan aktif akan mulai dari nol. Stok barang jadi dan kain tidak berubah.'))post({action:'startProduction',restart:!!data.value.live,confirmArchive:true,version:data.value.version});
 }
 function pay(f){
  const items=f.unpaid.slice(0,150),total=items.reduce((n,x)=>n+x.amount,0);
  if(!window.confirm('Sudah membayar '+f.worker+' sebesar '+money(total)+' untuk '+items.length+' pekerjaan '+f.role+' pada '+paidDate.value+'? Hanya mencatat pelunasan di Produksi. Tidak mentransfer uang atau membuat pengeluaran di Keuangan.'))return;
  post({action:'recordWages',ids:items.map(x=>x.id),kind:f.kind,worker:f.worker,workerId:f.workerId,total,date:paidDate.value});
 }
-function switchArchive(){
- archive.value=!archive.value;worker.value=model.value=query.value='';kind.value=status.value='all';notice.value='';reload();
+function switchArchive(target){
+ archive.value=target;worker.value=model.value=query.value='';kind.value=status.value='all';notice.value='';reload();
 }
 </script>
 <template>
@@ -92,8 +93,10 @@ function switchArchive(){
  <div v-if="loaded" class="flex items-center justify-between flex-wrap gap-3 rounded-xl bg-slate-50 p-3">
   <template v-if="!data.live"><div class="text-sm"><b>Mulai dari nol</b><p>Arsipkan seluruh data produksi lama akun ini. Inventaris dan stok kain tetap.</p></div>
    <button class="secondary" :disabled="saving||!subscriptionActive" @click="startNew">Mulai produksi baru</button></template>
-  <template v-else><strong>{{data.archive?'Arsip produksi sebelumnya · hanya lihat':'Produksi aktif'}}</strong>
-   <button class="secondary" :disabled="saving" @click="switchArchive">{{data.archive?'Kembali ke produksi aktif':'Lihat arsip sebelumnya'}}</button></template>
+  <template v-else><button v-if="!data.independent&&!data.archive" class="secondary" :disabled="saving||!subscriptionActive" @click="startNew">Mulai produksi baru</button>
+   <button v-if="data.independent&&!data.archive" class="secondary" @click="switchArchive('trial')">Arsip uji coba</button>
+   <strong>{{data.archive?'Arsip produksi sebelumnya · hanya lihat':'Produksi aktif'}}</strong>
+   <button class="secondary" :disabled="saving" @click="switchArchive(!data.archive)">{{data.archive?'Kembali ke produksi aktif':'Lihat arsip sebelumnya'}}</button></template>
  </div>
  <p v-if="notice" role="status" class="text-emerald-800 text-sm">{{notice}}</p>
  <template v-if="loaded&&!data.truncated">
@@ -103,6 +106,12 @@ function switchArchive(){
    <div class="metric">Jasa potong kain<strong>{{money(amount.cut)}}</strong><small>{{totals.main}} set utama · {{totals.panel}} panel</small></div>
    <div class="metric">Jasa jahit dan maklun<strong>{{money(amount.sew)}}</strong><small>Berdasarkan setoran QC</small></div>
   </div>
+  <p v-if="data.defectsTruncated" class="text-amber-800">Persempit rentang tanggal untuk melihat seluruh cacat kain.</p>
+  <details v-else-if="losses.length" class="border rounded-xl p-3 text-sm">
+   <summary class="cursor-pointer font-semibold">Cacat kain · {{losses.length}} catatan · {{money(losses.reduce((n,d)=>n+d.cost,0))}}</summary>
+   <p class="text-slate-500 mt-2">Mengikuti tanggal dan model, terpisah dari upah dan HPP.</p>
+   <div v-for="d in losses" :key="d.id" class="flex flex-wrap justify-between gap-2 py-2 border-t mt-2"><span>{{d.date}} · {{d.model}} · {{d.color}} · {{d.size}} · {{d.fabric}} · {{d.part}} · {{d.cm}} cm</span><b>{{money(d.cost)}}</b></div>
+  </details>
   <div class="flex flex-wrap gap-2"><button v-for="name in tabs" :key="name" class="secondary" :aria-pressed="tab===name" @click="tab=name">{{name}}</button></div>
   <template v-if="tab==='Laporan per Status'">
    <div class="flex flex-wrap gap-2"><select v-model="status" aria-label="Status produksi" class="report-field !w-auto"><option value="all">Semua status</option><option value="open">Sedang proses</option><option value="done">Selesai</option></select>

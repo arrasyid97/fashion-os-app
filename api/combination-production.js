@@ -17,7 +17,7 @@ module.exports=async function handler(request,response){
         const app=getApp();let user;
         try{user=await app.auth().verifyIdToken(token[1]);}catch(_){return response.status(401).json({message:'Sesi berakhir. Silakan masuk kembali.'});}
         const input=request.body;
-        if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>16000)return response.status(400).json({message:'Permintaan tidak valid.'});
+        if(!input||typeof input!=='object'||Array.isArray(input)||JSON.stringify(input).length>64000)return response.status(400).json({message:'Permintaan tidak valid.'});
         const result=await combinationOperation({db:app.firestore(),userId:user.uid,input});
         return response.status(200).json(result);
     }catch(error){

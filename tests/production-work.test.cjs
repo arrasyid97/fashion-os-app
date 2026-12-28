@@ -7,7 +7,7 @@ const sew={userId:'u',model:'A',qty:298,worker:'A ibeng',workerId:'y',workDate:f
 function fixture(){
  const rows=new Map([[root,{version:1}],['users/u',{subscriptionStatus:'active',subscriptionEndDate:'2027-01-01'}],[root+'/lots/old',main],[root+'/batches/old',sew],['products/dress',{physical_stock:298}],['fabric_stock/roll',{sisaYard:15}],[root+'/workers/y',{name:'A ibeng'}]]);
  const ref=path=>({path,id:path.split('/').pop(),collection:n=>query(path+'/'+n),get:async()=>({ref:ref(path),id:path.split('/').pop(),data:()=>rows.get(path),exists:rows.has(path)})});
- const query=(p,filters=[])=>({doc:id=>ref(p+'/'+id),where:(k,op,v)=>query(p,[...filters,r=>op==='=='?r[k]===v:op==='>='?r[k]>=v:op==='<='?r[k]<=v:r[k]<v]),limit:()=>query(p,filters),get:async()=>{
+ let serial=0;const query=(p,filters=[])=>({orderBy:()=>query(p,filters),doc:(id='auto'+(++serial))=>ref(p+'/'+id),where:(k,op,v)=>query(p,[...filters,r=>op==='=='?r[k]===v:op==='>='?r[k]>=v:op==='<='?r[k]<=v:r[k]<v]),limit:()=>query(p,filters),get:async()=>{
  const docs=await Promise.all([...rows.keys()].filter(k=>k.startsWith(p+'/')&&filters.every(f=>f(rows.get(k)))).map(k=>ref(k).get()));return {docs,size:docs.length};
  }});
  const db={collection:query,runTransaction:async fn=>{
@@ -47,4 +47,59 @@ test('Lunas sesuai pekerja, tanggal dan nominal aktual, tidak ganda',async()=>{
  const r=await run({action:'report',from,to});
  const {totals}=summary(r.cuts,r.sewing,from,to);assert.equal(totals.due,0);assert.equal(totals.paid,5186000);
  assert.equal(rows.get('products/dress').physical_stock,298);
+});
+
+function productionFixture(){
+ const {run,rows}=fixture();
+ const models=['Hitam','Merah'].map((warna,i)=>({id:'m'+i,namaModel:i?'Salfa':'Syira',ukuran:i?'XL':'M',warna,hargaCutting:3000,biayaProsesLainnya:0,hargaJahit:14000}));
+ rows.set('settings/u',{modelProduk:models,fabricCategories:[{namaKain:'Crepe',warna:['Hitam','Merah'],hargaPerYard:22000}]});
+ rows.set(root+'/workers/c',{userId:'u',role:'tukang potong',name:'Baihaqi'});
+ rows.set(root+'/workers/y',{userId:'u',role:'penjahit',name:'Ibeng'});
+ rows.set('products/p',{userId:'u',model_id:'m0',color:'Hitam',variant:'M',sku:'A',physical_stock:10});
+ const cuts=models.map(m=>({modelId:m.id,workerId:'c',fabric:'Crepe',color:m.warna,role:'main',rate:22000,qty:5,yard:12.5}));
+ return {run,rows,cuts};
+}
+test('Potong campuran, alokasi jahit, cacat terpisah dan pengiriman ulang',async()=>{
+ const {run,rows,cuts}=productionFixture();
+ const cut={action:'manualCut',rows:cuts,workDate:from,operationId:'cut'};
+ const result=await run(cut);assert.equal(result.lotIds.length,2);
+ assert.equal(rows.get(root+'/lots/'+result.lotIds[0]).cost,275000);
+ const job={action:'reserveMany',workDate:from,rows:[{modelId:'m0',productId:'p',qty:5,workerId:'y'}],operationId:'job'};
+ const {batchIds}=await run(job);
+ await assert.rejects(run({...job,operationId:'again'}),/kurang/);
+ const before=structuredClone(rows);
+ const defect={...cuts[0],date:to,action:'defect',part:'Belakang',batchId:batchIds[0],cm:100,basis:90,operationId:'def1'};
+ assert.equal((await run(defect)).cost,24444);
+ await run(defect);
+ assert.equal((await run({...defect,basis:91.44,operationId:'def2'})).cost,24059);
+ const list=await run({action:'list'});
+ assert.equal(list.defects.length,2);assert.equal(list.lots.length,1);assert.deepEqual(list.fabric,[]);
+ for(const [k,v] of before)if(k!==root)assert.deepEqual(rows.get(k),v);
+ assert.deepEqual(rows.get('fabric_stock/roll'),{sisaYard:15});
+ assert.equal(rows.get('products/p').physical_stock,10);
+ assert.equal([...rows.keys()].some(k=>k.startsWith('fabric_movements/')),false);
+});
+test('Harga palsu, warna salah, ukuran cm salah dan koreksi yard',async()=>{
+ const {run,rows,cuts}=productionFixture();
+ const input={action:'manualCut',workDate:to,operationId:'cut'};
+ for(const patch of [{rate:1},{color:'Biru'},{fabric:'X'}])await assert.rejects(run({...input,rows:[cuts[1],{...cuts[0],...patch}]}));
+ await assert.rejects(run({...cuts[0],action:'defect',part:'Lengan',cm:-1,basis:90,operationId:'bad'}));
+ const {lotIds}=await run({...input,rows:[cuts[0]]});
+ const patch={action:'correctCut',lotId:lotIds[0],operationId:'corr',expectedVersion:0,expectedQty:5,expectedYard:12.5,qty:5,yard:11.25,reason:'Salah ketik'};
+ await run(patch);
+ assert.equal(rows.get(root+'/lots/'+lotIds[0]).cost,247500);
+ assert.equal(rows.get('fabric_stock/roll').sisaYard,15);
+ await assert.rejects(run({...patch,operationId:'retry'}));
+});
+test('Mulai lagi setelah arsip uji coba menjaga dua arsip dan menolak formulir lama',async()=>{
+ const {run,rows,cuts}=productionFixture();
+ await run(start);
+ await run({action:'manualCut',workDate:from,rows:cuts,operationId:'first',live:true});
+ await run({...start,operationId:'restart',version:3,restart:true,live:true});
+ const read=archive=>run({action:'report',from,to,archive});
+ assert.equal((await read(false)).cuts.length,0);
+ assert.equal((await read(true)).cuts.length,2);
+ assert.equal((await read('trial')).cuts.length,1);
+ await assert.rejects(run({action:'manualCut',rows:cuts,operationId:'stale',live:true}));
+ assert.equal(rows.get('fabric_stock/roll').sisaYard,15);
 });
