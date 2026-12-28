@@ -167,13 +167,6 @@ function bagRepairDetails(input){
 }
 
 function legacyClosed(stock){return stock.statusPemakaian==='selesai'&&stock.financialCompletionVersion!==2;}
-function legacyBalanceHint(stock,movements){
-    const initial=Number(stock.jumlahBeliYard),stored=Number(stock.sisaYard);
-    const completion=movements.filter(m=>m.fabricId===stock.id&&m.movementType==='completion');
-    if(!(initial>0)||!Number.isFinite(stored)||stored<0||stored>initial)return null;
-    if(completion.length===1&&stored===0){const n=Number(completion[0].yardPotong);if(Number.isFinite(n)&&n>0&&n<=initial)return yard(n);}
-    return null;
-}
 function rollBalanceKind(stock){
     const initial=Number(stock.jumlahBeliYard),remaining=Number(stock.sisaYard);
     if(!(initial>0)||!Number.isFinite(remaining)||remaining<0||remaining>initial+0.000001)return 'unknown';
@@ -450,7 +443,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
             const singleGroups=new Map();
             for(const p of planned.filter(p=>p.r.single)){if(!singleGroups.has(p.key))singleGroups.set(p.key,new Set());singleGroups.get(p.key).add(norm(p.expectedFabric));}
             const activeSingle=await Promise.all([...singleGroups.keys()].map(key=>tx.get(lots.where('key','==',key).where('active','==',true))));
-            [...singleGroups.entries()].forEach(([key,types],i)=>{for(const d of activeSingle[i].docs)types.add(norm(d.data().fabric));if(types.size!==1)fail(409,'Bahan berbeda untuk varian yang sama. Selesaikan stok potongan bahan lama sebelum memakai bahan lain.');});
+            [...singleGroups.entries()].forEach(([,types],i)=>{for(const d of activeSingle[i].docs)types.add(norm(d.data().fabric));if(types.size!==1)fail(409,'Bahan berbeda untuk varian yang sama. Selesaikan stok potongan bahan lama sebelum memakai bahan lain.');});
             const lotIds=[];
             for(const [i,p] of planned.entries()){
                 const {m,r,role,key,stock,expectedFabric,expectedColor,used,qty,cost,measurement}=p;

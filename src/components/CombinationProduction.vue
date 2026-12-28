@@ -224,8 +224,8 @@ const damageFabric=computed(()=>fabricOf(damage.value,damage.value.role));
 const damageCost=computed(()=>{
  const cm=Number(damage.value.cm),price=Number(damageFabric.value?.hargaPerYard||0);
  if(!(cm>0&&cm<=1000000&&Number.isSafeInteger(price)))return 0;
- const divisor=BigInt(Math.round(damage.value.basis*100));
- return Number((BigInt(Math.round(cm*100))*BigInt(price)+divisor/BigInt(2))/divisor);
+ const divisor=window.BigInt(Math.round(damage.value.basis*100));
+ return Number((window.BigInt(Math.round(cm*100))*window.BigInt(price)+divisor/window.BigInt(2))/divisor);
 });
 function openRepair(b){
  damage.value={...blankDamage(),batchId:b.id,mid:b.modelId,fabric:b.recipe?.mainFabric||''};
@@ -428,7 +428,6 @@ function repairSourceLabel(r){
     return (r.warehouseKind==='opened'?'Sisa gulungan':r.warehouseKind==='new'?'Gulungan baru':'Gudang kain')+(r.sourceCode?' · '+r.sourceCode:'');
 }
 function unverifiedRepair(b){return !!b&&(b.repairCostUnverified===true||b.repairs?.some(r=>r.costUnverified===true));}
-function rollLabel(f){return f.balanceKind==='used'?'Saldo pernah dipakai':f.balanceKind==='full'?'Saldo utuh':'Status gulungan belum pasti';}
 
 const cmLabel=n=>n===null?'Belum dikonfirmasi':Number(n).toLocaleString('id-ID',{maximumFractionDigits:2})+' cm';
 const correctionLots=computed(()=>ready.value&&correctionPart.value?data.value.lots.filter(l=>correctionPart.value==='both'?[keyFor(selected.value,'main'),keyFor(selected.value,'panel')].includes(l.key):l.key===keyFor(selected.value,correctionPart.value)):[]);
