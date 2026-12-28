@@ -300,7 +300,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
         const result=await db.collection('products').where('userId','==',userId).where('model_id','==',m.id).get();
         return {products:result.docs.map(present).filter(p=>{try{validateProduct(p,m);return true}catch{return false}}).map(p=>({id:p.id,sku:p.sku,nama:p.product_name,stock:p.physical_stock||0,hpp:p.hpp||0}))};
     }
-    if(!['startProduction','recordWages','renameModel','saveWorker','setWorkerActive','recipe','defect','manualCut','reserve','reserveMany','finish','finishMany','cancel','correctCut','deleteCut','deleteCuts','reconcileFabric','reconcileAmparOnce','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
+    if(!['startProduction','recordWages','renameModel','saveWorker','setWorkerActive','recipe','physicalCount','defect','manualCut','reserve','reserveMany','finish','finishMany','cancel','correctCut','deleteCut','deleteCuts','reconcileFabric','reconcileAmparOnce','resetFabricToPurchase','deleteBatch','restoreBatchHistory'].includes(action))fail(400,'Tindakan tidak valid.');
     const opId=id(input.operationId);
     const opRef=ops.doc(opId);
     // One per-account transaction guard serializes allocation, including new lots

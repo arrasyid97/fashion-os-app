@@ -103,3 +103,11 @@ test('Mulai lagi setelah arsip uji coba menjaga dua arsip dan menolak formulir l
  await assert.rejects(run({action:'manualCut',rows:cuts,operationId:'stale',live:true}));
  assert.equal(rows.get('fabric_stock/roll').sisaYard,15);
 });
+test('Stok opname dari halaman Stok Kain tetap dapat memperbarui saldo sendiri',async()=>{
+ const {rows,run}=productionFixture();
+ rows.set('fabric_stock/roll',{userId:'u',jumlahBeliYard:20,sisaYard:15});
+ const before=structuredClone(rows.get(root+'/lots/old'));
+ await run({action:'physicalCount',operationId:'count',confirmPhysical:true,rows:[{fabricId:'roll',actualYard:13,expectedYard:15}]});
+ assert.equal(rows.get('fabric_stock/roll').sisaYard,13);
+ assert.deepEqual(rows.get(root+'/lots/old'),before);
+});
