@@ -59,10 +59,12 @@ for(const engine of ['ads-analytics','shopee-ads']){
  test(engine+' volume terjaga +3%, pertumbuhan dan 30 hari +5%',()=>{
   const r=simulate();
   assert.equal(r.roas,5.15);
+  assert.equal(r.action,"Uji naikkan Target ROAS");
   assert.equal(r.growth,null);
   assert.equal(r.cap,25000);
   const better=d=>d<=7?{orderCount:3,qty:3,profit:50000,omzet:180000}:{};
   assert.equal(simulate(better).roas,5.25);
+  assert.equal(simulate(better).action,"Uji naikkan Target ROAS");
   assert.equal(simulate(better,14).roas,5.15);
   assert.equal(simulate(d=>d<=7?{clicks:15}:{}).roas,5);
   assert.equal(simulate(d=>d===1?{orderCount:1}:{}).roas,5);
@@ -77,6 +79,7 @@ for(const engine of ['ads-analytics','shopee-ads']){
  test(engine+' target lama setelah 14 hari kehilangan pesanan dan laba',()=>{
   const earlier=(d,s)=>d>14?{settings:{...s,roas:4.8},orderCount:3,qty:3,profit:40000}:{};
   assert.equal(simulate(earlier).roas,4.8);
+  assert.equal(simulate(earlier).action,"Uji kembali target sebelumnya");
   const mixed=simulate((d,s)=>d>7?earlier(15,s):{});
   assert.equal(mixed.roas,5);
   assert.equal(mixed.evaluation.streak,7);
@@ -160,4 +163,53 @@ test('perbandingan dua mode akselerasi dari pesanan yang seluruhnya belum cair',
  assert.match(r.action,/nonaktif/);
  assert.equal(r.week.profit,null);
  assert.equal(r.previous.profit,null);
+});
+
+function range(first,n,days,spend,omzet,orders){
+ return Array.from({length:n},(_,i)=>({
+  date:'2026-12-'+String(first+i).padStart(2,'0'),settings:config,condition:'Lancar',
+  logged:i<days,spend:i===0&&days?spend:0,omzet:i===n-1?omzet:0,
+  qty:i===n-1?orders:0,orderCount:i===n-1?orders:0,final:false
+ }));
+}
+const trend=(rows,n)=>analytics.summarizeTrends(rows,'2026-12-30','2026-12-30').find(t=>t.n===n);
+test('9/14 dan 4/14 hari menampilkan rasio sementara tanpa tren atau laba final',()=>{
+ const t=trend([...range(2,14,4,64882,332998,2),...range(16,14,9,320502,1200993,7)],14);
+ assert.equal(t.current.roas.toFixed(2),'3.75');
+ assert.equal(t.previous.roas.toFixed(2),'5.13');
+ assert.equal(t.current.cpo,45786);
+ assert.equal(t.previous.cpa,32441);
+ assert.equal(t.current.missingDates.length,5);
+ assert.equal(t.previous.missingDates.length,10);
+ assert.equal(t.current.complete,false);
+ assert.equal(t.current.profit,null);
+ assert.equal(t.comparable,false);
+ assert.equal(t.growth,null);
+});
+test('2/3 hari, lalu biaya Rp0 yang benar-benar tercatat melengkapi periode',()=>{
+ const rows=range(27,3,2,98690,355998,2);
+ const a=trend(rows,3).current;
+ assert.equal(a.roas.toFixed(2),'3.61');
+ assert.equal(a.cpa,49345);
+ assert.deepEqual(a.missingDates,['2026-12-29']);
+ rows[2].logged=true;
+ assert.equal(trend(rows,3).current.complete,true);
+ rows[2].spend=30000;
+ assert.equal(trend(rows,3).current.roas.toFixed(2),'2.77');
+});
+test('pembagi nol dan pesanan bermasalah tidak menghasilkan ROAS semu',()=>{
+ for(const days of [0,1,3]){
+  const a=trend(range(27,3,days,0,100000,1),3).current;
+  assert.equal(a.roas,null);
+  assert.equal(a.cpo,days===3?0:null);
+ }
+ const rows=range(27,3,2,30000,90000,2);
+ rows[2].duplicate=true;
+ assert.equal(trend(rows,3).current.roas,null);
+ rows[2].duplicate=false;
+ rows[2].missingPriceQty=1;
+ assert.equal(trend(rows,3).current.roas,null);
+ const today=trend(range(30,1,1,20000,100000,1),1).current;
+ assert.equal(today.roas,5);
+ assert.equal(today.complete,false);
 });

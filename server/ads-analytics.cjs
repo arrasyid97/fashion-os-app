@@ -52,20 +52,29 @@ function summarizeTrends(rows,asOf,today='') {
     const blocked=new Set(['Tidak tahu','Dijeda / stok / promo berubah','Saldo habis','Tambahan tidak jalan','Iklan dijeda','Stok bermasalah','Promo berubah']);
     function period(end,n) {
         const start=shift(end,1-n),w=Array.from({length:n},(_,i)=>map.get(shift(start,i))||{});
-        const logged=w.filter(r=>r.logged),days=logged.length;
+        const validCost=r=>r.logged&&Number.isSafeInteger(r.spend)&&r.spend>=0;
+        const logged=w.filter(validCost),days=logged.length;
+        const missingDates=w.flatMap((r,i)=>validCost(r)?[]:[shift(start,i)]);
         const qty=sum(w,'qty'),orders=sum(w,'orderCount'),recordedSpend=sum(logged,'spend');
         const todayPartial=end===today;
         const orderDataComplete=w.every(r=>r.date&&!r.proxyQty&&!r.unresolved&&!r.duplicate);
         const spendComplete=days===n&&!todayPartial;
-        const complete=orderDataComplete&&spendComplete;
+
         const omzet=w.every(r=>Number.isFinite(r.omzet)&&!r.missingPriceQty)?sum(w,'omzet'):null;
+        const complete=orderDataComplete&&spendComplete&&omzet!==null;
         const spend=days?recordedSpend:null;
+        // The range's full shipment totals and recorded spend are indicative only.
+        // Keep comparisons, growth and payouts gated on full coverage.
+        const canDivide=orderDataComplete&&(spend>0||spendComplete&&spend===0);
+        const roas=orderDataComplete&&omzet!==null&&spend>0?omzet/spend:null;
+        const cpa=canDivide&&qty>0?spend/qty:null;
+        const cpo=canDivide&&orders>0?spend/orders:null;
         const actualComplete=complete&&w.every(r=>r.final===true&&Number.isFinite(r.profit));
         const profit=actualComplete?sum(w,'profit'):null;
         const conditionsOk=complete&&w.every(r=>!blocked.has(r.condition));
         const uniform=conditionsOk&&w.every(r=>same(r.settings,w[0].settings));
         const optional=k=>w.every(r=>r.logged&&Number.isFinite(r[k]))?sum(w,k):null;
-        return {start,end,days,n,todayPartial,complete,spendComplete,orderDataComplete,conditionsOk,uniform,qty,orders,omzet,spend,cpa:complete&&qty?recordedSpend/qty:null,cpo:complete&&orders?recordedSpend/orders:null,profit,actualComplete,views:optional('views'),clicks:optional('clicks'),cart:optional('cart')};
+        return {start,end,days,n,todayPartial,complete,spendComplete,orderDataComplete,conditionsOk,uniform,qty,orders,omzet,spend,roas,cpa,cpo,missingDates,profit,actualComplete,views:optional('views'),clicks:optional('clicks'),cart:optional('cart')};
     }
     const delta=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&b>0?(a-b)/b*100:null;
     return [1,3,7,14,30].map(n=>{
@@ -76,7 +85,9 @@ function summarizeTrends(rows,asOf,today='') {
         const profitGrowth=current.actualComplete&&previous.actualComplete?current.profit-previous.profit:null;
         let note='Belum cukup catatan yang dapat dibandingkan.';
         if(current.todayPartial)note='Hari ini masih berjalan. Pantau biaya dan pesanan, jangan simpulkan tren.';
-        else if(!current.complete)note='Lengkapi catatan biaya dan data pesanan. Angka yang tersedia masih sementara.';
+        else if([current,previous].some(r=>r.missingDates.length))note='Angka sementara memakai seluruh penjualan periode dan hanya biaya yang tercatat. ROAS bisa terlihat terlalu tinggi dan biaya per pesanan terlalu rendah. Angka ini tidak dipakai untuk menyarankan kenaikan.';
+        else if(!current.complete||!previous.complete)note='Ada data pesanan atau omzet yang belum lengkap. Rasio yang terdampak belum ditampilkan.';
+        else if(!current.spend||!previous.spend)note='ROAS tidak bisa dihitung untuk periode dengan biaya iklan Rp0.';
         else if(!comparable)note='Data pembanding belum lengkap atau ada gangguan iklan. Jangan simpulkan perubahan strategi.';
         else if(current.qty>previous.qty*1.05&&current.cpa!==null&&previous.cpa!==null&&current.cpa<=previous.cpa*1.1)note='Penjualan tumbuh dengan biaya per pcs relatif terjaga.';
         else if(current.qty<previous.qty*.85||current.cpa!==null&&previous.cpa!==null&&current.cpa>previous.cpa*1.2&&current.qty<=previous.qty*1.1)note='Performa melemah. Periksa stok, penayangan dan pengaturan; jangan ubah iklan hanya dari indikator ini.';

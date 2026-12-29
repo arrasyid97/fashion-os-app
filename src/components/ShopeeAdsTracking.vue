@@ -151,15 +151,19 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 </div>
 <div class="ad-tip">
 <div class="tip-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M14 6h7v7"/></svg> Saran untuk {{model}}</div>
-<h4 v-if="growthDirty">Simpan perubahan untuk melihat saran terbaru</h4><template v-else><h4>{{advice.action}}</h4><p>{{advice.reason}}</p>
+<h4 v-if="growthDirty">Simpan perubahan untuk melihat saran terbaru</h4><template v-else><h4>{{advice.action}}</h4>
+<div v-if="guide?.target && advice.roas && advice.roas!==guide.target" class="target-move">
+ <b>{{platform==='shopee'?'Target ROAS':'Target ROI'}} {{multiple(guide.target)}} → {{multiple(advice.roas)}} · {{signedTrend(100*(advice.roas/guide.target-1))}}</b>
+ <p v-if="review.baseline && review.baseline.target===advice.roas">Pesanan sebelum uji {{review.baseline.orders}} · Pekan 1 {{advice.previous.orders}} · Pekan 2 {{advice.week.orders}}</p>
+ <p v-else-if="guide.orders">Pesanan {{guide.orders[0]}} → {{guide.orders[1]}} · ROAS 7 hari {{actualRoas(advice.week,7)}}<span v-if="advice.outlook?.month.actual!=null"> · 30 hari {{multiple(advice.outlook.month.actual)}}</span></p>
+</div>
+<p>{{advice.reason}}</p>
+<p v-if="guide?.target && advice.roas!==guide.target" class="mt-2 font-semibold">{{guide.follow}}</p>
 <p v-if="guide?.paused">Batas rugi {{rp(advice.current.lossLimit)}} · Batas tes awal {{rp(advice.current.maxTest)}}</p>
 <p v-if="advice.cap<advice.current.cap">Batas harian {{rp(advice.current.cap)}} → {{rp(advice.cap)}} ({{signedTrend(100*(advice.cap/advice.current.cap-1))}})</p><p v-if="!guide && advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
 <section v-if="guide && !growthDirty" class="my-3 rounded-xl border border-indigo-100 bg-white p-4 text-sm space-y-2">
  <h4 class="font-bold text-indigo-900">{{platform==='shopee'?'Strategi Shopee · ROAS':advice.current.mode==='max'?'TikTok · Max Delivery':'TikTok · Target ROI'}}</h4>
- <p v-if="guide.target" class="text-base font-semibold">
-  <template v-if="advice.roas && advice.roas!==guide.target">{{multiple(guide.target)}} → {{multiple(advice.roas)}} · {{signedTrend(100*(advice.roas/guide.target-1))}}</template>
-  <template v-else>Target saat ini {{multiple(guide.target)}}</template>
- </p>
+ <p v-if="guide.target && advice.roas===guide.target" class="text-base font-semibold">Target saat ini {{multiple(guide.target)}}</p>
  <p v-if="platform==='shopee' && guide.boostLow!=null" class="rounded-lg bg-indigo-50 p-2">Akselerasi aktif. Jika Shopee menyesuaikan target turun 30%, nilainya menjadi <b>{{multiple(guide.boostLow)}}</b><span v-if="advice.breakEven && guide.boostLow<=advice.breakEven.bep">, sudah menyentuh atau di bawah impas</span>. Hasil aktual bisa berbeda.</p>
  <p v-else-if="platform==='shopee'">Akselerasi {{boostLabel(review.boost).toLowerCase()}}. Bandingkan pekan aktif dan nonaktif dengan target dan anggaran tetap.</p>
  <p v-else-if="advice.current.mode==='max'">Tidak ada target ROI manual. Pantau batas biaya, laba per pcs dan konten yang menghasilkan pesanan.</p>
@@ -180,7 +184,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
  </details>
  <p v-else-if="guide.target && !guide.paused && !guide.stable" class="text-xs">Setelan ini tercatat {{review.streak}} dari 14 hari berturut-turut. Jika data lengkap dan setelan tetap, evaluasi target setelah {{adPeriod(review.eligibleOn,review.eligibleOn)}}.</p>
  <p v-else-if="guide.target && !guide.paused && !guide.sampleReady" class="text-xs">Acuan target perlu ROAS impas, biaya iklan, minimal 5 pesanan terkirim dan 3 hari penjualan tiap pekan.</p>
- <p class="text-xs text-slate-600">{{guide.follow}}</p>
+ <p v-if="!guide.target || advice.roas===guide.target" class="text-xs text-slate-600">{{guide.follow}}</p>
  <details v-if="platform==='shopee' && guide.target" class="text-xs">
   <summary class="cursor-pointer font-semibold text-indigo-700">Kapan target dinaikkan atau dikembalikan?</summary>
   <p class="mt-2">Untuk penjualan sehat, Fashion OS menguji +3% jika pesanan dan laba terjaga, atau +5% jika pesanan tumbuh minimal 10%, laba naik dan tren 30 hari mendukung. Syarat lain termasuk biaya per pesanan, impas dan serapan iklan. Ini aturan uji internal. Trafik dan pesanan bisa turun.</p>
@@ -242,10 +246,18 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <em :class="{partial:w.days!==selectedTrend.n||w.todayPartial||!w.complete}">{{w.todayPartial?'Berjalan':w.days+'/'+selectedTrend.n+' hari'}}</em></th></tr></thead>
 <tbody>
 <tr v-for="metric in adComparison" :key="metric.label" :class="{focusMetric:metric.primary}">
-<th scope="row">{{metric.label}}</th><td v-for="(cell,i) in metric.cells" :key="i" :class="{'muted-cell':cell==='—'}">{{cell}}</td>
+<th scope="row">{{metric.label}}</th><td v-for="(cell,i) in metric.cells" :key="i" :class="{'muted-cell':cell==='—'}">{{cell}}<small v-if="(metric.primary || (metric.costRatio && !trendPair[i].complete)) && cell!=='—'" class="ratio-state" :class="{temporary:!trendPair[i].complete}">{{trendPair[i].complete?'Lengkap':'Sementara'}}</small></td>
 </tr>
 </tbody></table>
 <p class="period-note" :class="{incomplete:!selectedTrend.comparable}">{{selectedTrend.note}}</p>
+<details v-if="trendPair.some(w=>w.missingDates?.length)" class="ad-more">
+ <summary>Tanggal tanpa catatan biaya</summary>
+ <div v-for="(w,i) in trendPair" :key="w.start">
+  <p v-if="w.missingDates?.length" class="mt-2 font-semibold">{{i?'Sebelumnya':'Terpilih'}} · {{w.missingDates.length}} hari</p>
+  <button v-for="d in w.missingDates" :key="d" type="button" class="mr-2 mb-1 text-indigo-700 underline" :disabled="busy || growthDirty" @click="date=d">{{adPeriod(d,d)}}</button>
+ </div>
+ <p class="text-xs">{{growthDirty?'Simpan perubahan sebelum berpindah tanggal.':'Pilih tanggal untuk membuka catatan. Isi Rp0 hanya jika memang tidak ada biaya.'}}</p>
+</details>
 <details class="ad-more"><summary>{{selectedTrend.growth?'Perubahan dan detail periode':'Detail periode'}}</summary>
             <p class="text-xs text-slate-500">{{periodPurpose[trendDays]}}</p>
 <p v-for="(w,i) in trendPair" :key="i">{{i?'Sebelumnya':'Terpilih'}} · {{w.days}}/{{selectedTrend.n}} hari tercatat · {{w.todayPartial?'Hari masih berjalan':w.complete?'Catatan tersedia':'Data belum lengkap'}}</p>
@@ -431,10 +443,10 @@ function adPeriod(start,end){
 const selectedTrend=computed(()=>data.value?.trends?.find(t=>t.n===trendDays.value));
 const trendPair=computed(()=>selectedTrend.value?[selectedTrend.value.current,selectedTrend.value.previous]:[]);
 const adComparison=computed(()=>[
- ['ROAS aktual',w=>actualRoas(w,selectedTrend.value.n)],['Omzet',w=>rp(w.omzet)],['Biaya iklan',w=>rp(w.spend)],
+ ['ROAS aktual',w=>Number.isFinite(w.roas)?w.roas.toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2})+'×':'—'],['Omzet',w=>rp(w.omzet)],['Biaya iklan',w=>rp(w.spend)],
  ['Pesanan',w=>count(w.orders)],['Terjual',w=>count(w.qty)+' pcs'],['Iklan / pcs',w=>rp(w.cpa)],
  ['Iklan / pesanan',w=>rp(w.cpo)],['Laba aktual',w=>rp(w.profit)]
-].map(([label,format],i)=>({label,primary:i===0,cells:trendPair.value.map(format)})));
+].map(([label,format],i)=>({label,primary:i===0,costRatio:i===5||i===6,cells:trendPair.value.map(format)})));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
 const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model, laba aktual = dana dilepas − HPP − biaya iklan harian. Tidak perlu centang apa pun saat konfirmasi pesanan. Pesanan campuran yang belum dapat dialokasikan per model tetap ditandai belum lengkap. Rumus memakai dana sebelum potongan iklan/top-up; periksa rincian jika dana sudah dipotong. Catatan penghasilan lama tetap dibaca bila tersedia. Pencatatan biaya ke Keuangan hanya dilakukan melalui tombol Catat pengeluaran."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
@@ -748,6 +760,10 @@ async function exportAds(){
 .tip-label{display:flex;gap:6px;align-items:center;font-weight:600;font-size:12px;color:#483ac3}
 .ad-tip h4,.ad-comparison>h4{font-size:18px;font-weight:700;letter-spacing:-.02em;color:#192440}
 .ad-tip h4{margin:6px 0}
+.target-move{margin:8px 0;padding:10px 12px;background:white;border-radius:9px;color:#3730a3}
+.target-move p{font-size:12px;margin-top:4px}
+.ratio-state{display:block;font-size:11px;font-weight:600;color:#04745d}
+.ratio-state.temporary{color:#92400e}
 .ad-tip p{color:#40516a}
 .ad-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
 .ad-kpis dd{font-weight:700;font-size:17px;overflow-wrap:anywhere}
