@@ -39,7 +39,6 @@ async function settleOperations({ db, userId, input, now = new Date() }) {
     const unpaidMode = ['mark_unpaid', 'reopen_legacy'].includes(mode);
     const paidDate = unpaidMode ? null : dateValue(input.date);
     const note = String(input.note || '').trim().slice(0, 1000);
-    const expenseRef = db.collection('keuangan').doc();
     return db.runTransaction(async transaction => {
         const refs = purchases.map(purchase => db.collection(COLLECTION).doc(recordId(userId, purchase.purchaseId)));
         const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
@@ -48,7 +47,7 @@ async function settleOperations({ db, userId, input, now = new Date() }) {
             if (known.exists && known.data().userId !== userId) fail(403, 'Catatan operasional bukan milik akun ini.');
             if (known.exists && known.data().status === 'paid') {
                 if (mode === 'reopen_legacy') {
-                    if (known.data().financeRecordId || known.data().entryMode !== 'legacy_paid') fail(409, 'Pembayaran ini terhubung ke Keuangan. Hapus pengeluarannya dari Keuangan untuk membatalkan pembayaran.');
+                    if (known.data().financeRecordId || !['legacy_paid','included'].includes(known.data().entryMode)) fail(409, 'Pembayaran ini terhubung ke Keuangan. Hapus pengeluarannya dari Keuangan untuk membatalkan pembayaran.');
                 } else { return { existing: present(known) }; }
             }
             const rows = await readGroup(transaction, db, userId, purchase.purchaseId);
@@ -60,7 +59,7 @@ async function settleOperations({ db, userId, input, now = new Date() }) {
             if (!Number.isSafeInteger(amount) || amount <= 0) fail(400, 'Nilai operasional melewati batas yang dapat dicatat.');
             return { prepared: { ref, data: { userId, purchaseId: purchase.purchaseId, yard, rate: purchase.rate, amount,
                 status: unpaidMode ? 'unpaid' : 'paid', paidDate,
-                financeRecordId: mode === 'pay' ? expenseRef.id : '', entryMode: unpaidMode ? 'mark_unpaid' : mode,
+                financeRecordId: '', entryMode: unpaidMode ? 'mark_unpaid' : mode === 'pay' ? 'included' : mode,
                 names: [...new Set(rows.map(row => row.namaKain).filter(Boolean))].join(' · '),
                 store: [...new Set(rows.map(row => row.toko).filter(Boolean))].join(' · '),
                 purchaseDate: purchaseDate(rows[0].tanggalBeli), note, updatedAt: now,
@@ -70,18 +69,8 @@ async function settleOperations({ db, userId, input, now = new Date() }) {
         const existing = details.filter(item => item.existing).map(item => item.existing);
         const total = prepared.reduce((sum, item) => sum + item.data.amount, 0);
         if (!Number.isSafeInteger(total)) fail(400, 'Total operasional terlalu besar.');
-        let expense = null;
-        if (mode === 'pay' && prepared.length) {
-            expense = { id: expenseRef.id, userId, jenis: 'pengeluaran', tipeBiaya: 'produksi', kategori: 'Operasional Belanja Kain', kategoriId: '',
-                jumlahPokok: total, adminFee: 0, jumlah: total, tanggal: paidDate, dibuatPada: now, source: SOURCE,
-                fabricShoppingPurchaseIds: prepared.map(item => item.data.purchaseId),
-                fabricShoppingItems: prepared.map(({ data }) => ({ purchaseId: data.purchaseId, yard: data.yard, rate: data.rate, amount: data.amount })),
-                catatan: 'Operasional belanja kain: ' + prepared.map(({ data }) => data.yard.toLocaleString('id-ID') + ' yard × Rp' + data.rate.toLocaleString('id-ID') + ' (N' + data.purchaseId.slice(0, 5).toUpperCase() + ')').join('; ') + (note ? '. ' + note : '') };
-            const { id, ...record } = expense;
-            transaction.set(expenseRef, record);
-        }
         for (const item of prepared) transaction.set(item.ref, item.data);
-        return { records: [...existing, ...prepared.map(item => ({ id: item.ref.id, ...item.data }))], expense, alreadyPaid: !prepared.length };
+        return { records: [...existing, ...prepared.map(item => ({ id: item.ref.id, ...item.data }))], expense: null, recordedAmount: total, alreadyPaid: !prepared.length };
     });
 }
 
@@ -106,3 +95,4 @@ async function cancelOperationsPayment({ db, userId, input, now = new Date() }) 
 }
 
 module.exports = { SOURCE, recordId, listOperations, settleOperations, cancelOperationsPayment };
+

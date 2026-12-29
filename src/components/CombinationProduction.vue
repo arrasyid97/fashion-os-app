@@ -647,6 +647,10 @@ async function reload(){
     try{await load();if(modelId.value&&props.mode==='production')await loadProducts(modelId.value);}
     catch(e){error.value=e.message}finally{busy.value=false}
 }
+function chooseStage(stage){
+    tab.value=stage;
+    if(!shown.value)openPanel();
+}
 async function openPanel(){
     if(scopedSettings.value){if(!busy.value)emit('close');return;}
     shown.value=!shown.value;
@@ -714,7 +718,7 @@ async function retry(){
         const result=await request(body);
         clearPending();
         notice.value='Pencatatan berhasil. Data tersimpan di server.';
-        if(body.action==='manualCut'){clearLengths();notice.value='Hasil potong tersimpan. Lanjutkan ke Buat batch jahit. Stok Kain tetap.';}
+        if(body.action==='manualCut'){clearLengths();notice.value='Hasil potong tersimpan. Lanjutkan ke Serahkan ke penjahit. Stok Kain tetap.';}
 if(body.action==='cut'||body.action==='cutMany'){cutRows.value=[];cutChecked.value=[];cutFilter.value='';pickedSources.value=[];if(body.action==='cutMany')notice.value='Berhasil menyimpan '+result.rows+' baris dari '+result.sources+' sumber kain dalam satu sesi.';}
         if(body.action==='reserve'||body.action==='reserveMany'){manualSewQty.value=null;batchRows.value=[];sewChecked.value=[];sewFilter.value='';clearBulk();tab.value='batches';if(body.action==='reserveMany')notice.value='Berhasil membuat '+result.rows+' batch varian dalam satu sesi jahit.';}
         if(body.action==='finish'||body.action==='cancel')qc.value=null;
@@ -794,13 +798,16 @@ function finish(){
 
 <template>
 <section class="production-workspace border border-slate-200 rounded-2xl bg-white p-4 sm:p-6 mb-6">
-    <div class="flex flex-wrap justify-between items-center gap-2">
-        <div><p v-if="mode==='production'" class="workspace-kicker">FASHION OS / WORKSPACE PRODUKSI</p><h3 class="font-bold text-lg sm:text-xl text-slate-800">{{ mode==='settings'?'Spesifikasi Produksi'+(scopedSettings?' — '+settingsLabel:''):'Pengelolaan Produksi & Stok Potongan' }}</h3><p class="text-sm text-slate-500">{{ mode==='settings'?'Atur standar bahan dan ampar untuk model yang dipilih.':'Kelola pemotongan, stok komponen, penjahitan dan QC dalam satu alur.' }}</p></div>
-        <div class="flex gap-2">
-            <button type="button" class="bg-indigo-50 text-indigo-700 font-semibold rounded-lg px-3 py-2 text-sm" @click="info=!info">ⓘ Informasi</button>
-            <button type="button" class="bg-indigo-600 text-white rounded-lg px-3 py-2 text-sm font-semibold" :disabled="scopedSettings&&busy" @click="openPanel">{{ shown?'Tutup':mode==='settings'?'Atur Spesifikasi':'Kelola Produksi' }}</button>
-        </div>
+    <div v-if="mode==='settings'" class="flex flex-wrap justify-between items-center gap-2">
+        <h3 class="font-bold text-lg">Spesifikasi Produksi{{scopedSettings?' · '+settingsLabel:''}}</h3>
+        <button type="button" @click="info=!info">Panduan</button>
+        <button type="button" class="workspace-primary" :disabled="busy" @click="openPanel">{{shown?'Tutup':'Atur spesifikasi'}}</button>
     </div>
+    <nav v-else class="workspace-tabs" aria-label="Alur produksi">
+        <button v-for="t in [{id:'manual',name:'Potong kain'},{id:'stock',name:'Sisa potongan'},{id:'reserve',name:'Serahkan ke penjahit'+(batchRows.length?' ('+batchRows.length+')':'')},{id:'batches',name:'Terima & QC'},{id:'defects',name:'Cacat kain'}]" :key="t.id" type="button" class="workspace-tab" :disabled="busy" :aria-pressed="shown&&tab===t.id" :class="shown&&tab===t.id?'is-active':''" @click="chooseStage(t.id)">{{ t.name }}</button>
+        <button v-if="shown" type="button" :disabled="busy" class="text-sm font-semibold px-2 text-indigo-700" @click="reload">Muat ulang</button>
+        <button v-if="shown" type="button" class="text-sm font-semibold px-2" @click="shown=false">Tutup</button>
+    </nav>
     <div v-if="info" class="border rounded-lg bg-slate-50 p-4 mt-3 text-sm text-slate-700 space-y-2">
         <template v-if="mode==='settings'"><h4 class="font-bold">Panduan spesifikasi produksi</h4><p>Pilih varian dari model yang sedang dikelola. Model bahan tunggal tidak memerlukan panel tambahan. Untuk model dengan komponen tambahan, spesifikasi panel berlaku pada semua warna dalam ukuran yang dipilih. Periksa ampar dalam cm (1 yard = 90 cm). Pengaturan tidak mengubah stok atau biaya historis.</p></template><template v-else><h4 class="font-bold">Alur produksi</h4>
 <p>Pilih varian dan kain dari Pengaturan, lalu isi cm per baju dan jumlah potong. Di bagian Jahit, pilih hasil potong yang siap dan cocokkan SKU. Hanya barang lolos QC yang menambah inventaris.</p>
@@ -827,10 +834,6 @@ function finish(){
         <div v-if="pending" class="p-3 rounded-lg border border-amber-300 text-sm">
             <p v-if="!pendingInScope">Ada permintaan lama yang belum terkonfirmasi untuk model atau menu lain. Buka model asal atau halaman produksi untuk menyelesaikannya. Tidak akan dikirim dari model ini.</p><p v-else>Permintaan belum terkonfirmasi. Jangan input ulang. Tombol ini mengirim ID operasi yang sama untuk mencegah pencatatan ganda.</p>
             <button type="button" :disabled="busy || !subscriptionActive || !pendingInScope" class="mt-2 font-bold text-indigo-600 disabled:opacity-50" @click="retry">Coba lagi permintaan yang sama</button>
-        </div>
-        <div v-if="mode==='production'" class="workspace-tabs">
-            <button v-for="t in [{id:'manual',name:'Pemotongan kain'},{id:'stock',name:'Stok potongan'},{id:'reserve',name:'Buat batch jahit'+(batchRows.length?' ('+batchRows.length+')':'')},{id:'batches',name:'Batch & hasil QC'},{id:'defects',name:'Cacat kain'}]" :key="t.id" type="button" class="workspace-tab" :class="tab===t.id?'is-active':''" @click="tab=t.id">{{ t.name }}</button>
-            <button type="button" class="px-3 py-2 text-indigo-600 text-sm font-semibold" :disabled="busy" @click="reload">Muat ulang</button>
         </div>
 <section v-if="mode==='production'&&tab==='manual'" class="bulk-panel space-y-4 text-sm">
 <h4 class="font-bold text-lg">Catat hasil potong</h4>
@@ -1186,6 +1189,7 @@ function finish(){
                 <div class="flex gap-2"><button type="button" :disabled="busy||!!pending" class="text-slate-600" @click="qc=null">Batal</button><button type="submit" :disabled="!canWrite" class="bg-emerald-600 text-white rounded px-3 py-2">Konfirmasi &amp; Masuk Inventaris</button></div>
             </form>
             </article>
+            <details class="rounded-xl border p-3"><summary class="cursor-pointer text-sm font-semibold text-slate-600">Kelola riwayat dan arsip batch</summary>
             <div class="flex flex-wrap justify-between items-center gap-2"><h4 class="font-bold">{{ showArchivedBatches?'Arsip batch yang dihapus':'Riwayat batch terbaru' }} <span class="text-xs text-slate-500 font-normal">({{ visibleHistory.length }} catatan)</span></h4><button type="button" @click="showArchivedBatches=!showArchivedBatches" class="text-indigo-600 font-semibold text-xs">{{ showArchivedBatches?'Kembali ke riwayat':'Lihat arsip ('+archivedHistory.length+')' }}</button></div>
             <p class="text-xs text-slate-500">Maksimal 60 batch terbaru + batch aktif. Menghapus riwayat tidak membatalkan stok atau HPP.</p>
             <p v-if="!visibleHistory.length" class="text-sm text-slate-500">{{ showArchivedBatches?'Belum ada arsip.':'Belum ada riwayat.' }}</p>
@@ -1196,6 +1200,7 @@ function finish(){
                 <details v-if="b.repairs?.length"><summary class="text-indigo-600 cursor-pointer">Riwayat kain pengganti</summary><p v-for="r in b.repairs" :key="r.id">{{ r.part }} · {{ r.affected }} pcs · {{ repairSourceLabel(r) }} · {{ r.costUnverified?'Modal belum terverifikasi':money(r.cost) }} — {{ r.reason }}</p></details>
                 <details><summary class="text-indigo-600 cursor-pointer">Rincian potongan</summary><p v-for="a in b.allocations" :key="a.lotId">{{ a.role==='main'?'Utama':'Kombinasi' }} · {{ a.sourceCode }} · {{ a.qty }} set · {{ money(a.cost) }}</p></details>
             </article>
+            </details>
         </div>
     </div>
 </section>
@@ -1205,8 +1210,8 @@ function finish(){
 .production-workspace{color:#1e293b;box-shadow:0 2px 10px rgb(15 23 42 / 4%)}
 .workspace-kicker{font-size:10px;letter-spacing:.12em;font-weight:700;color:#64748b;margin:0 0 5px}
 .workspace-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:5px;background:#f1f5f9;border-radius:12px}
-.workspace-tab{padding:10px 14px;border-radius:8px;font-size:13px;font-weight:600;color:#475569;background:transparent;text-align:left}
-.workspace-tab.is-active{background:white;color:#4338ca;box-shadow:0 1px 4px #cbd5e1}
+.workspace-tab{flex:1 1 auto;text-align:center;padding:12px 14px;border-radius:8px;font-size:13px;font-weight:600;color:#475569;background:transparent}
+.workspace-tab:hover{background:#e4e9fa}.workspace-tab.is-active{background:#4338ca;color:white;box-shadow:0 1px 4px #cbd5e1}
 .workspace-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .workspace-metrics>div{padding:14px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;min-width:0}
 .workspace-metrics span{display:block;color:#64748b;font-size:12px}

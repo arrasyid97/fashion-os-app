@@ -2,6 +2,8 @@
 /* global defineProps, defineExpose, defineEmits */
 import {ref,computed,watch,onMounted} from 'vue';
 import {auth} from '../firebase.js';
+import {GoogleAuthProvider,reauthenticateWithPopup} from 'firebase/auth';
+import sheets from '../../server/finished-sheets.cjs';
 import production from '../../server/production-summary.cjs';
 const props=defineProps({userId:String,subscriptionActive:Boolean});
 const emit=defineEmits(['started','scope']);
@@ -40,13 +42,52 @@ const rows=computed(()=>{
 const totals=computed(()=>rows.value.reduce((a,r)=>{for(const k of ['main','panel','sent','good','reject','labor','cutEstimate','unknown','open','openEstimate'])a[k]+=r[k];return a;},{main:0,panel:0,sent:0,good:0,reject:0,labor:0,cutEstimate:0,unknown:0,open:0,openEstimate:0}));
 const detail=computed(()=>[...cuts.value.map(x=>({...x,day:x.date,roleLabel:x.role==='panel'?'Potong panel':'Potong utama',output:x.qty,amount:x.role==='main'&&x.cutRate!=null?x.qty*x.cutRate:null})),...sewing.value.flatMap(x=>[...(inPeriod(x.workDate)?[{...x,id:x.id+'-sent',day:x.workDate,roleLabel:'Penyerahan jahit',output:x.qty,amount:null}]:[]),...(inPeriod(x.finishedDate)?[{...x,id:x.id+'-qc',day:x.finishedDate,roleLabel:'Setoran / QC',output:x.good,amount:x.labor}]:[])])].sort((a,b)=>b.day.localeCompare(a.day)));
 function csv(){const safe=v=>{let s=String(v??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const lines=[['Tanggal','Kegiatan','Pekerja','Model','Warna','Ukuran','Hasil','Biaya tercatat/estimasi potong','Sesi','Kain','Roll','Cm per set','Total cm','Cm per yard','Biaya kain'],...detail.value.map(x=>[x.day,x.roleLabel,x.worker,x.model,x.color,x.size,x.output,x.amount,x.session,x.fabric,x.measure?.roll,x.measure?.perCm,x.measure?.totalCm,x.measure?.basis,x.measure?.cost])];const blob=new Blob(['\ufeff'+lines.map(x=>x.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='laporan-produksi-'+from.value+'-'+to.value+'.csv';a.click();URL.revokeObjectURL(url);}
-const tab=ref('Laporan per Status'),tabs=['Analisis Model','Ringkasan Jadi','Laporan per Status','Laporan Semuanya'];
-const status=ref('all'),query=ref(''),archive=ref(false),saving=ref(false),paidDate=ref(today()),notice=ref('');
+const tab=ref('Proses'),tabs=['Proses','Selesai','Analisis Model','Semua kegiatan','Upah'];
+const exporting=ref(false),sheetLink=ref(''),sheetNotice=ref(''),copied=ref(false);
+const finished=computed(()=>sheets.finished(sewing.value,from.value,to.value));
+const hasGoogle=computed(()=>loaded.value&&auth.currentUser?.providerData.some(p=>p.providerId==='google.com'));
+watch([finished,archive],()=>{sheetLink.value='';sheetNotice.value='';copied.value=false;});
+async function createSheet(){
+ if(!hasGoogle.value||exporting.value||!finished.value.length)return;
+ const user=auth.currentUser,items=finished.value;
+ if(!user||user.uid!==props.userId)return;
+ const title='Fashion OS · Produksi selesai '+from.value+' — '+to.value+(archive.value?' · Arsip':'');
+ exporting.value=true;sheetNotice.value='';copied.value=false;
+ try{
+  const provider=new GoogleAuthProvider();
+  provider.addScope('https://www.googleapis.com/auth/drive.file');
+  const result=await reauthenticateWithPopup(user,provider);
+  const token=GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+  if(!token||items!==finished.value||user.uid!==auth.currentUser?.uid)throw Error();
+  const res=await fetch('https://sheets.googleapis.com/v4/spreadsheets?fields=spreadsheetUrl',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(sheets.workbook(items,title))});
+  if(!res.ok){sheetNotice.value='Google belum menerima ekspor. Gunakan Salin tabel di bawah ini.';return;}
+  const out=await res.json();
+  if(!out.spreadsheetUrl?.startsWith('https://docs.google.com/spreadsheets/'))throw Error();
+  if(user.uid===auth.currentUser?.uid&&items===finished.value)sheetLink.value=out.spreadsheetUrl;
+ }catch{sheetNotice.value='Ekspor belum dapat dikonfirmasi. Cek Google Drive atau gunakan Salin tabel.';}
+ finally{exporting.value=false;}
+}
+async function copySheet(){
+ const items=finished.value;
+ if(!items.length)return;
+ const text=sheets.copyText(items);
+ try{
+  if(window.ClipboardItem){
+   const html='<table>'+text.split('\n').map((line,i)=>'<tr>'+line.split('\t').map(v=>'<td style="padding:8px;background-color:'+(i?(i%2?'#eef5fa':'#ffffff'):'#172e50')+';color:'+(i?'#172e50':'#ffffff')+';font-weight:'+(i?'normal':'bold')+'">'+v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</td>').join('')+'</tr>').join('')+'</table>';
+   await navigator.clipboard.write([new window.ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'}),'text/html':new Blob([html],{type:'text/html'})})]);
+  }else await navigator.clipboard.writeText(text);
+  copied.value=true;sheetNotice.value='';
+ }catch{
+  try{await navigator.clipboard.writeText(text);copied.value=true;sheetNotice.value='';}
+  catch{sheetNotice.value='Izinkan akses papan klip untuk menyalin tabel.';}
+ }
+}
+const query=ref(''),archive=ref(false),saving=ref(false),paidDate=ref(today()),notice=ref('');
 const report=computed(()=>production.summary(cuts.value,sewing.value,from.value,to.value));
 const amount=computed(()=>report.value.totals);
-const jobs=computed(()=>report.value.jobs.filter(x=>(status.value==='all'||x.open===(status.value==='open'))&&norm([x.label,x.worker,x.id].join(' ')).includes(norm(query.value))));
-const visibleModels=computed(()=>report.value.models.filter(m=>tab.value!=='Ringkasan Jadi'||m.good+m.reject>0));
-const subtitle=computed(()=>tab.value==='Ringkasan Jadi'?'Hasil berdasarkan tanggal QC.':tab.value==='Analisis Model'?'Potong dan serah sesuai periode. Dalam proses mencakup pekerjaan yang masih terbuka.':'');
+const jobs=computed(()=>report.value.jobs.filter(x=>x.open&&norm([x.label,x.worker,x.id].join(' ')).includes(norm(query.value))));
+const visibleModels=computed(()=>report.value.models);
+const subtitle=computed(()=>tab.value==='Analisis Model'?'Potong dan serah sesuai periode. Dalam proses mencakup pekerjaan yang masih terbuka.':'');
 async function post(body){
  if(saving.value||busy.value||!props.subscriptionActive||data.value.archive)return;
  const u=auth.currentUser;
@@ -58,7 +99,7 @@ async function post(body){
   const r=await response.json();
   if(!response.ok)throw Error(r.message||'Perbarui laporan sebelum mencoba lagi.');
   if(r.changed==='workspace'){
-   emit('started');worker.value=model.value=query.value='';kind.value=status.value='all';tab.value='Laporan per Status';
+   emit('started');worker.value=model.value=query.value='';kind.value='all';tab.value='Proses';
    from.value=today().slice(0,7)+'-01';to.value=today();
    notice.value='Produksi baru aktif. Data sebelumnya masuk arsip. Stok Inventaris dan kain tetap.';
   }else notice.value='Pembayaran '+money(r.total)+' tercatat di Produksi.';
@@ -75,12 +116,12 @@ function pay(f){
  post({action:'recordWages',ids:items.map(x=>x.id),kind:f.kind,worker:f.worker,workerId:f.workerId,total,date:paidDate.value});
 }
 function switchArchive(target){
- archive.value=target;worker.value=model.value=query.value='';kind.value=status.value='all';notice.value='';reload();
+ archive.value=target;worker.value=model.value=query.value='';kind.value='all';notice.value='';reload();
 }
 </script>
 <template>
 <section class="border border-slate-200 rounded-2xl p-4 sm:p-5 mb-5 space-y-4 bg-white">
- <div class="flex flex-wrap justify-between gap-2 items-start"><div><p class="text-xs font-bold tracking-widest text-slate-500">FASHION OS / LAPORAN OPERASIONAL</p><h3 class="text-lg font-bold text-slate-800">Laporan Produksi</h3><p class="text-xs text-slate-500">Pantau pekerjaan, hasil jadi, dan pembayaran per pekerja.</p></div><button type="button" @click="csv" :disabled="!loaded||busy||data.truncated||!detail.length" class="border rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ekspor CSV</button></div>
+ <div class="flex flex-wrap justify-between gap-2 items-start"><div><p class="text-xs font-bold tracking-widest text-slate-500">RINGKASAN &amp; LAPORAN</p><h3 class="text-lg font-bold text-slate-800">Laporan Produksi</h3><p class="text-xs text-slate-500">Pilih periode untuk melihat hasil QC dan upah. Pekerjaan yang masih berjalan tetap ditampilkan.</p></div><button type="button" @click="csv" :disabled="!loaded||busy||data.truncated||!detail.length" class="border rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">CSV kegiatan</button></div>
  <div class="grid grid-cols-2 lg:grid-cols-5 gap-2 text-xs font-medium">
   <label>Dari tanggal<input type="date" v-model="from" class="report-field"></label><label>Sampai tanggal<input type="date" v-model="to" class="report-field"></label>
   <label>Jenis pekerjaan<select v-model="kind" class="report-field"><option value="all">Semua</option><option value="cut">Pemotongan</option><option value="sew">Jahit / maklun</option></select></label>
@@ -90,7 +131,7 @@ function switchArchive(target){
  </div>
  <div class="flex gap-2 items-center"><button type="button" @click="reload" :disabled="busy||!from||!to||from>to" class="bg-indigo-600 text-white rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">{{busy?'Memuat…':'Tampilkan laporan'}}</button><span v-if="loaded" class="text-xs text-slate-500">{{from}} — {{to}}</span></div>
  <p v-if="error" role="alert" class="text-sm text-red-700">{{error}}</p><p v-if="data.truncated" class="text-sm text-amber-800">Data melebihi batas laporan. Persempit tanggal sebelum menghitung upah.</p>
- <div v-if="loaded" class="flex items-center justify-between flex-wrap gap-3 rounded-xl bg-slate-50 p-3">
+ <details v-if="loaded" :open="data.archive" class="text-xs text-slate-600"><summary class="cursor-pointer">{{data.archive?'Arsip aktif · kembali ke periode terbaru':'Arsip dan pengaturan periode produksi'}}</summary> <div  class="flex items-center justify-between flex-wrap gap-3 rounded-xl bg-slate-50 p-3">
   <template v-if="!data.live"><div class="text-sm"><b>Mulai dari nol</b><p>Arsipkan seluruh data produksi lama akun ini. Inventaris dan stok kain tetap.</p></div>
    <button class="secondary" :disabled="saving||!subscriptionActive" @click="startNew">Mulai produksi baru</button></template>
   <template v-else><button v-if="!data.independent&&!data.archive" class="secondary" :disabled="saving||!subscriptionActive" @click="startNew">Mulai produksi baru</button>
@@ -98,6 +139,7 @@ function switchArchive(target){
    <strong>{{data.archive?'Arsip produksi sebelumnya · hanya lihat':'Produksi aktif'}}</strong>
    <button class="secondary" :disabled="saving" @click="switchArchive(!data.archive)">{{data.archive?'Kembali ke produksi aktif':'Lihat arsip sebelumnya'}}</button></template>
  </div>
+</details>
  <p v-if="notice" role="status" class="text-emerald-800 text-sm">{{notice}}</p>
  <template v-if="loaded&&!data.truncated">
   <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -112,29 +154,47 @@ function switchArchive(target){
    <p class="text-slate-500 mt-2">Mengikuti tanggal dan model, terpisah dari upah dan HPP.</p>
    <div v-for="d in losses" :key="d.id" class="flex flex-wrap justify-between gap-2 py-2 border-t mt-2"><span>{{d.date}} · {{d.model}} · {{d.color}} · {{d.size}} · {{d.fabric}} · {{d.part}} · {{d.cm}} cm</span><b>{{money(d.cost)}}</b></div>
   </details>
-  <div class="flex flex-wrap gap-2"><button v-for="name in tabs" :key="name" class="secondary" :aria-pressed="tab===name" @click="tab=name">{{name}}</button></div>
-  <template v-if="tab==='Laporan per Status'">
-   <div class="flex flex-wrap gap-2"><select v-model="status" aria-label="Status produksi" class="report-field !w-auto"><option value="all">Semua status</option><option value="open">Sedang proses</option><option value="done">Selesai</option></select>
+  <nav class="report-nav" aria-label="Laporan produksi"><button v-for="name in tabs" :key="name" class="secondary" :aria-pressed="tab===name" @click="tab=name">{{name}}</button></nav>
+  <template v-if="tab==='Selesai'">
+   <div class="export-bar">
+    <div><h4 class="font-bold text-slate-900">Hasil QC · {{finished.length}} batch</h4>
+    <p v-if="kind==='cut'">Pilih Semua atau Jahit / maklun pada jenis pekerjaan.</p>
+    <p v-else>{{from}} – {{to}} · {{amount.good}} pcs lolos · {{amount.reject}} pcs tidak lolos</p>
+    <small v-if="finished.length">{{hasGoogle?'Buat file baru di Google Drive dengan akun Google yang sama.':'Salin tabel, buka Google Sheets lalu tempel di sel A1.'}}</small></div>
+    <div v-if="finished.length" class="flex flex-wrap gap-2 items-center">
+     <a v-if="sheetLink" :href="sheetLink" target="_blank" rel="noopener noreferrer" class="sheets-action">Buka laporan Google Sheets ↗</a>
+     <button v-else-if="hasGoogle" class="sheets-action" :disabled="exporting" @click="createSheet">{{exporting?'Menyiapkan…':'Ekspor ke Google Sheets'}}</button>
+     <button class="secondary" :disabled="exporting" @click="copySheet">Salin tabel</button>
+     <a v-if="copied" href="https://sheets.new" target="_blank" rel="noopener noreferrer" class="sheets-action">Buka Google Sheets ↗</a>
+    </div>
+   </div>
+   <p v-if="sheetNotice||copied" role="status" class="text-sm">{{copied?'Tabel disalin. Buka Google Sheets dan tempel di A1 dengan Ctrl + V.':sheetNotice}}</p>
+   <p v-if="!finished.length" class="text-sm text-slate-500">Belum ada hasil QC sesuai pilihan.</p>
+   <div v-else class="overflow-auto max-h-96"><table class="report-table"><thead><tr><th>Tanggal QC</th><th>Model · warna · ukuran</th><th>Pekerja</th><th>Lolos</th><th>Tidak lolos</th><th>Total modal</th><th>HPP / pcs</th></tr></thead>
+   <tbody><tr v-for="x in finished" :key="x.id"><td>{{x.finishedDate}}</td><td>{{x.model}} · {{x.color}} · {{x.size}}</td><td>{{x.worker||'—'}}</td><td>{{x.good}}</td><td>{{x.reject}}</td><td>{{x.totalCost==null?'—':money(x.totalCost)}}</td><td>{{x.hpp==null?'—':money(x.hpp)}}</td></tr></tbody></table></div>
+  </template>
+  <template v-else-if="tab==='Proses'">
+   <div class="flex flex-wrap gap-2">
     <input class="report-field flex-1 min-w-40" v-model="query" placeholder="Cari model, pekerja atau kode batch" aria-label="Cari pekerjaan">
    </div>
-   <div class="overflow-auto max-h-96"><table class="report-table"><thead><tr><th>Status</th><th>Model · warna · ukuran</th><th>Pekerja</th><th>Diserahkan</th><th>Jumlah</th><th>Lolos / gagal QC</th><th>Selesai</th><th>Jasa</th></tr></thead>
-    <tbody><tr v-for="j in jobs" :key="j.id"><td><b :class="j.open?'text-amber-700':'text-emerald-700'">{{j.open?'Sedang proses':'Selesai'}}</b></td><td>{{j.label}}<small class="block text-slate-500">{{j.id}}</small></td><td>{{j.worker||'—'}}</td><td>{{j.workDate}}</td><td>{{j.qty}} pcs</td><td>{{j.open?'—':j.good+' / '+j.reject}}</td><td>{{j.finishedDate||'—'}}</td><td>{{j.open?(j.suggestedLaborRate==null?'—':'Est. '+money(j.qty*j.suggestedLaborRate)):j.labor==null?'—':money(j.labor)}}</td></tr></tbody>
+   <div class="overflow-auto max-h-96"><table class="report-table"><thead><tr><th>Model · warna · ukuran</th><th>Pekerja</th><th>Diserahkan</th><th>Jumlah</th><th>Estimasi jasa</th></tr></thead>
+    <tbody><tr v-for="j in jobs" :key="j.id"><td>{{j.label}}<small class="block text-slate-500">{{j.id}}</small></td><td>{{j.worker||'—'}}</td><td>{{j.workDate}}</td><td>{{j.qty}} pcs</td><td>{{j.suggestedLaborRate==null?'—':money(j.qty*j.suggestedLaborRate)}}</td></tr></tbody>
    </table></div>
-   <p v-if="!jobs.length" class="text-sm text-slate-600">Belum ada pekerjaan jahit sesuai pilihan.</p>
+   <p v-if="!jobs.length" class="text-sm text-slate-600">Tidak ada pekerjaan yang sedang dijahit. Lihat tab Selesai untuk hasil QC.</p>
    <p class="text-xs text-slate-500">Pekerjaan terbuka tetap terlihat meski diserahkan sebelum periode ini. Estimasi jahit berjalan {{money(amount.estimate)}} belum masuk tagihan. Pekerjaan selesai mengikuti tanggal QC.</p>
   </template>
-  <template v-else-if="tab==='Laporan Semuanya'">
+  <template v-else-if="tab==='Semua kegiatan'">
    <div class="overflow-auto max-h-96"><table class="report-table"><thead><tr><th>Tanggal</th><th>Kegiatan</th><th>Pekerja</th><th>Varian</th><th>Jumlah</th><th>Kain terpakai</th><th>Jasa</th></tr></thead>
     <tbody><tr v-for="x in detail" :key="x.id"><td>{{x.day}}</td><td>{{x.roleLabel}}</td><td>{{x.worker||'—'}}</td><td>{{x.model}} · {{x.color}} · {{x.size}}</td><td>{{x.output}}</td><td><template v-if="x.measure">{{x.fabric}} · Roll {{x.measure.roll}}<br>{{x.measure.perCm}} cm × {{x.qty}} = {{x.measure.totalCm}} cm<br>{{money(x.measure.cost)}}</template><span v-else>—</span></td><td>{{x.amount==null?'—':money(x.amount)}}</td></tr></tbody></table></div>
    <p v-if="!detail.length">Belum ada kegiatan dalam periode ini.</p>
   </template>
-  <template v-else>
+  <template v-else-if="tab==='Analisis Model'">
    <p class="text-sm">{{subtitle}}</p>
    <div class="overflow-auto max-h-96"><table class="report-table"><thead><tr><th>Model · warna · ukuran</th><template v-if="tab==='Analisis Model'"><th>Potong utama</th><th>Panel</th><th>Diserahkan</th><th>Proses</th><th>Jasa potong</th></template><th>Lolos QC</th><th>Gagal QC</th><th>Jasa jahit</th></tr></thead>
    <tbody><tr v-for="m in visibleModels" :key="m.key"><td>{{m.label}}</td><template v-if="tab==='Analisis Model'"><td>{{m.main}}</td><td>{{m.panel}}</td><td>{{m.sent}}</td><td>{{m.open}}</td><td>{{money(m.cut)}}</td></template><td>{{m.good}}</td><td>{{m.reject}}</td><td>{{money(m.labor)}}</td></tr></tbody></table></div>
    <p v-if="!visibleModels.length">Belum ada hasil sesuai pilihan.</p>
   </template>
-  <div class="border-t pt-4 space-y-3">
+  <div v-if="tab==='Upah'" class="space-y-3">
    <h3 class="font-bold text-lg">Pembayaran pekerja</h3>
    <div class="grid gap-2 sm:grid-cols-3">
     <div class="metric">Total jasa<strong>{{money(amount.cut+amount.sew)}}</strong></div>
@@ -151,13 +211,22 @@ function switchArchive(target){
    </td></tr></tbody></table></div>
    <p v-if="!report.fees.length" class="text-sm">Belum ada jasa yang ditagihkan.</p>
   </div>
-  <details><summary class="text-indigo-700 cursor-pointer font-semibold text-sm">Produktivitas per pekerja</summary>
+  <details v-if="tab==='Upah'"><summary class="text-indigo-700 cursor-pointer font-semibold text-sm">Produktivitas per pekerja</summary>
   <div class="overflow-x-auto"><table class="report-table"><thead><tr><th>Pekerja</th><th>Jenis</th><th>Utama</th><th>Panel</th><th>Diserahkan</th><th>Lolos QC</th><th>Tidak lolos</th><th>Estimasi cutting</th><th>Jasa aktual</th><th>Estimasi jasa terbuka</th></tr></thead><tbody><tr v-for="r in rows" :key="r.key"><td><strong>{{r.name}}</strong></td><td>{{r.role}}</td><td>{{r.main}}</td><td>{{r.panel}}</td><td>{{r.sent}}</td><td>{{r.good}}</td><td>{{r.reject}}</td><td>{{r.role==='Tukang potong'?money(r.cutEstimate):'—'}}<small v-if="r.unknown" class="block text-amber-700">Tarif belum lengkap</small></td><td>{{r.role==='Tukang potong'?'—':money(r.labor)}}</td><td>{{r.role==='Tukang potong'?'—':money(r.openEstimate)}}</td></tr><tr v-if="!rows.length"><td colspan="10">Tidak ada data sesuai filter.</td></tr></tbody></table></div>
   </details>
  </template>
 </section>
 </template>
 <style scoped>
+.report-nav,.export-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#f1f5f9;border-radius:14px;padding:6px}
+.report-nav .secondary{flex:1;border:none;background:transparent;white-space:nowrap}
+.report-nav .secondary[aria-pressed=true],.report-nav .secondary:hover{background:#283e73;color:white}
+.export-bar{justify-content:space-between;padding:16px;background:#edf9f4;font-size:14px;color:#315647}
+.sheets-action{background:#08784e;color:white;padding:10px 14px;border-radius:9px;font-weight:600;font-size:13px}
+.report-table{width:100%;text-align:left;font-size:13px;white-space:nowrap}
+.report-table td,.report-table th{padding:12px;border-bottom:1px solid #e2e8f0}
+.report-table tr:hover{background:#f8fafc}
+
 .secondary{font-size:13px;line-height:1.3;border-radius:10px;border:1px solid #cbd5e1;color:#334155;background:white;padding:10px 13px;font-weight:600}
 .secondary:hover,.secondary[aria-pressed=true]{color:white;background:#4338ca;border-color:#4338ca}
 .secondary:disabled{opacity:.5}
