@@ -59,7 +59,7 @@ function evaluate(result,platform){
  }
  return out;
 }
-module.exports={readBep,compare,evaluate};
+module.exports={readBep,compare,evaluate:strategy};
 
 // Compare equal, completed windows against today's chosen business threshold.
 function outlook(days,threshold,target,ready7,ready14){
@@ -103,3 +103,113 @@ function growthBlock(plan,percent,omzet,cap){
 }
 module.exports.outlook=outlook;
 module.exports.growthBlock=growthBlock;
+
+// Only compare the same model and store over completed days supplied by the engine.
+function funnel(rows,review,shopee){
+ if(!review.ready14)return null;
+ const stats=(start,end)=>{
+  const days=rows.filter(r=>r.date>=start&&r.date<=end);
+  if(days.length!==7||days.some(r=>![r.views,r.clicks,r.orderCount].every(n=>Number.isFinite(n)&&n>=0)))return null;
+  const sum=k=>days.reduce((n,r)=>n+r[k],0);
+  const views=sum('views'),clicks=sum('clicks');
+  if(views<clicks||clicks<30)return null;
+  return {ctr:clicks/views,cpc:sum('spend')/clicks,orders:sum('orderCount')/clicks};
+ };
+ const a=stats(review.start,review.end),b=stats(review.previousStart,review.previousEnd);
+ if(!a||!b)return null;
+ if(a.orders<b.orders*.8)return 'Pesanan toko per klik turun lebih dari 20%. '+(shopee?'Cek stok ukuran, harga akhir dan voucher produk.':'Cocokkan isi video dengan produk, harga dan stok di keranjang.');
+ if(a.ctr<b.ctr*.8)return 'Rasio klik turun lebih dari 20%. '+(shopee?'Uji satu foto utama atau judul produk.':'Uji pembuka video baru dan pantau klik produk.');
+ if(a.cpc>b.cpc*1.2)return 'Biaya per klik naik lebih dari 20%. '+(shopee?'Bandingkan hari promo dengan hari biasa.':'Bandingkan biaya klik antarkonten di TikTok.');
+ return null;
+}
+
+function strategy(raw,platform,rows){
+ const out={...evaluate(raw,platform)};
+ const {current:s,evaluation:e,week:a,previous:b,outlook:p}=out;
+ if(!e||!s||!rows)return out;
+ const shopee=platform==='shopee',boost=shopee&&e.boost==='on';
+ const manual=shopee?e.boost!=='na':s.mode!=='max';
+ const target=manual&&s.roas>0?s.roas:null;
+ const known=!shopee||e.boost!=='unknown';
+ const stable=e.ready14&&rows.filter(r=>r.date>=e.previousStart&&r.date<=e.end).every(r=>{
+  const t=r.settings;
+  return t.cap===s.cap&&t.base===s.base&&t.roas===s.roas&&
+   (shopee?(t.rapidBoost||'unknown')===e.boost:(t.mode||'target')===(s.mode||'target'));
+ });
+ const settled=e.ready14&&[a,b].every(w=>w.actualComplete&&w.spend>0&&w.qty>=5&&w.positiveDays>=3&&w.omzet>0);
+ const factor=boost ? 0.7 : 1;
+ const bep=p?.week.bep;
+ // Maximum spend preserving the chosen rupiah margin at observed volume.
+ const room=w=>w.profit+w.spend-s.target*w.qty;
+ const viable=settled&&[a,b].every(w=>room(w)>0);
+ const required=viable?Math.max(a.omzet/room(a),b.omzet/room(b)):null;
+ const floorFor=f=>Math.max(Math.floor(bep*100/f+1e-8)+1,Math.ceil((required||0)*100/f-1e-8))/100;
+ const floor=manual&&known&&bep&&viable&&stable?floorFor(factor):null;
+ const guide=out.targetGuide={
+  target,boostLow:boost&&target?target*factor:null,floor,
+  diagnosis:stable?funnel(rows,e,shopee):null,
+  change:e.ready14&&b.qty?100*(a.qty/b.qty-1):null,
+  costChange:e.ready14&&b.cpa>0&&a.cpa!=null?100*(a.cpa/b.cpa-1):null,
+  stable,settled,
+  follow:'Uji satu perubahan selama 7 hari penuh. Bandingkan pcs, biaya per pcs dan laba setelah pencairan. Cek batas rugi setiap hari.'
+ };
+ const hold=(action,reason)=>{
+  Object.assign(out,{action,reason,roas:s.roas,cap:Math.min(out.cap,s.cap),base:Math.min(out.base,s.base),growth:null,trial:null,choice:null});
+  return out;
+ };
+ const stop=(action,reason)=>{
+  guide.follow='Periksa harga, HPP, potongan dan biaya iklan sebelum mulai lagi. Batasi biaya uji berikutnya.';
+  return hold(action,reason);
+ };
+ if(/Jeda|risiko|batas tes/i.test(raw.action)||/Batas biaya tes tercapai/.test(raw.reason))
+  return stop(raw.action,raw.reason);
+ if(e.ready14&&[a,b].every(w=>w.actualComplete&&w.spend>0&&w.profit<0))
+  return stop('Jeda dan evaluasi','Dua pekan berturut-turut rugi setelah pencairan. Hentikan pengeluaran sementara meski pesanan bertambah.');
+ if(out.cap<s.cap)return out;
+ if(!e.ready14)guide.follow='Tunggu dua pekan yang bisa dibandingkan. Cek batas biaya dan rugi setiap hari.';
+ const changing=out.roas!==s.roas;
+ const expanding=out.growth||out.cap>s.cap||/aktifkan .*akselerasi/.test(out.action);
+ const weakMonth=p?.month.actual!=null&&p.month.actual<=bep;
+ const weakening=p?.longTrend<0&&p.trend<0;
+ if(out.alert&&(changing||expanding))return hold('Tahan perubahan',out.alert);
+ if(!bep&&(changing||expanding))return hold('Tahan perubahan','Isi ROAS impas sebelum menguji target atau tambahan biaya.');
+ if(!e.ready7||!bep)return out;
+ if(stable&&[p.week,p.prior].every(w=>w.actual!=null&&w.actual<=bep)&&!settled){
+  const recovering=p.trend>0&&a.qty>b.qty&&a.cpa!=null&&a.cpa<=b.cpa;
+  if(!recovering)guide.follow='Cek data pesanan dan margin sebelum melanjutkan.';
+  return hold(recovering?'Pantau pemulihan tanpa tambahan biaya':'Jeda dan cek pencairan',
+   recovering?'Pcs dan ROAS membaik, tetapi dua pekan belum melewati impas. Tetap patuhi batas rugi.':'Dua pekan belum melewati impas. Data laba atau sampel penjualan belum cukup. Jangan tambah dana.');
+ }
+ if((expanding||changing&&out.roas<s.roas)&&(weakMonth||weakening||guide.diagnosis))
+  return hold('Tahan penambahan biaya',weakMonth?'ROAS 30 hari belum melewati impas.':weakening?'ROAS mingguan dan bulanan sama-sama melemah.':guide.diagnosis);
+ if(!manual)return out;
+ if(stable&&settled&&[p.week,p.prior].every(w=>w.actual!=null&&w.actual<=bep))
+  return hold('Tahan pengeluaran tambahan',p.trend>0?'ROAS membaik tetapi dua pekan belum melewati impas. Bandingkan margin pesanan cair dengan BEP yang dipakai.':'Dua pekan belum melewati impas. Cek harga, potongan dan laba cair sebelum meneruskan uji.');
+ if(!target||!known){
+  if(expanding||changing)return hold('Tahan perubahan',!target?'Catat target yang dipakai di marketplace.':'Status akselerasi Shopee belum diketahui.');
+  return out;
+ }
+ if(boost&&target<floorFor(.7)&&target>=floorFor(1)&&stable&&settled)
+  return hold('Uji matikan akselerasi','Pada skenario penyesuaian 30%, target tidak cukup untuk menjaga impas atau sisa laba per pcs. Pertahankan target dan anggaran selama uji.');
+ if(shopee&&/aktifkan .*akselerasi/.test(out.action)&&(!viable||target<floorFor(.7)))
+  return hold('Pertahankan akselerasi nonaktif','Skenario turun 30% belum memberi cukup ruang terhadap impas dan target laba.');
+ if((changing||expanding)&&(!viable||!settled))
+  return hold('Tahan perubahan','Perlu dua pekan dengan pencairan lengkap dan ruang biaya setelah target laba per pcs.');
+ if(stable&&settled&&!viable)
+  return hold('Tinjau harga dan HPP','Bahkan sebelum biaya iklan, sisa dana salah satu pekan belum cukup untuk target laba per pcs.');
+ if(changing&&out.roas<s.roas&&out.roas<floorFor(factor))
+  return hold('Jangan turunkan target','Usulan penurunan belum menjaga batas impas dan sisa laba kedua pekan.');
+ if(floor&&target<floor){
+  if(floor>1000)return hold('Tinjau margin produk','Acuan melebihi batas target. Periksa harga dan HPP sebelum menguji iklan.');
+  if(out.roas>target&&out.roas>=floor)return out;
+  const next=Math.min(floor,Math.round(target*1.05*100)/100);
+  if(next>=floor&&next<=1000&&!out.alert&&!out.utilization[1].over&&a.per<s.target&&b.per<s.target&&a.qty<=b.qty&&a.cpa>=b.cpa){
+   hold('Uji naikkan '+(shopee?'Target ROAS':'Target ROI'),'Laba per pcs dua pekan di bawah sasaran dan biaya per pcs tidak membaik. Ubah target saja, maksimal 5% pada uji ini.');
+   out.roas=next;
+   return out;
+  }
+  return hold('Tinjau target sebelum menambah biaya','Target di bawah acuan dua pekan. Cek margin dan konversi sebelum menaikkan target. Kenaikan besar bisa mengurangi penayangan.');
+ }
+ return out;
+}
+

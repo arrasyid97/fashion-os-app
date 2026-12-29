@@ -105,7 +105,7 @@ function weeklyAdjustment(a,b) {
     return severe ? .10 : .05;
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
-    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform);
+    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform,rows);
 }
 function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));

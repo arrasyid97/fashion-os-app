@@ -102,7 +102,7 @@ function selectGrowth(result,stock){
         reason:'Penjualan dan laba terjaga. Uji satu kenaikan selama tujuh hari penuh. Pertahankan target dan setelan lain. Evaluasi ulang sebelum menaikkan lagi.'};
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
-    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform);
+    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform,rows);
 }
 function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
