@@ -11690,11 +11690,8 @@ function removePromotionTier(modelName, channelId, tierIndex) {
 const combinationProductionRef = ref(null);
 const productionWorkReportRef = ref(null);
 const productionScopeLive=ref(true),productionGeneration=ref(0);
-const productionEntryModelId = ref('');
-const productionEntryModel = computed(() => (state.settings.modelProduk || []).find(m => m.id === productionEntryModelId.value));
 function openProductionEntry() {
-    productionEntryModelId.value = '';
-    showModal('chooseProductionModel');
+    combinationProductionRef.value?.openCutPicker();
 }
 function productionModelFor(item) {
     return (state.settings.modelProduk || []).find(m => m.id === item.modelProdukId);
@@ -11713,12 +11710,6 @@ function selectProductionModel(item, model, batchType) {
         item.processCostVersion=1;item.cuttingRate=p.cuttingRate;item.otherProcessRate=p.otherRate;item.processRatesConfigured=p.configured;item.biayaAlat=0;
     }
     if (batchType === 'new' && model.combinationRecipe) item.namaKain = model.combinationRecipe.mainFabric || '';
-}
-function enterSelectedProduction() {
-    const model = productionEntryModel.value;
-    if (!model || !isSubscriptionActive.value) return;
-    hideModal();
-    combinationProductionRef.value?.openForModel(model.id);
 }
 function routeCombinationFromRow(item) {
     const model = productionModelFor(item);
@@ -26497,18 +26488,6 @@ BAJU-PUTIH-M</pre>
     </form>
 </div>
 
-<div v-if="uiState.modalType === 'chooseProductionModel'" class="bg-white rounded-xl shadow-xl p-4 sm:p-6 max-w-xl w-full max-h-[85vh] overflow-y-auto">
-    <h3 class="text-xl font-bold">Buat Batch Produksi</h3>
-    <p class="text-sm text-slate-500 my-3">Pilih model, warna, dan ukuran. Sistem memilih alur produksi yang sesuai.</p>
-    <ProductionModelPicker v-model="productionEntryModelId" :models="state.settings.modelProduk || []" />
-    <div v-if="productionEntryModel" class="mt-3 bg-indigo-50 rounded p-3 text-sm">
-        <strong>{{ productionEntryModel.namaModel.trim().toLowerCase()!=='syira' && productionEntryModel.combinationRecipe ? 'Produksi dengan kombinasi' : 'Produksi bahan tunggal' }}</strong>
-        <p v-if="productionEntryModel.namaModel.trim().toLowerCase()!=='syira' && productionEntryModel.combinationRecipe">{{ productionEntryModel.combinationRecipe.panelName }} — {{ productionEntryModel.combinationRecipe.panelColor }} — {{ productionEntryModel.ukuran }}. Stok potongan diambil otomatis melalui alur batch jahit.</p>
-        <p v-else>Gunakan pencatatan bahan produksi biasa.</p>
-    </div>
-    <details class="mt-3 text-sm text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-600">Informasi</summary><p class="mt-2">Cari dengan minimal 2 huruf atau angka. Gabungkan nama, warna dan ukuran, misal sal mah XL. Model kombinasi masuk ke alur pemotongan dan alokasi stok. Model biasa masuk ke Detail Bahan Produksi.</p></details>
-    <div class="flex justify-end gap-2 mt-4 border-t pt-3"><button type="button" @click="hideModal" class="bg-slate-200 rounded px-4 py-2">Batal</button><button type="button" :disabled="!productionEntryModel || !isSubscriptionActive" @click="enterSelectedProduction" class="bg-indigo-600 text-white rounded px-4 py-2 font-semibold disabled:opacity-50">Lanjutkan</button></div>
-</div>
 <div v-if="uiState.modalType === 'addProduksi'" class="bg-white rounded-lg shadow-xl p-6 max-w-6xl w-full h-full md:max-h-[100vh] flex flex-col">
     <div class="flex items-center gap-4 mb-4">
         <h3 class="text-xl font-bold">Buat Batch Produksi Baru</h3>

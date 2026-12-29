@@ -1,6 +1,6 @@
 <script setup>
 /* global defineProps, defineEmits, defineExpose -- Vue compiler macros */
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import lengths from '../../server/production-length.cjs';
 import { auth } from '../firebase.js';
 import ProductionModelPicker from './ProductionModelPicker.vue';
@@ -176,7 +176,7 @@ function showLength(l){
  const m=l.measurement;
  return m?.method==='perPiece'?m.perCm+' cm × '+l.qty+' = '+m.totalCm+' cm':l.yard+' yard (lama)';
 }
-function clearLengths(){actualLines.value=[];rollInputs.value={};addActual();}
+function clearLengths(){actualLines.value=[];rollInputs.value={};cutFamily.value='';cutColors.value=[];cutIds.value=[];sameCount.value='';}
 
 const actualIndex=computed(()=>new Map(bulkVariants.value.map(m=>[m.id,m])));
 const actualModel=line=>actualIndex.value.get(line.mid);
@@ -196,18 +196,56 @@ function addActual(mid='',fabric=''){
  if(actualLines.value.length>=60)return;
  const line={mid,fabric,qty:'',used:'',panel:'',panelQty:'',roll:1,panelRoll:1};presetLength(line);actualLines.value.push(line);
 }
-addActual();
-const cutSearch=ref('');
-const cutMatches=computed(()=>bulkVariants.value.filter(m=>normalize(cutSearch.value).split(' ').every(k=>normalize([m.namaModel,m.warna,m.ukuran].join(' ')).includes(k))));
-function addMatches(){
- const fresh=cutMatches.value.filter(m=>!actualLines.value.some(l=>l.mid===m.id));
- if(!fresh.length)return;
- const kept=actualLines.value.filter(l=>l.mid||l.used!==''||l.qty!=='');
- if(fresh.length+kept.length>60){error.value='Persempit pencarian hingga maksimal 60 varian.';return;}
- actualLines.value=kept;
- for(const m of fresh)addActual(m.id);
- cutSearch.value='';
+const cutFamily=ref(''),cutColors=ref([]),cutIds=ref([]),sameCount=ref(''),picker=ref(null);
+const familyRows=computed(()=>bulkVariants.value.filter(m=>m.namaModel===cutFamily.value));
+const colorChoices=computed(()=>uniqueValues(familyRows.value,'warna'));
+const inList=computed(()=>new Set(actualLines.value.map(l=>l.mid)));
+const colorRows=computed(()=>colorChoices.value.filter(c=>cutColors.value.includes(c)).map(color=>({
+ color,items:familyRows.value.filter(m=>m.warna===color).sort((a,b)=>sizeRank(a)-sizeRank(b))
+})));
+const pendingCuts=computed(()=>bulkVariants.value.filter(m=>cutIds.value.includes(m.id)&&!inList.value.has(m.id)));
+const room=computed(()=>60-actualLines.value.length);
+function changeCutFamily(){
+ cutColors.value=uniqueValues(familyRows.value.filter(m=>cutIds.value.includes(m.id)),'warna');
 }
+function sizeRank(m){
+ const sizes=['XXS','XS','S','M','L','XL','XXL','XXXL','XXXXL','XXXXXL'];
+ const i=sizes.indexOf(String(m.ukuran).trim().toUpperCase());
+ return i<0?100:i;
+}
+function chooseColors(colors){
+ const removed=new Set(familyRows.value.filter(m=>!colors.includes(m.warna)).map(m=>m.id));
+ cutIds.value=cutIds.value.filter(id=>!removed.has(id));
+ cutColors.value=colors;
+}
+function toggleColor(color,checked){
+ chooseColors(checked?[...cutColors.value,color]:cutColors.value.filter(c=>c!==color));
+}
+function selectSizes(items,checked){
+ const ids=new Set(items.map(m=>m.id).filter(id=>!inList.value.has(id)));
+ cutIds.value=checked?[...new Set([...cutIds.value,...ids])]:cutIds.value.filter(id=>!ids.has(id));
+}
+function addChecked(){
+ const fresh=pendingCuts.value;
+ if(!fresh.length||fresh.length>room.value)return;
+ if(sameCount.value!==''&&(!Number.isSafeInteger(sameCount.value)||sameCount.value<1||sameCount.value>1000000)){error.value='Isi jumlah pcs bulat dan positif.';return;}
+ for(const m of fresh){
+  addActual(m.id);
+  actualLines.value[actualLines.value.length-1].qty=sameCount.value;
+ }
+ cutIds.value=[];sameCount.value='';error.value='';
+}
+async function openCutPicker(){
+ chooseStage('manual');
+ await nextTick();
+ picker.value?.scrollIntoView({block:'start',behavior:'smooth'});
+}
+watch(bulkVariants,items=>{
+ const ids=new Set(items.map(m=>m.id));
+ cutIds.value=cutIds.value.filter(id=>ids.has(id));
+ cutColors.value=cutColors.value.filter(c=>colorChoices.value.includes(c));
+ if(!bulkFamilies.value.includes(cutFamily.value))cutFamily.value='';
+});
 const actualCuts=computed(()=>actualLines.value.flatMap(line=>{
  const m=actualModel(line),r=actualRecipe(line);
  if(!m)return [];
@@ -246,6 +284,7 @@ function setRoll(g,field,value){
 const actualCost=computed(()=>rollSummary.value.reduce((sum,g)=>sum+g.cost,0));
 
 function saveActual(){
+ if(pendingCuts.value.length){error.value='Tambahkan pilihan yang dicentang atau kosongkan pilihan sebelum menyimpan.';return;}
  const rows=actualCuts.value;
  if(rows.length>60){error.value='Simpan hingga 60 baris termasuk panel dalam satu sesi.';return;}
  if(!rows.length||actualLines.value.some(l=>!actualModel(l)||(l.used===''&&l.panel===''))||rows.some(r=>!r.workerId||!r.fabric||!(r.rate>0&&r.perCm>0&&Number.isInteger(r.qty)&&r.qty>0))){
@@ -666,13 +705,12 @@ async function openForModel(mid){
         return;
     }
     modelId.value=mid;
-    if(actualLines.value.length===1&&!actualLines.value[0].mid){actualLines.value[0].mid=mid;presetLength(actualLines.value[0]);}
-    else if(!actualLines.value.some(l=>l.mid===mid))addActual(mid);
+    if(!actualLines.value.some(l=>l.mid===mid))addActual(mid);
 
 
     await loadProducts(mid).catch(e=>{error.value=e.message;});
 }
-defineExpose({openForModel});
+defineExpose({openForModel,openCutPicker});
 async function loadProducts(mid){
     if(!mid||props.mode!=='production')return;
     const result=await request({action:'products',modelId:mid});
@@ -844,12 +882,34 @@ function finish(){
 <label>Tanggal potong<input class="block w-full rounded-lg border p-2" type="date" v-model="cutDate" :max="today()"></label>
 <label>Tukang potong<select class="block w-full rounded-lg border p-2" :value="defaultWorker('cut')" @change="cutter=$event.target.value"><option value="">{{cutters.length?'Pilih nama':'Tambahkan di Pengaturan'}}</option><option v-for="w in cutters" :key="w.id" :value="w.id">{{w.name}}</option></select></label>
 </div>
-<div class="flex gap-2 flex-wrap">
-<input v-model="cutSearch" type="search" class="grow border rounded-lg p-2" placeholder="Cari model, warna atau ukuran" aria-label="Cari varian untuk potong massal">
-<button type="button" :disabled="!cutSearch.trim()||!cutMatches.length" class="px-3 py-2 font-semibold rounded-lg text-indigo-700 bg-indigo-50 disabled:opacity-50" @click="addMatches">Tambah semua hasil ({{cutMatches.length}})</button>
-</div>
+<section ref="picker" class="cut-picker">
+<label class="block font-semibold">1. Pilih model
+<select v-model="cutFamily" @change="changeCutFamily" class="mt-2 block w-full rounded-lg border p-2.5 bg-white">
+<option value="">Pilih model dari Pengaturan</option><option v-for="name in bulkFamilies" :key="name" :value="name">{{name}}</option>
+</select></label>
+<p v-if="!bulkFamilies.length&&!busy">Belum ada model aktif dengan warna dan ukuran di Pengaturan.</p>
+<fieldset v-if="cutFamily"><legend>2. Centang warna</legend>
+<div class="pick-options"><label v-for="c in colorChoices" :key="c"><input type="checkbox" :checked="cutColors.includes(c)" @change="toggleColor(c,$event.target.checked)">{{c}}</label>
+<button type="button" @click="chooseColors(cutColors.length===colorChoices.length?[]:[...colorChoices])">{{cutColors.length===colorChoices.length?'Hapus pilihan warna':'Semua warna'}}</button></div></fieldset>
+<fieldset v-if="colorRows.length"><legend>3. Centang ukuran per warna</legend>
+<div v-for="g in colorRows" :key="g.color" class="size-row"><b>{{g.color}}</b>
+<div class="pick-options"><label v-for="m in g.items" :key="m.id" :class="{'already-added':inList.has(m.id)}">
+<input type="checkbox" v-model="cutIds" :value="m.id" :aria-label="[cutFamily,g.color,m.ukuran].join(' ')" :disabled="inList.has(m.id)">{{m.ukuran}}<small v-if="inList.has(m.id)">ditambahkan</small></label>
+<button type="button" @click="selectSizes(g.items,true)">Semua ukuran</button>
+<button type="button" v-if="g.items.some(m=>cutIds.includes(m.id))" @click="selectSizes(g.items,false)">Bersihkan</button></div>
+</div></fieldset>
+<div v-if="pendingCuts.length" class="space-y-2 border-t pt-3">
+<p class="text-slate-600">Pilihan tetap tersimpan saat Anda mengganti model.</p>
+<div class="flex flex-wrap gap-2"><button type="button" v-for="m in pendingCuts" :key="m.id" class="rounded-lg px-2 py-1 bg-indigo-50 text-indigo-800" @click="selectSizes([m],false)">{{m.namaModel}} · {{m.warna}} · {{m.ukuran}} ×</button></div>
+<div class="flex flex-wrap gap-3 items-end"><label>Pcs per varian (opsional)<input type="number" min="1" step="1" v-model.number="sameCount" class="mt-1 block rounded-lg border p-2 w-full" placeholder="Isi jika sama"></label>
+<button type="button" class="workspace-primary" @click="addChecked" :disabled="pendingCuts.length>room">Tambahkan {{pendingCuts.length}} varian</button>
+<button type="button" class="text-slate-600 py-2" @click="cutIds=[];sameCount=''">Kosongkan pilihan</button></div>
+<p v-if="pendingCuts.length>room" role="alert" class="text-amber-800">Tersisa {{room}} baris. Kurangi pilihan sebelum menambahkan.</p>
+</div></section>
+<h4 v-if="actualLines.length" class="font-bold">Daftar potong · {{actualLines.length}} varian</h4>
 <div v-for="(line,i) in actualLines" :key="i" class="rounded-xl border bg-slate-50 p-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-<label>Model · warna · ukuran<select class="block w-full rounded-lg border p-2" v-model="line.mid" @change="line.fabric='';presetLength(line)"><option value="">Pilih varian</option><option v-for="m in bulkVariants" :key="m.id" :value="m.id">{{m.namaModel}} · {{m.warna}} · {{m.ukuran}}</option></select></label>
+<div v-if="actualModel(line)" class="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1"><b>{{actualModel(line).namaModel}}</b><span>Warna <strong>{{actualModel(line).warna}}</strong></span><span>Ukuran <strong>{{actualModel(line).ukuran}}</strong></span></div>
+<p v-else class="text-red-700">Varian sudah tidak aktif. Hapus baris ini dan pilih ulang.</p>
 <label>Kain utama<select class="block w-full rounded-lg border p-2" :value="fabricOf(line)?.namaKain||''" @change="line.fabric=$event.target.value"><option value="">Pilih kain</option><option v-for="f in fabricsFor(line)" :key="f.id" :value="f.namaKain">{{f.namaKain}}</option></select>
 <span v-if="fabricOf(line)" class="text-indigo-700">{{money(fabricOf(line).hargaPerYard)}} / yard</span><span v-else-if="line.mid&&!fabricsFor(line).length" class="text-amber-800">Lengkapi kain dan warna di Pengaturan.</span></label>
 <label>Cm per baju<input min="0.01" class="block w-full rounded-lg border p-2" type="number" step="0.01" v-model.number="line.used"></label>
@@ -860,7 +920,7 @@ function finish(){
 <label>Cm per panel<input min="0.01" type="number" step="0.01" class="block w-full rounded-lg border p-2" v-model.number="line.panel"></label>
 <label>Panel (set)<input type="number" class="block w-full rounded-lg border p-2" v-model.number="line.panelQty"></label>
 <label v-if="line.panelQty">Nomor roll panel<input type="number" min="1" v-model.number="line.panelRoll" class="block w-full rounded-lg border p-2"></label></template>
-<div class="col-span-full flex justify-between"><button type="button" class="text-indigo-700" @click="addActual(line.mid,fabricOf(line)?.namaKain)">+ Salin varian</button><button type="button" class="text-red-600" @click="actualLines.splice(i,1)">Hapus baris</button></div></div>
+<div class="col-span-full flex justify-between"><button type="button" class="text-indigo-700" @click="addActual(line.mid,fabricOf(line)?.namaKain)" :disabled="!room">+ Salin varian</button><button type="button" class="text-red-600" @click="actualLines.splice(i,1)">Hapus baris</button></div></div>
 <section v-if="rollSummary.length" class="space-y-3 rounded-xl bg-indigo-50 p-4">
 <h4 class="font-bold text-indigo-950">Pembagian roll dalam sesi ini</h4>
 <p>Isi panjang awal atau sisa roll untuk mengecek batas potong. Jika dikosongkan, hanya pemakaian yang dihitung. Sisa tidak dibawa ke sesi berikutnya.</p>
@@ -869,7 +929,7 @@ function finish(){
 <label>Panjang tersedia (opsional)<span class="flex gap-1"><input class="w-full min-w-0 border rounded-lg p-2" type="number" min="0.01" step="0.01" :value="g.capacity" @input="setRoll(g,'capacity',$event.target.value===''?'':Number($event.target.value))"><select class="rounded-lg border p-2" :value="g.unit" aria-label="Satuan panjang roll" @change="setRoll(g,'unit',$event.target.value)"><option value="yard">yard</option><option value="cm">cm</option></select></span></label>
 <div>Terpakai {{g.used/100}} cm<strong v-if="g.left!==null" class="block" :class="g.left<0?'text-rose-700':'text-emerald-700'">{{g.left<0?'Kurang':'Sisa'}} {{Math.abs(g.left)}} cm</strong></div></div>
 </section>
-<div class="flex flex-wrap gap-3 items-center justify-between"><button type="button" class="text-indigo-700 font-bold" @click="addActual()">+ Tambah varian</button>
+<div v-if="actualLines.length" class="flex flex-wrap gap-3 items-center justify-between"><button type="button" class="text-indigo-700 font-bold" @click="openCutPicker">+ Pilih model lain</button>
 <strong>{{actualCuts.filter(r=>r.role==='main').reduce((n,r)=>n+Number(r.qty),0)}} pcs · {{rollSummary.reduce((n,g)=>n+g.used,0)/100}} cm · {{money(actualCost)}}</strong>
 <button type="button" class="workspace-primary" @click="saveActual">Simpan hasil potong</button></div>
 </fieldset></section>
@@ -1207,6 +1267,16 @@ function finish(){
 </template>
 
 <style scoped>
+.cut-picker{display:grid;gap:18px;border:1px solid #dbe3ef;border-radius:14px;background:#fff;padding:16px;scroll-margin-top:90px}
+.cut-picker legend{font-weight:650;margin-bottom:8px}
+.pick-options,.size-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.size-row{padding:10px 0;border-top:1px solid #eef2f7}
+.size-row>b{min-width:120px}
+.pick-options label{cursor:pointer;display:flex;align-items:center;gap:8px;border:1px solid #dce2ed;border-radius:9px;padding:8px 12px;accent-color:#4338ca}
+.pick-options label:has(input:checked){background:#eef2ff;border-color:#818cf8;color:#3730a3}
+.pick-options .already-added{color:#64748b;background:#f8fafc;cursor:default}
+.pick-options button{padding:7px;color:#4338ca;font-size:13px;font-weight:600}
+
 .production-workspace{color:#1e293b;box-shadow:0 2px 10px rgb(15 23 42 / 4%)}
 .workspace-kicker{font-size:10px;letter-spacing:.12em;font-weight:700;color:#64748b;margin:0 0 5px}
 .workspace-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:5px;background:#f1f5f9;border-radius:12px}
