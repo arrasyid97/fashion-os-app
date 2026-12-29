@@ -31,3 +31,19 @@ function validateRolls(rows){
  });
 }
 module.exports={measure,validateRolls,rollKey};
+
+// A filled yard field starts a physical roll, even if another roll has the same length.
+// Blank fields continue the last matching fabric and color within this cut session.
+function assignRolls(entries){
+ const current=new Map();
+ return entries.map(entry=>{
+  const key=rollKey({...entry,roll:0});
+  let group=current.get(key);
+  if(!group||entry.yards!==''){
+   group={roll:(group?.roll||0)+1,capacity:entry.yards,unit:'yard',owner:entry.index,part:entry.part};
+   current.set(key,group);
+  }
+  return group;
+ });
+}
+module.exports.assignRolls=assignRolls;

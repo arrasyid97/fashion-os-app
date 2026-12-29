@@ -140,3 +140,19 @@ test('Roll berbeda, tiga alokasi, desimal dan konversi standar',()=>{
  assert.throws(()=>validateRolls([r,r,r,r]),/melebihi/);
  for(const perCm of [0,-1,1.111,NaN])assert.throws(()=>validateRolls([{...r,perCm}]));
 });
+test('Yard per roll, berbagi ukuran dan memisahkan roll baru yang panjangnya sama',()=>{
+ const {assignRolls,validateRolls}=require('../server/production-length.cjs');
+ const base={fabric:'Golden Crush',color:'Blush pink',qty:8,rate:26100,basis:90,perCm:214};
+ const entries=[60,'',55,55,'',55.5].map((yards,index)=>({...base,index,yards,part:'main'}));
+ entries[1].perCm=220;
+ entries[3].color='Navy';
+ const groups=assignRolls(entries);
+ assert.deepEqual(groups.map(g=>g.capacity),[60,60,55,55,55,55.5]);
+ assert.deepEqual(groups.map(g=>g.roll),[1,1,2,1,2,3]);
+ const rows=entries.map((e,i)=>({...e,...groups[i]}));
+ const measured=validateRolls(rows);
+ assert.equal(measured[0].limitCm-measured[0].totalCm,3688);
+ assert.equal(measured[2].limitCm,4950);
+ rows[1].qty=17;
+ assert.throws(()=>validateRolls(rows),/melebihi/);
+});

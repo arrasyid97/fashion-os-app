@@ -166,7 +166,7 @@ const bulkVariants=computed(()=>[...selectableModels.value].sort((a,b)=>[a.namaM
 const uniqueValues=(models,field)=>[...new Set(models.map(m=>m[field]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'id',{numeric:true}));
 const bulkFamilies=computed(()=>uniqueValues(bulkVariants.value,'namaModel'));
 const catalog=computed(()=>(data.value.fabricCategories||[]).filter(f=>f.hargaPerYard>0&&Array.isArray(f.warna)));
-const actualLines=ref([]),cutUnit=ref(90),rollInputs=ref({});
+const actualLines=ref([]),cutUnit=ref(90);
 function presetLength(line){
  const m=actualModel(line);
  line.used=m?Number(Number(standardCm(m,'main')||0).toFixed(2))||'':'';
@@ -176,7 +176,7 @@ function showLength(l){
  const m=l.measurement;
  return m?.method==='perPiece'?m.perCm+' cm × '+l.qty+' = '+m.totalCm+' cm':l.yard+' yard (lama)';
 }
-function clearLengths(){actualLines.value=[];rollInputs.value={};cutFamily.value='';cutColors.value=[];cutIds.value=[];sameCount.value='';}
+function clearLengths(){actualLines.value=[];cutFamily.value='';cutColors.value=[];cutIds.value=[];sameCount.value='';}
 
 const actualIndex=computed(()=>new Map(bulkVariants.value.map(m=>[m.id,m])));
 const actualModel=line=>actualIndex.value.get(line.mid);
@@ -194,7 +194,7 @@ function fabricOf(line,role='main'){
 }
 function addActual(mid='',fabric=''){
  if(actualLines.value.length>=60)return;
- const line={mid,fabric,qty:'',used:'',panel:'',panelQty:'',roll:1,panelRoll:1};presetLength(line);actualLines.value.push(line);
+ const line={mid,fabric,qty:'',used:'',panel:'',panelQty:'',yards:'',panelYards:''};presetLength(line);actualLines.value.push(line);
 }
 const cutFamily=ref(''),cutColors=ref([]),cutIds=ref([]),sameCount=ref(''),picker=ref(null);
 const familyRows=computed(()=>bulkVariants.value.filter(m=>m.namaModel===cutFamily.value));
@@ -246,16 +246,45 @@ watch(bulkVariants,items=>{
  cutColors.value=cutColors.value.filter(c=>colorChoices.value.includes(c));
  if(!bulkFamilies.value.includes(cutFamily.value))cutFamily.value='';
 });
-const actualCuts=computed(()=>actualLines.value.flatMap(line=>{
+const lineRolls=computed(()=>{
+ const entries=[],groups=actualLines.value.map(()=>({}));
+ actualLines.value.forEach((line,index)=>{
+  const m=actualModel(line),r=actualRecipe(line);
+  if(!m)return;
+  function register(part,color,yards){
+   const fabric=fabricOf(line,part)?.namaKain;
+   if(fabric)entries.push({index,part,fabric,color,yards});
+  }
+  if(!(line.qty===''&&line.panelQty!==''))register('main',m.warna,line.yards);
+  if(r&&line.panelQty!=='')register('panel',r.panelColor,line.panelYards);
+ });
+ lengths.assignRolls(entries).forEach((g,n)=>{groups[entries[n].index][entries[n].part]=g;});
+ return groups;
+});
+function yardHint(i,part){
+ const group=lineRolls.value[i]?.[part];
+ if(!group||group.capacity===''||(group.owner===i&&group.part===part))return '';
+ return 'Ikut baris '+(group.owner+1)+' · '+group.capacity+' yard';
+}
+function removeActual(i){
+ const groups=lineRolls.value;
+ for(const part of ['main','panel']){
+  const g=groups[i][part];
+  if(!g||g.owner!==i||g.part!==part||g.capacity==='')continue;
+  const next=groups.findIndex((row,n)=>n>i&&(row.main===g||row.panel===g));
+  if(next>=0)actualLines.value[next][groups[next].main===g?'yards':'panelYards']=g.capacity;
+ }
+ actualLines.value.splice(i,1);
+}
+const actualCuts=computed(()=>actualLines.value.flatMap((line,index)=>{
  const m=actualModel(line),r=actualRecipe(line);
  if(!m)return [];
  const rows=[];
  function add(role,color,used,qty){
   if(used===''&&qty===''||role==='main'&&qty===''&&line.panelQty!=='')return;
   const f=fabricOf(line,role);
-  const row={modelId:m.id,workerId:defaultWorker('cut'),role,fabric:f?.namaKain||'',rate:Number(f?.hargaPerYard||0),color,perCm:used,qty,roll:role==='main'?line.roll:line.panelRoll,basis:cutUnit.value};
-  const input=rollInputs.value[lengths.rollKey(row)];
-  rows.push({...row,capacity:input?.capacity??'',unit:input?.unit||'yard'});
+  const group=lineRolls.value[index][role];
+  rows.push({modelId:m.id,workerId:defaultWorker('cut'),role,fabric:f?.namaKain||'',rate:Number(f?.hargaPerYard||0),color,perCm:used,qty,roll:group?.roll||1,basis:cutUnit.value,capacity:group?.capacity??'',unit:'yard'});
  }
  add('main',m.warna,line.used,line.qty);
  if(r)add('panel',r.panelColor,line.panel,line.panelQty);
@@ -269,8 +298,9 @@ const rollSummary=computed(()=>{
  for(const r of actualCuts.value){
   if(!r.fabric||!r.roll)continue;
   const key=lengths.rollKey(r),m=previewLength(r);
-  const g=groups.get(key)||{key,title:r.fabric+' · '+r.color+' · Roll '+r.roll,used:0,cost:0,count:0,unit:r.unit,capacity:r.capacity};
+  const g=groups.get(key)||{key,title:r.fabric+' · '+r.color,parts:[],used:0,cost:0,count:0,unit:r.unit,capacity:r.capacity};
   g.count++;
+  g.parts.push(actualIndex.value.get(r.modelId)?.ukuran+(r.role==='panel'?' (panel)':''));
   if(m){g.used+=Math.round(m.totalCm*100);g.cost+=m.cost;}
   const limit=r.capacity===''?null:Math.round(Number(r.capacity)*(r.unit==='yard'?r.basis:1)*100);
   g.left=limit===null?null:(limit-g.used)/100;
@@ -278,9 +308,6 @@ const rollSummary=computed(()=>{
  }
  return [...groups.values()];
 });
-function setRoll(g,field,value){
- rollInputs.value[g.key]={unit:g.unit,capacity:field==='unit'?'':g.capacity,[field]:value};
-}
 const actualCost=computed(()=>rollSummary.value.reduce((sum,g)=>sum+g.cost,0));
 
 function saveActual(){
@@ -875,7 +902,7 @@ function finish(){
         </div>
 <section v-if="mode==='production'&&tab==='manual'" class="bulk-panel space-y-4 text-sm">
 <h4 class="font-bold text-lg">Catat hasil potong</h4>
-<p class="text-slate-500">Harga mengikuti Pengaturan. Isi cm per baju dan jumlah potong. Gunakan nomor roll yang sama untuk kain dan warna yang sama dalam sesi ini.</p>
+<p class="text-slate-500">Harga mengikuti Pengaturan. Isi cm per baju dan jumlah potong. Isi panjang roll sekali. Untuk kain dan warna yang sama, kosongkan baris berikutnya jika masih memakai roll tadi. Isi lagi saat mulai roll baru, meski panjangnya sama.</p>
 <fieldset :disabled="!canWrite" class="space-y-4">
 <div class="grid sm:grid-cols-2 gap-3">
 <label>Panjang 1 yard<select v-model.number="cutUnit" class="block w-full rounded-lg border p-2"><option :value="90">90 cm · ampar Fashion OS</option><option :value="91.44">91,44 cm · standar</option></select></label>
@@ -908,25 +935,25 @@ function finish(){
 </div></section>
 <h4 v-if="actualLines.length" class="font-bold">Daftar potong · {{actualLines.length}} varian</h4>
 <div v-for="(line,i) in actualLines" :key="i" class="rounded-xl border bg-slate-50 p-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-<div v-if="actualModel(line)" class="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1"><b>{{actualModel(line).namaModel}}</b><span>Warna <strong>{{actualModel(line).warna}}</strong></span><span>Ukuran <strong>{{actualModel(line).ukuran}}</strong></span></div>
+<div v-if="actualModel(line)" class="col-span-full flex flex-wrap items-center gap-x-5 gap-y-1"><b>{{i+1}} · {{actualModel(line).namaModel}}</b><span>Warna <strong>{{actualModel(line).warna}}</strong></span><span>Ukuran <strong>{{actualModel(line).ukuran}}</strong></span></div>
 <p v-else class="text-red-700">Varian sudah tidak aktif. Hapus baris ini dan pilih ulang.</p>
 <label>Kain utama<select class="block w-full rounded-lg border p-2" :value="fabricOf(line)?.namaKain||''" @change="line.fabric=$event.target.value"><option value="">Pilih kain</option><option v-for="f in fabricsFor(line)" :key="f.id" :value="f.namaKain">{{f.namaKain}}</option></select>
 <span v-if="fabricOf(line)" class="text-indigo-700">{{money(fabricOf(line).hargaPerYard)}} / yard</span><span v-else-if="line.mid&&!fabricsFor(line).length" class="text-amber-800">Lengkapi kain dan warna di Pengaturan.</span></label>
 <label>Cm per baju<input min="0.01" class="block w-full rounded-lg border p-2" type="number" step="0.01" v-model.number="line.used"></label>
 <label>Hasil (pcs)<input min="1" step="1" class="block w-full rounded-lg border p-2" type="number" v-model.number="line.qty"></label>
-<label>Nomor roll<input type="number" min="1" step="1" v-model.number="line.roll" class="block w-full rounded-lg border p-2"></label>
+<label>Panjang roll (yard)<input type="number" min="0.01" step="0.01" inputmode="decimal" v-model.number="line.yards" :placeholder="yardHint(i,'main')||'Contoh 60 atau 55'" class="block w-full rounded-lg border p-2"><small class="text-indigo-700">{{yardHint(i,'main')||(line.yards>0?Number((line.yards*cutUnit).toFixed(2))+' cm':'')}}</small></label>
 <p class="sm:col-span-1 lg:col-span-3 self-center font-semibold text-indigo-800">{{line.used||0}} cm × {{line.qty||0}} pcs = {{Number((line.used*line.qty).toFixed(2))}} cm</p>
 <template v-if="actualRecipe(line)"><p class="sm:col-span-2">Panel · {{actualRecipe(line).panelFabric}} · {{actualRecipe(line).panelColor}}<br>{{fabricOf(line,'panel')?money(fabricOf(line,'panel').hargaPerYard)+' / yard':'Lengkapi harga dan warna di Pengaturan'}}. Kosongkan jika memakai panel lama.</p>
 <label>Cm per panel<input min="0.01" type="number" step="0.01" class="block w-full rounded-lg border p-2" v-model.number="line.panel"></label>
 <label>Panel (set)<input type="number" class="block w-full rounded-lg border p-2" v-model.number="line.panelQty"></label>
-<label v-if="line.panelQty">Nomor roll panel<input type="number" min="1" v-model.number="line.panelRoll" class="block w-full rounded-lg border p-2"></label></template>
-<div class="col-span-full flex justify-between"><button type="button" class="text-indigo-700" @click="addActual(line.mid,fabricOf(line)?.namaKain)" :disabled="!room">+ Salin varian</button><button type="button" class="text-red-600" @click="actualLines.splice(i,1)">Hapus baris</button></div></div>
+<label v-if="line.panelQty">Panjang roll panel (yard)<input type="number" min="0.01" step="0.01" inputmode="decimal" v-model.number="line.panelYards" :placeholder="yardHint(i,'panel')||'Contoh 55'" class="block w-full rounded-lg border p-2"></label></template>
+<div class="col-span-full flex justify-between"><button type="button" class="text-indigo-700" @click="addActual(line.mid,fabricOf(line)?.namaKain)" :disabled="!room">+ Salin varian</button><button type="button" class="text-red-600" @click="removeActual(i)">Hapus baris</button></div></div>
 <section v-if="rollSummary.length" class="space-y-3 rounded-xl bg-indigo-50 p-4">
 <h4 class="font-bold text-indigo-950">Pembagian roll dalam sesi ini</h4>
-<p>Isi panjang awal atau sisa roll untuk mengecek batas potong. Jika dikosongkan, hanya pemakaian yang dihitung. Sisa tidak dibawa ke sesi berikutnya.</p>
+<p>Jika panjang belum diisi, batas pemakaian tidak diperiksa. Sisa tidak dibawa ke sesi berikutnya.</p>
 <div v-for="g in rollSummary" :key="g.key" class="grid gap-3 sm:grid-cols-3 items-center border-t border-indigo-100 pt-3">
 <div><strong>{{g.title}}</strong><p>{{g.count}} baris · {{money(g.cost)}}</p></div>
-<label>Panjang tersedia (opsional)<span class="flex gap-1"><input class="w-full min-w-0 border rounded-lg p-2" type="number" min="0.01" step="0.01" :value="g.capacity" @input="setRoll(g,'capacity',$event.target.value===''?'':Number($event.target.value))"><select class="rounded-lg border p-2" :value="g.unit" aria-label="Satuan panjang roll" @change="setRoll(g,'unit',$event.target.value)"><option value="yard">yard</option><option value="cm">cm</option></select></span></label>
+<div><strong>{{g.capacity===''?'Panjang belum diisi':g.capacity+' yard'}}</strong><p>{{g.parts.join(' · ')}}</p></div>
 <div>Terpakai {{g.used/100}} cm<strong v-if="g.left!==null" class="block" :class="g.left<0?'text-rose-700':'text-emerald-700'">{{g.left<0?'Kurang':'Sisa'}} {{Math.abs(g.left)}} cm</strong></div></div>
 </section>
 <div v-if="actualLines.length" class="flex flex-wrap gap-3 items-center justify-between"><button type="button" class="text-indigo-700 font-bold" @click="openCutPicker">+ Pilih model lain</button>
