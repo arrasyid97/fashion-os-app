@@ -122,7 +122,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
    <p v-if="advice.outlook.longTrend!=null" class="text-xs">ROAS 30 hari dibanding 30 hari sebelumnya {{signedTrend(advice.outlook.longTrend)}}</p>
    <p class="text-xs text-slate-500">Semua periode memakai BEP saat ini. ROAS dihitung dari total omzet dibagi total biaya iklan.</p>
    <p v-if="!guide">{{advice.outlook.next}}</p>
-   <p class="text-xs">Evaluasi mingguan berikutnya setelah {{adPeriod(advice.outlook.reviewDate,advice.outlook.reviewDate)}}. Cek batas rugi setiap hari.</p>
+   <p v-if="!guide?.paused" class="text-xs">Pantau hasil mingguan setelah {{adPeriod(advice.outlook.reviewDate,advice.outlook.reviewDate)}}. Cek batas rugi setiap hari.</p>
   </div>
   <p v-if="advice.breakEven.shortfall>0">Omzet kurang {{rp(advice.breakEven.shortfall)}} untuk impas pada biaya iklan yang sama.</p>
   <p v-if="advice.breakEven.target && advice.breakEven.target<=advice.breakEven.bep" class="text-xs text-amber-800">Target tersimpan belum di atas impas.</p>
@@ -136,21 +136,35 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <section v-if="guide && !growthDirty" class="my-3 rounded-xl border border-indigo-100 bg-white p-4 text-sm space-y-2">
  <h4 class="font-bold text-indigo-900">{{platform==='shopee'?'Strategi Shopee · ROAS':advice.current.mode==='max'?'TikTok · Max Delivery':'TikTok · Target ROI'}}</h4>
  <p v-if="guide.target" class="text-base font-semibold">
-  {{advice.roas!==guide.target?'Uji target '+multiple(advice.roas)+' dari '+multiple(guide.target):'Target saat ini '+multiple(guide.target)}}
+  <template v-if="advice.roas && advice.roas!==guide.target">{{multiple(guide.target)}} → {{multiple(advice.roas)}} · {{signedTrend(100*(advice.roas/guide.target-1))}}</template>
+  <template v-else>Target saat ini {{multiple(guide.target)}}</template>
  </p>
  <p v-if="platform==='shopee' && guide.boostLow!=null" class="rounded-lg bg-indigo-50 p-2">Akselerasi aktif. Jika Shopee menyesuaikan target turun 30%, nilainya menjadi <b>{{multiple(guide.boostLow)}}</b><span v-if="advice.breakEven && guide.boostLow<=advice.breakEven.bep">, sudah menyentuh atau di bawah impas</span>. Hasil aktual bisa berbeda.</p>
  <p v-else-if="platform==='shopee'">Akselerasi {{boostLabel(review.boost).toLowerCase()}}. Bandingkan pekan aktif dan nonaktif dengan target dan anggaran tetap.</p>
  <p v-else-if="advice.current.mode==='max'">Tidak ada target ROI manual. Pantau batas biaya, laba per pcs dan konten yang menghasilkan pesanan.</p>
  <p v-else>Bandingkan dengan ROI produk non-LIVE di GMV Max. Pesanan organik dapat ikut terhitung. Periksa performa video dan afiliasi sebelum mengubah target.</p>
+ <div v-if="guide.orders" class="rounded-lg bg-slate-50 p-3 space-y-1 text-xs">
+  <p class="font-semibold">Pekan sebelumnya → 7 hari terakhir</p>
+  <p>Pesanan {{guide.orders[0]}} → {{guide.orders[1]}}<span v-if="guide.cpo!=null"> · Biaya per pesanan {{signedTrend(guide.cpo)}}</span></p>
+  <p v-if="guide.traffic!=null">Klik iklan {{signedTrend(guide.traffic)}}</p>
+  <p v-if="advice.week.actualComplete && advice.previous.actualComplete">Laba setelah pencairan {{rp(advice.previous.profit)}} → {{rp(advice.week.profit)}}</p>
+  <p v-else>Laba akhir menunggu pencairan.</p>
+ </div>
+ <p v-if="guide.saving>0 && guide.saving<100">Pada volume dan hasil penjualan yang sama, biaya iklan perlu turun hingga {{count(guide.saving)}}% agar kedua pekan impas. Perubahan target tidak menjamin penghematan sebesar itu.</p>
  <p v-if="guide.change!=null">Pcs {{signedTrend(guide.change)}}<span v-if="guide.costChange!=null"> · Biaya per pcs {{signedTrend(guide.costChange)}}</span> dibanding pekan sebelumnya.</p>
  <p v-if="guide.diagnosis && guide.diagnosis!==advice.reason">{{guide.diagnosis}}</p>
  <details v-if="guide.floor!=null && guide.floor<=1000" class="rounded-lg bg-slate-50 p-2">
   <summary class="cursor-pointer font-semibold">Acuan minimum usaha {{multiple(guide.floor)}}</summary>
   <p class="mt-2 text-xs">Dari tiap pekan, dana cair dikurangi HPP dan sasaran sisa {{rp(advice.current.target)}} per pcs menghasilkan batas biaya iklan. Omzet dibagi batas itu. Dipakai hasil yang lebih tinggi dari dua pekan dan harus melewati impas. {{guide.boostLow!=null?'Acuan sudah memperhitungkan penyesuaian 30%.':''}} Ini simulasi pada volume tetap. Cocokkan dengan angka di marketplace sebelum mengubah target.</p>
  </details>
- <p v-else-if="guide.target && !guide.stable" class="text-xs">Acuan angka menunggu dua pekan penuh dengan setelan sama.</p>
- <p v-else-if="guide.target && !guide.settled" class="text-xs">Acuan angka memerlukan pencairan lengkap, biaya iklan, minimal 5 pcs dan 3 hari penjualan tiap pekan.</p>
+ <p v-else-if="guide.target && !guide.paused && !guide.stable" class="text-xs">Setelan ini tercatat {{review.streak}} dari 14 hari berturut-turut. Jika data lengkap dan setelan tetap, evaluasi target setelah {{adPeriod(review.eligibleOn,review.eligibleOn)}}.</p>
+ <p v-else-if="guide.target && !guide.paused && !guide.settled" class="text-xs">Acuan angka memerlukan pencairan lengkap, biaya iklan, minimal 5 pcs dan 3 hari penjualan tiap pekan.</p>
  <p class="text-xs text-slate-600">{{guide.follow}}</p>
+ <details v-if="platform==='shopee' && guide.target" class="text-xs">
+  <summary class="cursor-pointer font-semibold text-indigo-700">Kapan target dinaikkan atau dikembalikan?</summary>
+  <p class="mt-2">Untuk penjualan sehat, Fashion OS menguji +3% jika pesanan dan laba terjaga, atau +5% jika pesanan tumbuh minimal 10%, laba naik dan tren 30 hari mendukung. Syarat lain termasuk biaya per pesanan, impas dan serapan iklan. Ini aturan uji internal. Trafik dan pesanan bisa turun.</p>
+  <p class="mt-2">Jika hanya target yang berubah, bandingkan setiap pekan uji dengan pekan sebelumnya saat target lama berlaku. Jika pesanan turun minimal 10% dan laba total turun di kedua pekan, pertimbangkan kembali target lama selama margin masih cukup.</p>
+ </details>
 </section>
 <div v-if="review" class="week-label"><b>Evaluasi 7 hari</b><span>{{adPeriod(review.start,review.end)}}</span></div>
         <dl class="ad-kpis"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.current.roas??'Belum diisi'}}</dd></div><div><dt>Omzet model ÷ iklan</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>

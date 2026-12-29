@@ -164,7 +164,19 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         Number.isSafeInteger(r.spend)&&r.spend>=0;
     const ready7=consistent&&w.every(validDay);
     const ready14=!!(ready7&&compare&&prev.every(validDay));
+    // Only consecutive closed days with the current settings count toward a target test.
+    let streak=0;
+    while(streak<14){
+        const row=map.get(shift(end,-streak));
+        if(!row||!validDay(row)||!same(row.settings,base))break;
+        streak++;
+    }
+    const before=window(shift(end,-14)),old=before[0].settings;
+    const baseline=streak===14&&old&&old.roas>0&&old.roas!==base.roas&&
+        same({...old,roas:base.roas},base)&&before.every(r=>validDay(r)&&same(r.settings,old)&&r.spend<=r.cap)
+        ?{...summarize(before),target:old.roas}:null;
     const evaluation={
+        streak,baseline,eligibleOn:shift(end,14-streak),
         end,start:shift(end,-6),previousStart:shift(end,-13),previousEnd:shift(end,-7),
         ready7,ready14,valid7:w.filter(validDay).length,valid14:[...prev,...w].filter(validDay).length,
         issues:[...prev,...w].map((r,i)=>{
@@ -234,7 +246,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     if(a.actualComplete&&a.profit<0&&a.profit<=-base.lossLimit)
         return hold('Jeda dan evaluasi','Rugi tujuh hari penuh mencapai batas rugi. Periksa biaya dan pesanan sebelum melanjutkan.');
     if(a.omzet-a.hpp-a.spend < -base.lossLimit)
-        return hold('Periksa risiko rugi','Omzet tujuh hari belum menutup HPP dan iklan. Periksa kelengkapan pesanan.');
+        return hold('Periksa risiko rugi','Potensi rugi tujuh hari melewati batas. Tahan pengeluaran sampai pencairan terkonfirmasi.');
     if(launch&&launchSpend>=launchBudget)return hold('Periksa batas tes','Biaya tes produk sudah mencapai batas. Periksa hasil sebelum menambah pengeluaran.');
     // Use shipment-confirmed orders for operational advice. Never project a payout.
     if(!a.actualComplete || (ready14&&!b.actualComplete)){
@@ -280,7 +292,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         return hold('Sampel belum cukup','Perlu minimal 5 pcs dan 3 hari penjualan per pekan. Periksa biaya dan pesanan sebelum menambah anggaran.');
     if(!same(previousSet,base)&&!capOnlyChange&&!targetOnlyChange)
         return hold('Pisahkan perubahan','Bandingkan dua pekan dengan hanya satu perubahan setelan agar hasilnya bisa dinilai.');
-    if(lowBoth&&a.profit<=0)return hold('Periksa produk dan biaya','Iklan kurang terserap dan laba tidak positif. Periksa HPP, harga, potongan, stok dan materi iklan sebelum menambah trafik.');
+    if(lowBoth&&a.profit<=0)return hold('Tahan biaya iklan','Iklan kurang terserap dan laba tidak positif. Batasi pengeluaran. Bandingkan biaya per pesanan dan jumlah pesanan sebelum menambah trafik.');
     if(platform==='shopee'&&hasTarget&&same(previousSet,base)&&!launch){
         if(boost==='on'&&a.per<base.target&&b.per<base.target&&a.cpa>=b.cpa)
             return hold('Uji matikan akselerasi','Laba per pcs di bawah target dua pekan dan biaya per pcs tidak turun. Uji tujuh hari dengan target dan anggaran tetap.');

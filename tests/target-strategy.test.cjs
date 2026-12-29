@@ -45,3 +45,42 @@ for(const engine of ['ads-analytics','shopee-ads']){
   assert.equal(r.cap,25000);
  });
 }
+
+for(const engine of ['ads-analytics','shopee-ads']){
+ const {analyze}=require('../server/'+engine+'.cjs');
+ function simulate(edit=()=>({}),n=30){
+  const s={base:25000,cap:25000,roas:5,bepRoas:4,rapidBoost:'off',mode:'target',target:10000,lossLimit:100000,maxTest:500000};
+  const rows=Array.from({length:n},(_,i)=>{
+   const d=n-i;
+   return {date:'2026-12-'+String(31-d).padStart(2,'0'),settings:s,logged:true,cap:s.cap,condition:'Lancar',qty:2,orderCount:2,omzet:120000,spend:20000,hpp:40000,profit:30000,final:true,views:500,clicks:20,...edit(d,s)};
+  });
+  return analyze(rows,s,'2026-12-30','shopee','2026-12-31',{stock:999});
+ }
+ test(engine+' volume terjaga +3%, pertumbuhan dan 30 hari +5%',()=>{
+  const r=simulate();
+  assert.equal(r.roas,5.15);
+  assert.equal(r.growth,null);
+  assert.equal(r.cap,25000);
+  const better=d=>d<=7?{orderCount:3,qty:3,profit:50000,omzet:180000}:{};
+  assert.equal(simulate(better).roas,5.25);
+  assert.equal(simulate(better,14).roas,5.15);
+  assert.equal(simulate(d=>d<=7?{clicks:15}:{}).roas,5);
+  assert.equal(simulate(d=>d===1?{orderCount:1}:{}).roas,5);
+ });
+ test(engine+' jeda risiko besar, uji terbatas untuk rugi tipis dan data kuat',()=>{
+  const loss=simulate(d=>d<=14?{profit:-800}:{});
+  assert.equal(loss.roas,5.25);
+  assert.equal(loss.targetGuide.saving,4);
+  assert.match(simulate(()=>({profit:-15000})).action,/Jeda/);
+  assert.equal(simulate((d,s)=>d>14?{settings:{...s,roas:4.8}}:{profit:-800}).targetGuide.paused,true);
+ });
+ test(engine+' target lama setelah 14 hari kehilangan pesanan dan laba',()=>{
+  const earlier=(d,s)=>d>14?{settings:{...s,roas:4.8},orderCount:3,qty:3,profit:40000}:{};
+  assert.equal(simulate(earlier).roas,4.8);
+  const mixed=simulate((d,s)=>d>7?earlier(15,s):{});
+  assert.equal(mixed.roas,5);
+  assert.equal(mixed.evaluation.streak,7);
+  assert.equal(mixed.evaluation.eligibleOn,'2027-01-06');
+  assert.equal(simulate((d,s)=>d>14?{...earlier(d,s),final:false}:{}).roas,5);
+ });
+}
