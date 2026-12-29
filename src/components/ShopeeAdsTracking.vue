@@ -86,6 +86,13 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
           </div>
 </details>
 
+<details class="daily-options"><summary>Batas risiko · opsional<span>Rugi {{rp(form.settings.lossLimit)}}</span></summary>
+ <div class="grid gap-3 mt-2 sm:grid-cols-2">
+  <label>Batas rugi 3 atau 7 hari (Rp)<input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" required></label>
+  <label>Batas saran anggaran per hari (Rp)<input v-model.number="form.settings.manualCap" class="field" type="number" :min="form.settings.cap || 1" placeholder="Opsional"></label>
+ </div>
+ <p class="text-xs text-slate-600">Saat batas rugi tercapai, Fashion OS menyarankan jeda. Iklan tetap perlu diatur di marketplace. Batas saran mencakup tambahan anggaran.</p>
+</details>
 <details class="daily-options"><summary>Metrik tambahan · opsional<span>Tayangan, klik dan keranjang</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></details></fieldset>
 <div class="flex flex-wrap items-center gap-2"><button class="primary flex-1" :disabled="busy||!subscriptionActive">{{day.logged?'Simpan perubahan':'Simpan biaya harian'}}</button></div>
 <div v-if="day.logged" class="rounded-lg border p-3 text-sm">
@@ -130,9 +137,23 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
  <p class="text-xs text-slate-600">Omzet mencakup pesanan organik. Laba bersih mengikuti dana cair dan biaya aktual.</p>
 </section>
 <p v-else class="text-xs text-slate-600">Isi ROAS impas di Anggaran dan target untuk mengevaluasi batas laba.</p>
+<div v-if="review && !growthDirty" class="my-3 rounded-xl bg-slate-50 p-3 space-y-2 text-sm">
+ <div class="flex flex-wrap items-center justify-between gap-2"><b>Pesanan terkirim</b>
+ <span class="text-xs text-indigo-800">{{review.estimated?'Estimasi dari pengiriman':'Pencairan lengkap'}}</span></div>
+ <p v-if="review.recent" class="text-xs">3 hari terakhir · {{review.recent.orders}} pesanan · Iklan {{rp(review.recent.spend)}}<span v-if="review.recent.gap>0" class="text-rose-700"> · Kurang {{rp(review.recent.gap)}} untuk impas {{review.recent.final?'(aktual)':'(estimasi)'}}</span></p>
+ <div v-if="review.ready7" class="grid grid-cols-2 gap-3 text-xs">
+  <span>7 hari terakhir<strong class="block text-sm">{{advice.week.orders}} pesanan · {{advice.week.qty}} pcs</strong></span>
+  <span>Biaya per pesanan<strong class="block text-sm">{{rp(advice.week.cpo)}}</strong></span>
+  <span>Omzet terkirim<strong class="block text-sm">{{rp(advice.week.omzet)}}</strong></span>
+  <span>{{review.estimated?'Estimasi sisa setelah iklan':'Laba setelah pencairan'}}<strong class="block text-sm" :class="advice.week.signal<0?'text-rose-700':''">{{rp(advice.week.signal)}}</strong></span>
+ </div>
+ <p v-if="review.estimated" class="text-xs text-slate-600">Saran memakai pesanan terkirim termasuk organik. Retur dan potongan berikutnya bisa mengubah hasil. Laba aktual tetap terpisah.</p>
+</div>
 <div class="ad-tip">
 <div class="tip-label"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M14 6h7v7"/></svg> Saran untuk {{model}}</div>
-<h4 v-if="growthDirty">Simpan perubahan untuk melihat saran terbaru</h4><template v-else><h4>{{advice.action}}</h4><p>{{advice.reason}}</p><p v-if="!guide && advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
+<h4 v-if="growthDirty">Simpan perubahan untuk melihat saran terbaru</h4><template v-else><h4>{{advice.action}}</h4><p>{{advice.reason}}</p>
+<p v-if="guide?.paused">Batas rugi {{rp(advice.current.lossLimit)}} · Batas tes awal {{rp(advice.current.maxTest)}}</p>
+<p v-if="advice.cap<advice.current.cap">Batas harian {{rp(advice.current.cap)}} → {{rp(advice.cap)}} ({{signedTrend(100*(advice.cap/advice.current.cap-1))}})</p><p v-if="!guide && advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
 <section v-if="guide && !growthDirty" class="my-3 rounded-xl border border-indigo-100 bg-white p-4 text-sm space-y-2">
  <h4 class="font-bold text-indigo-900">{{platform==='shopee'?'Strategi Shopee · ROAS':advice.current.mode==='max'?'TikTok · Max Delivery':'TikTok · Target ROI'}}</h4>
  <p v-if="guide.target" class="text-base font-semibold">
@@ -148,17 +169,17 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
   <p>Pesanan {{guide.orders[0]}} → {{guide.orders[1]}}<span v-if="guide.cpo!=null"> · Biaya per pesanan {{signedTrend(guide.cpo)}}</span></p>
   <p v-if="guide.traffic!=null">Klik iklan {{signedTrend(guide.traffic)}}</p>
   <p v-if="advice.week.actualComplete && advice.previous.actualComplete">Laba setelah pencairan {{rp(advice.previous.profit)}} → {{rp(advice.week.profit)}}</p>
-  <p v-else>Laba akhir menunggu pencairan.</p>
+  <p v-else-if="advice.week.scored && advice.previous.scored">Estimasi sisa setelah iklan {{rp(advice.previous.signal)}} → {{rp(advice.week.signal)}}</p>
  </div>
  <p v-if="guide.saving>0 && guide.saving<100">Pada volume dan hasil penjualan yang sama, biaya iklan perlu turun hingga {{count(guide.saving)}}% agar kedua pekan impas. Perubahan target tidak menjamin penghematan sebesar itu.</p>
  <p v-if="guide.change!=null">Pcs {{signedTrend(guide.change)}}<span v-if="guide.costChange!=null"> · Biaya per pcs {{signedTrend(guide.costChange)}}</span> dibanding pekan sebelumnya.</p>
  <p v-if="guide.diagnosis && guide.diagnosis!==advice.reason">{{guide.diagnosis}}</p>
  <details v-if="guide.floor!=null && guide.floor<=1000" class="rounded-lg bg-slate-50 p-2">
   <summary class="cursor-pointer font-semibold">Acuan minimum usaha {{multiple(guide.floor)}}</summary>
-  <p class="mt-2 text-xs">Dari tiap pekan, dana cair dikurangi HPP dan sasaran sisa {{rp(advice.current.target)}} per pcs menghasilkan batas biaya iklan. Omzet dibagi batas itu. Dipakai hasil yang lebih tinggi dari dua pekan dan harus melewati impas. {{guide.boostLow!=null?'Acuan sudah memperhitungkan penyesuaian 30%.':''}} Ini simulasi pada volume tetap. Cocokkan dengan angka di marketplace sebelum mengubah target.</p>
+  <p class="mt-2 text-xs">Batas biaya tiap pekan dihitung dari {{review.estimated?'estimasi ruang biaya sebelum iklan':'dana cair dikurangi HPP'}} dikurangi sasaran sisa {{rp(advice.current.target)}} per pcs. Omzet dibagi batas itu. Dipakai hasil yang lebih tinggi dari dua pekan dan harus melewati impas. {{guide.boostLow!=null?'Acuan sudah memperhitungkan penyesuaian 30%.':''}} Ini simulasi pada volume tetap. Cocokkan dengan angka di marketplace sebelum mengubah target.</p>
  </details>
  <p v-else-if="guide.target && !guide.paused && !guide.stable" class="text-xs">Setelan ini tercatat {{review.streak}} dari 14 hari berturut-turut. Jika data lengkap dan setelan tetap, evaluasi target setelah {{adPeriod(review.eligibleOn,review.eligibleOn)}}.</p>
- <p v-else-if="guide.target && !guide.paused && !guide.settled" class="text-xs">Acuan angka memerlukan pencairan lengkap, biaya iklan, minimal 5 pcs dan 3 hari penjualan tiap pekan.</p>
+ <p v-else-if="guide.target && !guide.paused && !guide.sampleReady" class="text-xs">Acuan target perlu ROAS impas, biaya iklan, minimal 5 pesanan terkirim dan 3 hari penjualan tiap pekan.</p>
  <p class="text-xs text-slate-600">{{guide.follow}}</p>
  <details v-if="platform==='shopee' && guide.target" class="text-xs">
   <summary class="cursor-pointer font-semibold text-indigo-700">Kapan target dinaikkan atau dikembalikan?</summary>
@@ -170,6 +191,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <dl class="ad-kpis"><div v-if="platform==='shopee'&&advice.base!==advice.cap"><dt>Anggaran awal</dt><dd>{{rp(advice.base)}}</dd></div><div><dt>{{platform==='shopee'&&advice.base!==advice.cap?'Batas total':'Anggaran harian'}}</dt><dd>{{rp(advice.cap)}}</dd></div><div><dt>{{platform==='shopee'?'Target ROAS':'Target ROI'}}</dt><dd>{{platform==='tiktok'&&form.settings.mode==='max'?'Max Delivery':platform==='shopee'&&review?.boost==='na'?'Tidak tersedia':data.analysis.current.roas??'Belum diisi'}}</dd></div><div><dt>Omzet model ÷ iklan</dt><dd class="text-indigo-700">{{actualRoas(advice.week,7)}}</dd></div></dl>
 <p v-if="data.analysis.alert" role="status" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{{data.analysis.alert}}</p>
 <details class="ad-more"><summary>Dasar rekomendasi dan cara hitung</summary>
+<p v-if="review?.estimated">Untuk membandingkan dua pekan, Fashion OS mengambil nilai lebih rendah antara omzet terkirim ÷ ROAS impas dan omzet terkirim dikurangi HPP. Biaya iklan dikurangi dari nilai itu untuk mengestimasi sisa. Pastikan ROAS impas mencerminkan potongan toko. Estimasi tidak dicatat sebagai dana cair.</p>
 <p v-if="data.analysis.phaseReason">{{data.analysis.phaseReason}}</p>
         <p class="text-xs text-slate-600">ROAS aktual = omzet produk terkirim ÷ biaya iklan terpakai. Termasuk penjualan organik. Tanda — muncul jika data belum lengkap atau biaya iklan nol.</p>
         <p class="text-xs text-slate-500">Saran tidak otomatis mengubah iklan marketplace. Periksa stok dan kelengkapan impor. Batas tes merupakan pengaturan usaha, bukan aturan wajib platform.</p>
@@ -191,13 +213,16 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <div v-if="advice.choice" class="bg-white rounded-lg p-3 space-y-1">
 <small>Anggaran harian saat ini → usulan</small>
 <strong class="text-indigo-800">{{rp(advice.current.cap)}} → {{rp(advice.choice.cap)}}</strong>
-<p>Kebutuhan stok {{advice.choice.stockNeeded}} pcs · Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
-<p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan laba {{rp(advice.choice.projectedProfit)}}.</p>
+<p>Siapkan hingga {{advice.choice.stockNeeded}} pcs untuk 7 hari, sekitar {{Math.ceil(advice.choice.stockNeeded/7)}} pcs per hari. Tambahan {{advice.choice.stockNeeded-advice.week.qty}} pcs dibanding pekan terakhir adalah simulasi kapasitas, bukan pesanan pasti.</p>
+<p>Tambahan batas 7 hari {{rp(7*(advice.choice.cap-advice.current.cap))}}</p>
+<p>Jika serapan tetap, biaya 7 hari {{rp(advice.choice.projectedSpend)}} dan simulasi sisa {{rp(advice.choice.projectedProfit)}}.</p>
 <p v-if="advice.outlook">ROAS jika batas habis dan omzet tetap {{multiple(advice.choice.fullRoas)}}</p>
-<p>Jika batas habis, laba 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
-<p class="text-xs text-slate-600">Kedua simulasi memakai penjualan, pencairan dan HPP pekan terakhir. Hasil aktual bisa berbeda.</p>
+<p>Jika batas habis, simulasi sisa 7 hari {{rp(advice.choice.simulated)}} · {{rp(advice.choice.per)}}/pcs</p>
+<p class="text-xs text-slate-600">Simulasi memakai volume pekan terakhir. Hasil aktual bisa berbeda.</p>
 </div></template>
-<details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary><p class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
+<details><summary class="cursor-pointer font-semibold text-indigo-800">Syarat tiap kenaikan</summary>
+<p v-if="review.estimated" class="mt-2">Saat memakai estimasi, uji +10% atau +20% harus tetap memenuhi sasaran sisa per pcs jika ruang biaya menyusut 10% dan anggaran habis. Uji +20% juga memerlukan data 30 hari yang mendukung dan kenaikan pesanan minimal 10%.</p>
+<p v-else class="mt-2">Uji +50% perlu pertumbuhan pcs minimal 20%, serapan minimal 90% dan laba minimal Rp20.000/pcs di kedua pekan, biaya per pcs tidak naik, serta stok dan laba simulasi yang cukup.</p>
 <p v-for="o in advice.growth.options" :key="o.percent" class="mt-1">+{{o.percent}}% · {{rp(o.cap)}}/hari · minimal {{o.stockNeeded}} pcs<span v-if="advice.outlook"> · ROAS {{multiple(o.fullRoas)}} jika anggaran habis dan omzet tetap</span></p>
 <p v-for="o in advice.growth.blocks" :key="o.percent" class="mt-1">+{{o.percent}}% · {{o.block}}</p>
 <p class="mt-2 text-xs">Stok diperkirakan dari pcs pekan terakhir ditambah persentase kenaikan. Stok simulasi tidak mengubah inventaris.</p>
@@ -278,7 +303,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <div v-for="(week,i) in [data.analysis.week,data.analysis.previous]" :key="i" class="rounded-lg border p-3 text-xs">
 <b>{{i?review.previousStart:review.start}} – {{i?review.previousEnd:review.end}}</b>
 <p v-if="platform==='shopee'">Akselerasi · {{i&&!review.ready14?'Belum dapat dibandingkan':boostLabel(i?review.priorBoost:review.boost)}}</p>
-<p v-if="!i||review.ready14">{{week.qty}} pcs · Iklan/pcs {{rp(week.cpa)}} · Laba {{week.actualComplete?rp(week.profit):'belum lengkap'}} · Laba/pcs {{rp(week.per)}}</p>
+<p v-if="!i||review.ready14">{{week.qty}} pcs · Iklan/pcs {{rp(week.cpa)}} · {{review.estimated?'Estimasi sisa':'Laba'}} {{rp(week.signal)}} · Per pcs {{rp(week.unit)}}</p>
 </div>
 <p class="text-xs text-slate-500">Termasuk penjualan organik. Perbedaan hasil bisa dipengaruhi stok dan promo.</p>
 </div></details>
@@ -377,7 +402,7 @@ const stockCheck=ref('');
 const growthDirty=computed(()=>{
  const saved=data.value?.analysis.current;
  if(!saved)return false;
- const fields=['lossLimit','cap','bepRoas','roas','target','mode','rapidBoost','base'];
+ const fields=['lossLimit','manualCap','cap','bepRoas','roas','target','mode','rapidBoost','base'];
  return ['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
  fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
 });
@@ -507,7 +532,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   ],
   "advice": [
     "Saran iklan",
-    "Rekomendasi berdasarkan riwayat penjualan, biaya, pengaturan, dan penghasilan aktual jika tersedia. Sistem tidak otomatis mengubah iklan marketplace. Periksa stok dan data sebelum menerapkannya."
+    "Rekomendasi memakai pesanan terkirim, biaya, ROAS impas dan setelan iklan. Pencairan lengkap memperbarui penilaian. Sistem tidak otomatis mengubah iklan marketplace. Periksa stok dan data sebelum menerapkannya."
   ],
   "week": [
     "Perbandingan 7 hari",
@@ -592,7 +617,7 @@ async function save(){
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
  busy.value=true;error.value='';message.value='';
  try{
-  const result=await api('save',{...form.value,settings:{...form.value.settings,bepRoas:savedBep,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap==null?null:Math.max(form.value.settings.manualCap,form.value.settings.base)}});
+  const result=await api('save',{...form.value,settings:{...form.value.settings,bepRoas:savedBep,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap||null}});
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
