@@ -21,6 +21,9 @@
                 <textarea v-model="pasteText" @input="resetQueue" :disabled="busy||loadingFile||checking" rows="6" spellcheck="false" wrap="off" placeholder="No Pesanan     SKU     Warna     Ukuran     Qty" class="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-sm font-normal focus:border-indigo-500"></textarea>
             </label>
             <p class="mt-1 text-xs text-slate-600">Salin tabel beserta judul kolom lalu tekan Ctrl+V. Baris kosong diabaikan. Untuk lima kolom, harga mengikuti Harga &amp; HPP toko. Periksa kembali pesanan yang ditunda setiap kali mengganti teks.</p>
+            <details class="mt-2 text-xs text-indigo-800"><summary class="cursor-pointer font-semibold">Satu pembeli checkout beberapa kali?</summary>
+            <p class="mt-1">Lima kolom biasa tetap bisa dipakai. Untuk mengenali pembeli yang sama, sertakan kolom ID Pembeli atau Username Pembeli. Jika disamarkan, tambahkan kolom Kode Pembeli dan tulis kode unik yang sama, misalnya GRUP01, di setiap pesanan pembeli itu. Kosongkan untuk pembeli lain.</p>
+            <p class="mt-1">Untuk pre-order, tambahkan kolom Tanggal Pesanan (YYYY-MM-DD) agar evaluasi mengikuti hari checkout. Konfirmasi hanya barang yang sudah dikirim.</p></details>
             <div class="mt-3 flex flex-wrap gap-3">
                 <button type="button" @click="readPaste" :disabled="!pasteText.trim()||!channelId||busy||loadingFile||checking" class="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">{{loadingFile||checking?'Memeriksa…':'Baca pesanan'}}</button>
                 <button type="button" @click="clearDraft" :disabled="busy||loadingFile||checking" class="rounded-lg border px-4 py-2 text-sm font-semibold">Kosongkan daftar</button>
@@ -176,7 +179,7 @@ const mappingOptions = computed(() => props.products.map(product => dispatchProd
 watch([search, view, modelFilter], () => { suggestionIndex.value = -1; searchMessage.value = ''; page.value = 1; });
 watch(pageCount, count => { if (page.value > count) page.value = count; });
 
-const dateMismatch=order=>!!importDate.value&&savedDates.value.has(order.key)&&savedDates.value.get(order.key).date!==importDate.value;
+const dateMismatch=order=>!!importDate.value&&order.createdAt===importDate.value&&savedDates.value.has(order.key)&&savedDates.value.get(order.key).date!==importDate.value;
 const corrections=computed(()=>orders.value.filter(dateMismatch));
 async function correctOrderDate(order){
     const saved=savedDates.value.get(order.key),date=importDate.value;
@@ -278,7 +281,7 @@ async function readPaste(){
             if(missingSizes.value.length)return;
         }
         const parsed=parseDispatchSheet(sheet,props.platform,importDate.value);
-        if(importDate.value)for(const order of parsed.orders)order.createdAt=importDate.value;
+        if(importDate.value)for(const order of parsed.orders)if(!order.createdAt)order.createdAt=importDate.value;
         idOnlyRows.value=parsed.idOnlyRows||[];
         if(!parsed.orders.length)throw Error('Tidak ada baris barang yang dapat dibaca.');
         fileName.value='Google Sheets';rawOrders.value=parsed.orders;warnings.value=parsed.warnings;
@@ -314,7 +317,7 @@ async function confirmOrders() {
         for (let offset = 0; offset < selected.length; offset += 20) {
             const chunk = selected.slice(offset, offset + 20);
             const data = await apiRequest({ action: 'confirm', shipDate: confirmedDate, sourceFileName: fileName.value, batchId,
-                orders: chunk.map(order => ({ orderId: order.orderId, appendVersion:order.appendVersion, reopenVersion:reopenVersions.value.get(order.key), orderCreatedAt: order.createdAt || '', simple:order.simple===true, packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
+                orders: chunk.map(order => ({ orderId: order.orderId, buyer:order.buyer, appendVersion:order.appendVersion, reopenVersion:reopenVersions.value.get(order.key), orderCreatedAt: order.createdAt || '', simple:order.simple===true, packageIds: order.packageIds, trackingNumbers: order.trackingNumbers,
                     items: order.items.map(item => ({ productId: item.product.id, qty: item.qty, unitPrice: item.unitPrice ?? null, lineRevenue: item.lineRevenue ?? null, platformProductId: item.platformProductId || '', platformSellerSku: item.sellerSku, platformSkuId: item.platformSkuId, variasiEkspor: item.variation })) })) });
             if (uid !== props.userId) return;
             const transactions = data.transactions.map(record => ({ ...record, tanggal: new Date(record.tanggal), tanggalTerkirim: new Date(record.tanggalTerkirim), shipmentConfirmedAt: new Date(record.shipmentConfirmedAt) }));

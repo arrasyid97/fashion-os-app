@@ -32,15 +32,26 @@ const COLUMNS = {
 };
 const SHIPPABLE = new Set(['perludikirim', 'toship', 'awaitingshipment', 'awaitingcollection', 'menunggupengambilan', 'readytoship', 'siapdikirim', 'dikirim', 'terkirim', 'shipped', 'delivered', 'completed', 'selesai', 'intransit', 'dalampengiriman']);
 
+const BUYER_COLUMNS={buyerId:['ID Pembeli','Buyer ID','Buyer User ID'],buyerName:['Username Pembeli','Buyer Username','Buyer User Name','Nama Pengguna Pembeli','Kode Pembeli']};
+function readBuyer(order,row,c){
+    const id=dispatchText(row[c.buyerId]),name=dispatchText(row[c.buyerName]);
+    const value=(id||name).normalize('NFKC').toLowerCase();
+    if(!value||value.length>100||!/^@?[a-z0-9_.-]+$/.test(value)||!/[a-z0-9]/.test(value)||/^(?:0+|hidden|unknown|anonymous|na|null|none|undefined|guest|anonim|disamarkan|xxx+)$/.test(value)||order.ambiguousBuyer)return;
+    if(id&&typeof row[c.buyerId]==='number'&&!Number.isSafeInteger(row[c.buyerId]))return;
+    const buyer=(id?'id:':'user:')+value.replace(/^@/,'');
+    if(order.buyer&&order.buyer!==buyer){order.ambiguousBuyer=true;delete order.buyer;}
+    else order.buyer=buyer;
+}
 function headerMap(row, platform) {
     const keyToIndex = new Map(row.map((value, index) => [dispatchKey(value), index]));
-    return Object.fromEntries(Object.entries(COLUMNS[platform]).map(([field, aliases]) =>
+    return Object.fromEntries(Object.entries({...COLUMNS[platform],...BUYER_COLUMNS}).map(([field, aliases]) =>
         [field, aliases.map(dispatchKey).map(key => keyToIndex.get(key)).find(index => index !== undefined)]
     ));
 }
 
 const SIMPLE_COLUMNS={orderId:['No Pesanan','ID Pesanan','Order ID'],sku:['SKU','Seller SKU','Nomor Referensi SKU'],color:['Warna','Color'],size:['Ukuran','Size'],qty:['Qty','Jumlah','Quantity']};
-function simpleHeader(row){const m=new Map(row.map((v,i)=>[dispatchKey(v),i]));return Object.fromEntries(Object.entries(SIMPLE_COLUMNS).map(([k,a])=>[k,a.map(dispatchKey).map(v=>m.get(v)).find(i=>i!==undefined)]));}
+const SIMPLE_OPTIONAL={...BUYER_COLUMNS,created:['Tanggal Pesanan','Waktu Pesanan Dibuat']};
+function simpleHeader(row){const m=new Map(row.map((v,i)=>[dispatchKey(v),i]));return Object.fromEntries(Object.entries({...SIMPLE_COLUMNS,...SIMPLE_OPTIONAL}).map(([k,a])=>[k,a.map(dispatchKey).map(v=>m.get(v)).find(i=>i!==undefined)]));}
 const TEMPLATE_MARKERS={fashionosshopee:'shopee',fashionostiktok:'tiktok'};
 const templateMarker=table=>TEMPLATE_MARKERS[dispatchKey(table[0]?.[0])]||'';
 export function findDispatchSheets(workbook, XLSX, platform) {
@@ -51,7 +62,10 @@ export function findDispatchSheets(workbook, XLSX, platform) {
     for(const {name,table} of sheets){
         const marker=templateMarker(table);
         if(template&&marker!==platform)continue;
-        const simpleIndex=table.slice(0,20).findIndex(row=>Object.values(simpleHeader(row)).every(i=>i!==undefined)&&row.filter(v=>dispatchText(v)).length===5);
+        const simpleIndex=table.slice(0,20).findIndex(row=>{
+            const c=simpleHeader(row);
+            return Object.keys(SIMPLE_COLUMNS).every(k=>c[k]!==undefined)&&row.every((v,i)=>!dispatchText(v)||Object.values(c).includes(i));
+        });
         if(!marker&&simpleIndex>=0){result.push({name,table,headerIndex:simpleIndex,columns:simpleHeader(table[simpleIndex]),simple:true});continue;}
         const headerIndex=table.slice(0,20).findIndex(row=>{
             const map=headerMap(row,platform);
@@ -116,7 +130,7 @@ export function pastedDispatchSheet(source,platform){
     if(h.length===5&&h[0]==='nopesanan'&&h[1]==='sku'&&h[2]==='warna'&&!h[3]&&h[4]==='qty')table[0][3]='Ukuran';
     if(/^\d{6}[a-z0-9_-]+$/i.test(table[0][0])&&table[0].length===5)table.unshift(['No Pesanan','SKU','Warna','Ukuran','Qty']);
     const sheet=findDispatchSheets({SheetNames:['Pesanan'],Sheets:{Pesanan:table}},{utils:{sheet_to_json:rows=>rows}},platform)[0];
-    if(sheet.simple&&table.slice(sheet.headerIndex+1).some(row=>row.length>5))throw Error('Salin hanya lima kolom dari No Pesanan sampai Qty.');
+    if(sheet.simple&&table.slice(sheet.headerIndex+1).some(row=>row.length>table[sheet.headerIndex].length))throw Error('Sertakan judul setiap kolom tambahan.');
     return sheet;
 }
 export function parseDispatchSheet(sheet, platform, importDate='') {
@@ -137,11 +151,16 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
             const id=cell(r,'orderId'),orderId=dispatchText(id),sku=dispatchText(cell(r,'sku')),color=dispatchText(cell(r,'color')),size=dispatchText(cell(r,'size')),q=dispatchText(cell(r,'qty')),qty=/^[0-9]+$/.test(q)?Number(q):0;
             if(!/^[a-z0-9_-]{1,120}$/i.test(orderId)||typeof id==='number'&&(!Number.isSafeInteger(id)||Math.abs(id)>=1e15)){warnings.push('Baris '+rowNumber+': nomor pesanan tidak valid. Simpan nomor panjang sebagai teks.');return;}
             if(onlyOrderId(r,rowNumber,orderId))return;
-            const rowDate=date||(/^\d{6}/.test(orderId)&&dispatchOrderDate('20'+orderId.slice(0,2)+'-'+orderId.slice(2,4)+'-'+orderId.slice(4,6)));
+            const explicit=dispatchText(cell(r,'created'));
+            const ordered=explicit&&dispatchOrderDate(cell(r,'created'));
+            if(explicit&&!ordered)throw Error('Tanggal pesanan tidak valid di baris '+rowNumber);
+            const rowDate=ordered||date||(/^\d{6}/.test(orderId)&&dispatchOrderDate('20'+orderId.slice(0,2)+'-'+orderId.slice(2,4)+'-'+orderId.slice(4,6)));
             if(!rowDate)throw Error('Pilih tanggal pesanan untuk nomor '+orderId+'.');
             const key=dispatchKey(orderId);
             if(!grouped.has(key))grouped.set(key,{key,orderId,platform,status:'Perlu dikirim (template)',trackingNumbers:[],packageIds:[],items:[],issues:[],excludedReason:'',createdAt:rowDate,simple:true});
             const order=grouped.get(key),variation=color+', '+size;
+            readBuyer(order,r,sheet.columns);
+            if(order.createdAt!==rowDate)order.issues.push('Tanggal berbeda untuk nomor pesanan yang sama.');
             const identity=JSON.stringify([dispatchKey(sku),dispatchColor(color),dispatchSize(size)]);
             const occurrence=order.items.filter(x=>x.identity===identity).length,issues=[];
             if(!sku||!color||!size)issues.push('SKU, warna dan ukuran wajib diisi (baris '+rowNumber+').');
@@ -172,6 +191,7 @@ export function parseDispatchSheet(sheet, platform, importDate='') {
         const orderKey = dispatchKey(orderId);
         if (!grouped.has(orderKey)) grouped.set(orderKey, { key: orderKey, orderId, platform, status, trackingNumbers: [], packageIds: [], items: [], issues: [], excludedReason: '', createdAt: dispatchOrderDate(cell(row, 'created'))||(!sheet.standard?dispatchText(cell(row,'created')):'') });
         const order = grouped.get(orderKey);
+        readBuyer(order,row,c);
         const createdAt=dispatchOrderDate(cell(row,'created'));
         if(sheet.standard&&(!createdAt||createdAt!==order.createdAt))order.issues.push('Tanggal pesanan kosong, tidak valid atau berbeda untuk ID yang sama (baris '+rowNumber+'). Gunakan YYYY-MM-DD.');
         const cancelled = dispatchText(cell(row, 'cancelled'));

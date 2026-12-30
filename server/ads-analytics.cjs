@@ -1,3 +1,4 @@
+const demandPolicy=require('./ad-demand.cjs');
 const text = v => String(v ?? '').trim();
 const norm = v => text(v).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
 const fail = (message, status=400) => { throw Object.assign(new Error(message), {status}); };
@@ -125,7 +126,8 @@ function weeklyAdjustment(a,b) {
     return severe ? .10 : .05;
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
-    return bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform,rows);
+    const result=bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform,rows);
+    return platform==='shopee'?demandPolicy.guard(result,rows,asOf):result;
 }
 function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
@@ -192,6 +194,10 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         same({...old,roas:base.roas},base)&&before.every(r=>validDay(r)&&same(r.settings,old)&&r.spend<=r.cap)
         ?{...summarize(before),target:old.roas}:null;
     if(baseline&& (estimated||baseline.actualComplete))assessPeriod(baseline,bep,!estimated);
+    const priorOn=platform==='shopee'&&boost==='off'&&streak===14&&
+        before.every(r=>validDay(r)&&r.settings.rapidBoost==='on'&&same({...r.settings,rapidBoost:'off'},base)&&r.spend<=r.cap&&
+          !r.unmatchedSpecial&&!r.demand?.some(x=>x.special||x.repeat||x.qty>=5))?summarize(before):null;
+    if(priorOn&&(estimated||priorOn.actualComplete))assessPeriod(priorOn,bep,!estimated);
     const evaluation={
         estimated,
         streak,baseline,eligibleOn:shift(end,14-streak),
@@ -317,6 +323,12 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     if(platform==='shopee'&&hasTarget&&same(previousSet,base)&&!launch){
         if(boost==='on'&&a.unit<base.target&&b.unit<base.target&&a.cpa>=b.cpa)
             return hold('Uji matikan akselerasi','Sisa per pcs di bawah target dua pekan dan biaya per pcs tidak turun. Uji tujuh hari dengan target dan anggaran tetap.');
+        if(boost==='off'&&priorOn?.scored&&priorOn.orders>=5&&priorOn.positiveDays>=3&&priorOn.spend>0){
+            if(priorOn.unit<base.target||priorOn.ratio<=bep||[a,b].every(z=>z.signal>=priorOn.signal&&z.cpo<=priorOn.cpo))
+                return hold('Pertahankan akselerasi nonaktif','Pekan aktif sebelumnya kurang efisien atau belum memenuhi sasaran sisa per pcs.');
+            if([a,b].every(z=>priorOn.orders>=z.orders*1.1&&priorOn.signal>z.signal&&priorOn.cpo<=z.cpo*1.1&&z.ratio>bep))
+                return hold('Uji aktifkan kembali akselerasi','Pekan aktif mencatat minimal 10% lebih banyak pesanan dan sisa lebih tinggi dibanding masing-masing dari dua pekan nonaktif. Pertahankan target dan anggaran.');
+        }
         if(boost==='off'&&!variable&&a.serapan!==null&&b.serapan!==null&&a.serapan<0.5&&b.serapan<0.65&&a.qty<=b.qty&&a.orders<=b.orders&&a.cpo<=b.cpo*1.1&&a.unit>=base.target&&b.unit>=base.target&&
            [a,b].every(z=>z.signal-z.spend*(1/0.7-1)>=base.target*z.qty))
             return hold('Uji aktifkan akselerasi','Serapan rendah dua pekan. Simulasi kenaikan biaya pada omzet tetap masih memenuhi target per pcs. Cek stok dan uji tujuh hari tanpa mengubah setelan lain.');
@@ -468,6 +480,7 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const missingCost=selected.some(i=>!Number.isFinite(Number(i.hpp))||Number(i.hpp)<=0);
         const isMixed=(t.items||[]).some(i=>modelOf(i,ctx)!==model);
         if(excluded){day.settlementIssue=true;if(!isMixed&&rs.length){day.actualNet+=rs.reduce((n,r)=>n+r.net-r.topup,0);}continue;}
+        demandPolicy.collect(day,t,qty,selected);
         cumulative+=qty;day.qty+=qty;if(missingCost){day.missingCost=true;day.unresolved=true;}else day.hpp+=hpp;day.activeCount++;
         for(const i of selected){if(Number.isSafeInteger(i.omzetProduk)&&i.omzetProduk>=0)day.omzet+=i.omzetProduk;else day.missingPriceQty+=Number(i.qty)||0;}
         if(!actualDate)day.shipDateQty=(day.shipDateQty||0)+qty;
@@ -520,8 +533,9 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
         const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-source.spend:null;
-        rows.push({...day,estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        rows.push({...day,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
+    demandPolicy.annotate(rows,saved);
     const history=rows.slice(-30);
     const posted=new Map();
     for(const r of expenses||[]){

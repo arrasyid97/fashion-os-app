@@ -41,7 +41,10 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
         const list = value => Array.isArray(value) ? [...new Set(value.map(text).filter(Boolean))].slice(0, 100) : [];
         const simple=order.simple===true,orderDate=dayKey(order.orderCreatedAt);
         if(simple&&(!orderDate||orderDate>shipDate||orderDate>dayKey(now)))fail(400,'Tanggal pesanan template wajib valid dan tidak boleh melebihi tanggal pengiriman atau hari ini.', 'invalid_order_date',{orderId});
-        return { orderId, appendVersion:text(order.appendVersion), reopenVersion:text(order.reopenVersion), items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
+        const buyer=text(order.buyer).toLowerCase();
+        const adsBuyerKey=/^(id|user):[a-z0-9_.-]{1,100}$/.test(buyer)
+            ?createHash('sha256').update(JSON.stringify([userId,platform,channelId,buyer])).digest('hex'):'';
+        return { orderId, adsBuyerKey, appendVersion:text(order.appendVersion), reopenVersion:text(order.reopenVersion), items, simple, orderDate, packageIds: list(order.packageIds), trackingNumbers: list(order.trackingNumbers) };
     });
     if (new Set(orders.map(order => key(order.orderId))).size !== orders.length) fail(400, 'ID pesanan ganda dalam konfirmasi yang sama.');
     const allProductIds = [...new Set(orders.flatMap(order => order.items.map(item => item.productId)))];
@@ -157,12 +160,12 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                 const join=(a,b,c)=>[...new Set([...(a||[]),b,...c].filter(Boolean))];
                 const trackingNumbers=join(prior.trackingNumbers,prior.trackingNumber,order.trackingNumbers);
                 const externalPackageIds=join(prior.externalPackageIds,prior.externalPackageId,order.packageIds);
-                const updated={...prior,items,totalHpp,totalOmzetProduk,trackingNumbers,externalPackageIds,
+                const updated={...prior,...(!prior.adsBuyerKey&&order.adsBuyerKey?{adsBuyerKey:order.adsBuyerKey}:{}),items,totalHpp,totalOmzetProduk,trackingNumbers,externalPackageIds,
                     trackingNumber:prior.trackingNumber||trackingNumbers[0]||'',externalPackageId:prior.externalPackageId||externalPackageIds[0]||'',variantsUpdatedAt:now};
                 return updated;
             }
             return { id: order.transactionRef.id, userId, platform, channelId, channel: channel.name,
-                marketplaceOrderId: order.orderId, externalPackageId: order.packageIds[0] || '', externalPackageIds: order.packageIds,
+                marketplaceOrderId: order.orderId, ...(order.adsBuyerKey?{adsBuyerKey:order.adsBuyerKey}:{}), externalPackageId: order.packageIds[0] || '', externalPackageIds: order.packageIds,
                 trackingNumber: order.trackingNumbers[0] || '', trackingNumbers: order.trackingNumbers,
                 tanggal: date, tanggalTerkirim: date, ...(order.orderDate ? { tanggalPesanan: order.orderDate } : {}), inputSource: 'marketplace_shipped_export', confirmationSource: 'pending_export_manual_confirmation',
                 shipmentConfirmed: true, shipmentConfirmedAt: now, importBatchId: text(input.batchId).slice(0, 150),

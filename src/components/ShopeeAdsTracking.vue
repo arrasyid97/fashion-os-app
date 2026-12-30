@@ -55,6 +55,12 @@
 <p class="text-xs text-slate-600 mt-2">Catat sesuai Shopee. Setelan terakhir dipakai untuk hari baru sampai kamu mengubahnya. Ini tidak mengubah iklan di Shopee.</p>
 <p v-if="form.settings.rapidBoost==='on' && form.settings.roas>0" class="mt-2 text-xs text-indigo-800">Target {{form.settings.roas}} dapat disesuaikan hingga {{Number((form.settings.roas*0.7).toFixed(2))}} oleh Shopee. Hasil aktual bisa berbeda.</p>
 </div>
+<details v-if="platform==='shopee'" class="daily-options">
+ <summary>Seragaman atau pre-order · opsional<span>{{day.specialOrders?.length||0}} nomor</span></summary>
+ <label class="block mt-2 text-sm">Nomor pesanan khusus untuk model dan tanggal ini
+ <textarea class="field" rows="3" v-model="form.specialOrders" placeholder="Tempel satu kolom nomor pesanan tanpa judul"></textarea></label>
+ <p class="text-xs text-slate-600">Tempel hanya nomor seragaman atau PO yang perlu ditandai, lalu simpan biaya harian. Pengiriman dicocokkan otomatis dari nomor pesanan. Penanda ini tidak menambah omzet atau mengurangi stok. Hapus nomor jika batal.</p>
+</details>
 <details class="daily-options"><summary>Anggaran dan target<span>{{hasExtraBudget?'Batas total':'Anggaran harian'}} {{form.settings.cap===''?'belum diisi':rp(form.settings.cap)}} · {{platform==='shopee'?'ROAS':form.settings.mode==='max'?'Max Delivery':'ROI'}} {{platform==='tiktok'&&form.settings.mode==='max'?'':form.settings.roas||'belum diatur'}}</span></summary>
 <p class="text-xs text-slate-500 mt-2">Periksa saat pertama kali mencatat atau jika ada perubahan. Nilai awal mengikuti riwayat atau setelan bawaan aplikasi. Pengaturan ini hanya untuk analisis.</p>
           <div class="grid gap-3 mt-3 sm:grid-cols-2">
@@ -165,7 +171,21 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
  <h4 class="font-bold text-indigo-900">{{platform==='shopee'?'Strategi Shopee · ROAS':advice.current.mode==='max'?'TikTok · Max Delivery':'TikTok · Target ROI'}}</h4>
  <p v-if="guide.target && advice.roas===guide.target" class="text-base font-semibold">Target saat ini {{multiple(guide.target)}}</p>
  <p v-if="platform==='shopee' && guide.boostLow!=null" class="rounded-lg bg-indigo-50 p-2">Akselerasi aktif. Jika Shopee menyesuaikan target turun 30%, nilainya menjadi <b>{{multiple(guide.boostLow)}}</b><span v-if="advice.breakEven && guide.boostLow<=advice.breakEven.bep">, sudah menyentuh atau di bawah impas</span>. Hasil aktual bisa berbeda.</p>
- <p v-else-if="platform==='shopee'">Akselerasi {{boostLabel(review.boost).toLowerCase()}}. Bandingkan pekan aktif dan nonaktif dengan target dan anggaran tetap.</p>
+ <p v-else-if="platform==='shopee'">Akselerasi {{boostLabel(review.boost).toLowerCase()}}.</p>
+ <div v-if="platform==='shopee' && review.demand" class="space-y-2 rounded-lg bg-slate-50 p-3 text-xs">
+  <p v-if="['on','off'].includes(review.boost)" class="font-semibold">Setelan tetap · {{review.streak}}/14 hari penuh</p>
+  <p v-if="review.boost==='off'">Hari ke-7 untuk pemantauan. Setelah 14 hari nonaktif, sistem menilai serapan anggaran, pesanan, biaya per pesanan dan sisa per pcs sebelum menyarankan aktivasi.</p>
+  <p v-if="review.boost==='off' && review.ready14">Serapan pekan lalu {{usagePercent(advice.previous.serapan)}} → pekan ini {{usagePercent(advice.week.serapan)}} · Skenario target turun 30% {{multiple(guide.target?guide.target*0.7:null)}} · Impas {{multiple(advice.current.bepRoas)}}</p>
+  <p class="font-semibold">Pembeli dan checkout · 14 hari terakhir</p>
+  <p>{{review.demand.orders}} checkout terkirim · {{review.demand.known}} memiliki kode pembeli · {{review.demand.accounts}} akun teridentifikasi.</p>
+  <p v-if="review.demand.repeat">{{review.demand.repeat}} checkout berasal dari akun yang juga memesan pada hari yang sama atau berdekatan.</p>
+  <p v-if="review.demand.pending" class="text-amber-800">{{review.demand.pending}} nomor khusus belum cocok dengan pengiriman. Belum masuk omzet dari penanda ini.</p>
+  <p v-if="review.demand.marked" class="text-amber-800">{{review.demand.marked}} checkout khusus atau terkonsentrasi · {{review.demand.qty}} pcs. Omzet tetap dihitung penuh.<span v-if="review.demand.regularRoas!=null"> Simulasi ROAS tanpa kelompok ini dengan biaya tetap {{multiple(review.demand.regularRoas)}}.</span></p>
+  <details><summary class="cursor-pointer text-indigo-700">Cara membaca pembelian berulang</summary>
+   <p class="mt-1">Sistem menandai pembelian berulang dari kode yang sama pada hari yang sama atau berurutan, pembelian minimal 5 pcs per akun atau pesanan, serta nomor yang Anda tandai. Ini indikasi, belum tentu seragaman. Checkout tanpa kode tidak dianggap pembeli unik.</p>
+   <p class="mt-1">Kenaikan ditahan bila kelompok ini mencapai 20% dari pcs, ada pembelian minimal 5 pcs per akun atau pesanan, atau ada nomor khusus. Untuk pesanan lama atau identitas tersamar, buka Seragaman atau pre-order pada tanggal pemesanan.</p>
+  </details>
+ </div>
  <p v-else-if="advice.current.mode==='max'">Tidak ada target ROI manual. Pantau batas biaya, laba per pcs dan konten yang menghasilkan pesanan.</p>
  <p v-else>Bandingkan dengan ROI produk non-LIVE di GMV Max. Pesanan organik dapat ikut terhitung. Periksa performa video dan afiliasi sebelum mengubah target.</p>
  <div v-if="guide.orders" class="rounded-lg bg-slate-50 p-3 space-y-1 text-xs">
@@ -415,7 +435,7 @@ const growthDirty=computed(()=>{
  const saved=data.value?.analysis.current;
  if(!saved)return false;
  const fields=['lossLimit','manualCap','cap','bepRoas','roas','target','mode','rapidBoost','base'];
- return ['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
+ return (form.value.specialOrders||'')!==(day.value.specialOrders||[]).join('\n')||['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
  fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
 });
 const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
@@ -593,7 +613,7 @@ async function api(action,extra={}){
 async function load(){
  stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??''};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??'',specialOrders:(d?.specialOrders||[]).join('\n')};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
