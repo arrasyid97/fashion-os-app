@@ -1,3 +1,4 @@
+const events=require('./ad-events.cjs');
 const demandPolicy=require('./ad-demand.cjs');
 const { createHash } = require('node:crypto');
 const { journalAdsWrite } = require('./ads-read-v4.cjs');
@@ -119,7 +120,7 @@ async function shopeeAds({db,userId,input}){
         const s=settings({...input.settings,rapidBoost:platform==='shopee'?input.settings?.rapidBoost:undefined,margin:null,...(platform==='tiktok'?{base:input.settings.cap}:{})});
         const spend=amount(input.spend,'Iklan terpakai');const condition=text(input.condition);
         if(!conditions.includes(condition))fail('Pilih kondisi iklan.');
-        const record={channelId:ctx.channel.id,model,date,spend,condition,settings:s,specialOrders:demandPolicy.specialOrders(input.specialOrders),omzet:optional(input.omzet,'Omzet'),views:optional(input.views,'Tayangan'),clicks:optional(input.clicks,'Klik'),cart:optional(input.cart,'Tambah keranjang')};
+        const record={channelId:ctx.channel.id,model,date,spend,condition,settings:s,exhaustedAt:events.endTime(input.exhaustedAt),specialOrders:demandPolicy.specialOrders(input.specialOrders),omzet:optional(input.omzet,'Omzet'),views:optional(input.views,'Tayangan'),clicks:optional(input.clicks,'Klik'),cart:optional(input.cart,'Tambah keranjang')};
         if(record.views!==null&&record.clicks!==null&&record.clicks>record.views)fail('Klik tidak boleh melebihi tayangan.');
         await journalAdsWrite(db,userId,[{ref:logs.doc(id(ctx.channel.id,model,date)),data:record,collectionName:platform+'_ads_daily'}]);return {saved:true};
     }
@@ -205,7 +206,7 @@ async function shopeeAds({db,userId,input}){
         const final=!day.settlementIssue&&day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        rows.push({...day,specialOrders:source?.specialOrders||[],cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        rows.push({...day,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
     demandPolicy.annotate(rows,saved);
     const history=rows.slice(-30);

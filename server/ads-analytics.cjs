@@ -1,3 +1,4 @@
+const events=require('./ad-events.cjs');
 const demandPolicy=require('./ad-demand.cjs');
 const text = v => String(v ?? '').trim();
 const norm = v => text(v).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
@@ -127,7 +128,8 @@ function weeklyAdjustment(a,b) {
 }
 function analyze(rows,s,asOf,platform='shopee',today='',meta={}) {
     const result=bepPolicy.evaluate(analyzePerformance(rows,s,asOf,platform,today,meta),platform,rows);
-    return platform==='shopee'?demandPolicy.guard(result,rows,asOf):result;
+    const guarded=platform==='shopee'?demandPolicy.guard(result,rows,asOf):result;
+    return events.assess(guarded,rows,asOf,platform);
 }
 function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const map=new Map(rows.map(r=>[r.date,r]));
@@ -544,7 +546,7 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
         const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-source.spend:null;
-        rows.push({...day,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        rows.push({...day,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
     // Use the same filtered, shipped baskets as the evaluation, before removing identifiers.
     let markers;

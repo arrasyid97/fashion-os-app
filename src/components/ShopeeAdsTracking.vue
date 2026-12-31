@@ -45,9 +45,16 @@
 <p class="text-xs mt-2 text-slate-600" aria-live="polite">{{form.spend===0?'Tidak ada biaya iklan pada tanggal ini.':Number.isSafeInteger(form.spend)&&form.spend>0?rp(form.spend)+(day.qty?' · '+rp(form.spend/day.qty)+' per pcs terjual':''):'Pilih Rp0 hanya jika memang tidak ada pemakaian.'}}</p>
 </div>
 <div><div class="flex items-center justify-between gap-2"><label for="daily-condition" class="text-sm font-semibold">Kondisi iklan</label>
-<button type="button" class="text-sm text-indigo-700 font-semibold" @click="form.condition='Lancar'">Tandai lancar</button></div>
-<select id="daily-condition" v-model="form.condition" class="field" required><option v-for="c in data.conditions.filter(c=>platform==='shopee'||c!=='Tambahan tidak jalan')" :key="c" :value="c">{{c==='Tidak tahu'?'Belum dicek':c}}</option></select>
+<button type="button" class="text-sm text-indigo-700 font-semibold" @click="form.condition='Lancar';form.exhaustedAt=''">Tandai lancar</button></div>
+<select id="daily-condition" @change="form.exhaustedAt=''" v-model="form.condition" class="field" required><option v-for="c in data.conditions.filter(c=>platform==='shopee'||c!=='Tambahan tidak jalan')" :key="c" :value="c">{{c==='Tidak tahu'?'Belum dicek':c}}</option></select>
 <p v-if="form.condition==='Tidak tahu'" class="mt-1 text-xs text-slate-500">Biaya tetap tercatat. Saran performa terbatas sampai kondisi dipilih.</p></div>
+<div class="flex flex-wrap items-center gap-3">
+ <label class="flex-1 text-sm font-medium">Jam anggaran habis (WIB) <span class="text-xs text-slate-500">Opsional</span>
+  <input class="field" type="time" step="60" v-model="form.exhaustedAt" @input="syncEndTime($event.target.value)">
+ </label>
+ <button v-if="form.exhaustedAt" type="button" class="text-xs text-indigo-700" @click="form.exhaustedAt=''">Hapus jam</button>
+</div>
+<p v-if="form.exhaustedAt" class="text-xs text-slate-600">Jam ini mengikuti waktu habisnya anggaran. Lihat kembali kondisi iklan sebelum menyimpan.</p>
 <div v-if="platform==='shopee'" class="daily-options">
 <label class="font-semibold">Akselerasi Performa · GMV Max ROAS
 <select v-model="form.settings.rapidBoost" class="field">
@@ -145,6 +152,41 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
  <p class="text-xs text-slate-600">Omzet mencakup pesanan organik. Laba bersih mengikuti dana cair dan biaya aktual.</p>
 </section>
 <p v-else class="text-xs text-slate-600">Isi ROAS impas di Anggaran dan target untuk mengevaluasi batas laba.</p>
+<section v-if="eventReview && !growthDirty" class="my-3 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+ <div v-if="eventReview.phase" class="rounded-lg bg-indigo-50 p-3 text-indigo-950">
+  <div class="flex flex-wrap items-center justify-between gap-2"><b>Tanggal kembar {{eventReview.phase.label}}</b><b class="rounded-lg bg-white px-2 py-1 text-xs">{{eventReview.phase.phase}}</b></div>
+  <p class="my-2 text-xs">{{eventReview.note}}</p>
+  <div class="grid grid-cols-3 gap-1 text-xs">
+   <div v-for="item in eventReview.phases" :key="item.label" class="rounded-lg bg-white p-2">
+    <b>{{item.label}}</b><p>{{item.days}}/{{item.total}} hari</p><strong>{{multiple(item.roas)}}</strong>
+    <p v-if="item.days">{{item.orders}} pesanan</p>
+   </div>
+  </div>
+  <p class="mt-2 text-xs">ROAS semua pesanan pada hari penuh yang tersedia. Tinjau pemulihan {{adPeriod(eventReview.after,eventReview.after)}}. Kalender ini mengikuti tanggal, keikutsertaan promo belum diketahui.</p>
+ </div>
+ <div v-if="eventReview.recent.length">
+  <h4 class="font-semibold">Biaya klik dan jam anggaran habis</h4>
+  <div v-for="t in eventReview.recent" :key="t.date" class="mt-2 border-t pt-2 text-xs" :class="t.warning?'text-amber-800':'text-slate-600'">
+   <b>{{adPeriod(t.date,t.date)}}{{t.date===today?' · sementara':''}}</b> · {{t.at?'Habis '+t.at+' WIB':t.early?'Habis sebelum 18.00':'Jam tidak dicatat'}}
+   <p>CPC {{rp(t.cpc)}} <b v-if="t.cpcChange!=null">({{signedTrend(t.cpcChange)}})</b> · {{t.clicks??'—'}} klik <b v-if="t.clickChange!=null">({{signedTrend(t.clickChange)}})</b></p>
+   <p v-if="t.earlier>=180" class="font-semibold">Anggaran habis {{t.earlier}} menit lebih awal dari biasanya.</p>
+   <b v-if="t.warning">{{t.spike?'CPC melonjak':''}}{{t.spike&&t.drop?' · ':''}}{{t.drop?'Klik turun tajam':''}}</b>
+  </div>
+  <p class="mt-2 text-xs text-slate-500">Dibanding nilai tengah minimal 3 hari biasa dengan setelan sama dalam 7 hari sebelumnya. Waspadai CPC naik ≥50%, klik turun ≥30% saat anggaran hampir habis, atau anggaran habis ≥3 jam lebih awal.</p>
+ </div>
+ <details>
+  <summary class="cursor-pointer font-semibold text-indigo-700">Pertumbuhan reguler, seragaman dan event</summary>
+  <div v-for="p in eventReview.periods" :key="p.n" class="mt-2 space-y-1 rounded-lg bg-slate-50 p-3 text-xs">
+   <b>{{p.n}} hari · {{p.coverage}}/{{p.n}} valid</b>
+   <p>Reguler · {{p.regular.orders}} pesanan · omzet {{rp(p.regular.revenue)}} · iklan {{rp(p.regular.spend)}} · ROAS {{multiple(p.regular.roas)}}</p>
+   <p>Tanggal kembar · {{p.event.orders}} pesanan · omzet {{rp(p.event.revenue)}} · iklan {{rp(p.event.spend)}} · ROAS {{multiple(p.event.roas)}}</p>
+   <p>Khusus atau terindikasi seragaman · {{p.special.orders}} pesanan · {{p.special.pcs}} pcs · {{rp(p.special.revenue)}}</p>
+   <p v-if="p.orderGrowth!=null">Pesanan reguler per hari {{signedTrend(p.orderGrowth)}} dibanding periode sebelumnya.</p>
+   <p v-if="p.roasGrowth!=null">Perubahan ROAS reguler {{signedTrend(p.roasGrowth)}}</p>
+  </div>
+  <p class="mt-2 text-xs text-slate-600">Pesanan khusus dipisahkan satu kali, termasuk saat event. Biaya iklan tetap pada tanggal pemakaian. ROAS per kelompok perlu periode lengkap. PO yang belum dikirim tidak menambah omzet dan tidak menghalangi saran penghematan.</p>
+ </details>
+</section>
 <div v-if="review && !growthDirty" class="my-3 rounded-xl bg-slate-50 p-3 space-y-2 text-sm">
  <div class="flex flex-wrap items-center justify-between gap-2"><b>Pesanan terkirim</b>
  <span class="text-xs text-indigo-800">{{review.estimated?'Estimasi dari pengiriman':'Pencairan lengkap'}}</span></div>
@@ -166,6 +208,14 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
  <p v-else-if="guide.orders">Pesanan {{guide.orders[0]}} → {{guide.orders[1]}} · ROAS 7 hari {{actualRoas(advice.week,7)}}<span v-if="advice.outlook?.month.actual!=null"> · 30 hari {{multiple(advice.outlook.month.actual)}}</span></p>
 </div>
 <p>{{advice.reason}}</p>
+<div v-if="eventReview" class="mt-3 rounded-lg bg-white/80 p-3 text-sm text-slate-800">
+ <div class="flex flex-wrap justify-between gap-2 font-semibold">
+  <span>{{guide?.paused||/^Jeda/.test(advice.action)?'Batas tersimpan':'Batas harian saran'}} {{rp(advice.cap)}}</span>
+  <span v-if="advice.roas && guide?.target">{{platform==='shopee'?'ROAS':'ROI'}} {{multiple(advice.roas)}}</span>
+ </div>
+ <p class="mt-1 text-xs">Tinjau lagi {{adPeriod(eventReview.next,eventReview.next)}} WIB setelah data harian lengkap.</p>
+ <p v-if="/^Uji /.test(advice.action)" class="text-xs">Jika uji dimulai {{adPeriod(eventReview.next,eventReview.next)}}, cek 7 hari penuh pada {{adPeriod(eventReview.review7,eventReview.review7)}} dan 14 hari pada {{adPeriod(eventReview.review14,eventReview.review14)}}.</p>
+</div>
 <p v-if="guide?.target && advice.roas!==guide.target" class="mt-2 font-semibold">{{guide.follow}}</p>
 <p v-if="guide?.paused">Batas tes awal {{rp(advice.current.maxTest)}}</p>
 <p v-if="advice.cap<advice.current.cap">Batas harian {{rp(advice.current.cap)}} → {{rp(advice.cap)}} ({{signedTrend(100*(advice.cap/advice.current.cap-1))}})</p><p v-if="!guide && advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
@@ -367,7 +417,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <td data-title="Tanggal"><button class="text-indigo-700 underline" @click="date=r.date">{{r.date.split('-').reverse().join('/')}}</button><small v-if="platform==='shopee'&&r.logged">Akselerasi {{boostLabel(r.settings?.rapidBoost)}}</small></td>
         <td data-title="Penjualan">{{count(r.orderCount)}} pesanan<small>{{count(r.qty)}} pcs</small></td>
         <td data-title="Omzet">{{rp(r.omzet)}}<small>ROAS {{actualRoas(r)}}</small><small v-if="r.settings?.bepRoas">Impas {{multiple(r.settings.bepRoas)}}</small></td>
-        <td data-title="Iklan">{{r.logged?rp(r.spend):'Belum diisi'}}</td>
+        <td data-title="Iklan">{{r.logged?rp(r.spend):'Belum diisi'}}<small v-if="r.exhaustedAt">Habis {{r.exhaustedAt}} WIB</small></td>
         <td data-title="Biaya iklan">{{rp(r.cpo)}} / pesanan<small>{{r.logged&&r.qty?rp(r.spend/r.qty):'—'}} / pcs</small></td>
         <td data-title="Interaksi">{{count(r.views)}} tayangan<small>{{count(r.clicks)}} klik · {{count(r.cart)}} keranjang</small></td>
         <td data-title="Estimasi laba dari omzet">{{rp(r.estimatedProfit)}}</td>
@@ -398,7 +448,12 @@ const brand=computed(()=>props.platform==='tiktok'?'TikTok':'Shopee');
 const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
 const today=p.year+'-'+p.month+'-'+p.day;
 const channels=ref([]),models=ref([]),channel=ref(''),model=ref(''),date=ref(today),busy=ref(false),error=ref(''),message=ref(''),data=ref(null);
-const form=ref({settings:{},spend:'',condition:''});
+const form=ref({settings:{},spend:'',condition:'',exhaustedAt:''});
+function syncEndTime(value){
+ if(value&&['Lancar','Tidak tahu','Batas habis sebelum jam 18','Batas habis malam'].includes(form.value.condition)){
+  form.value.condition=value<'18:00'?'Batas habis sebelum jam 18':'Batas habis malam';
+ }
+}
 const hasExtraBudget=ref(false);
 const previousCap=ref(null);
 function loadBudget(settings){
@@ -433,10 +488,11 @@ const growthDirty=computed(()=>{
  if(!current)return false;
  const saved={...current,lossLimit:current.lossLimit||null,manualCap:current.manualCap||null};
  const fields=['lossLimit','manualCap','cap','bepRoas','roas','target','mode','rapidBoost','base'];
- return (form.value.specialOrders||'')!==(day.value.specialOrders||[]).join('\n')||['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
+ return (form.value.exhaustedAt||'')!==(day.value.exhaustedAt||'')||(form.value.specialOrders||'')!==(day.value.specialOrders||[]).join('\n')||['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
  fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
 });
 const advice=computed(()=>data.value?analytics.selectGrowth(data.value.analysis,growthDirty.value?'':stockCheck.value):null);
+const eventReview=computed(()=>advice.value?.eventReview);
 const guide=computed(()=>advice.value?.targetGuide);
 const bepInput=computed(()=>bepPolicy.readBep(form.value.settings.bepRoas));
 const activeTarget=computed(()=>(props.platform==='shopee'?form.value.settings.rapidBoost==='na':form.value.settings.mode==='max')?null:form.value.settings.roas);
@@ -611,7 +667,7 @@ async function api(action,extra={}){
 async function load(){
  stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,lossLimit:r.current.lossLimit>0?r.current.lossLimit:null,manualCap:r.current.manualCap>0?r.current.manualCap:null,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??'',specialOrders:(d?.specialOrders||[]).join('\n')};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,lossLimit:r.current.lossLimit>0?r.current.lossLimit:null,manualCap:r.current.manualCap>0?r.current.manualCap:null,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',exhaustedAt:d?.exhaustedAt||'',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??'',specialOrders:(d?.specialOrders||[]).join('\n')};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{exportNotice.value='';message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
@@ -627,6 +683,7 @@ async function save(){
  if(props.platform==='shopee'&&(!Number.isSafeInteger(base)||base<1||!Number.isSafeInteger(cap)||(hasExtraBudget.value?cap<=base:cap!==base))){
   error.value='Periksa anggaran harian dan batas total di Anggaran dan target.';return;
  }
+ const savedTime=form.value.exhaustedAt||null;
  const spend=form.value.spend,savedBoost=form.value.settings.rapidBoost;
  const lossLimit=form.value.settings.lossLimit||null,manualCap=form.value.settings.manualCap||null;
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
@@ -636,7 +693,7 @@ async function save(){
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
-  if(error.value||!day.value.logged||day.value.spend!==spend||(day.value.settings?.lossLimit??null)!==lossLimit||(day.value.settings?.manualCap??null)!==manualCap||(day.value.settings?.bepRoas??null)!==savedBep|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
+  if(error.value||!day.value.logged||day.value.spend!==spend||(day.value.exhaustedAt||null)!==savedTime||(day.value.settings?.lossLimit??null)!==lossLimit||(day.value.settings?.manualCap??null)!==manualCap||(day.value.settings?.bepRoas??null)!==savedBep|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
    error.value='Server menerima catatan. Muat ulang untuk memeriksa nominal sebelum membukukan biaya.';return;
   }
   message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';

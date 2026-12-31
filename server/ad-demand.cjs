@@ -78,7 +78,7 @@ function guard(result,rows,asOf){
   guide.follow='Biarkan akselerasi mati. Pantau kembali serapan, pesanan dan biaya per pesanan tujuh hari berikutnya.';
  if(e.boost==='off'&&guide&&e.streak<14)
   guide.follow='Pertahankan akselerasi nonaktif dan pantau batas rugi. Evaluasi aktivasi setelah 14 hari dengan setelan tetap.';
- if(result.action==='Uji matikan akselerasi'&&!(demand.pending||demand.large||demand.spike))return result;
+ if(result.action==='Uji matikan akselerasi'||/jeda|risiko|batas tes/i.test(result.action))return result;
  if(demand.pending||demand.large||demand.spike){
   return halt('Tahan perubahan iklan',demand.pending?'Ada nomor seragaman yang belum cocok dengan pengiriman. Biayanya tetap dihitung.':
    demand.large?'Pesanan khusus atau pembelian terkonsentrasi memengaruhi penjualan. Jangan menganggapnya pertumbuhan rutin.':
