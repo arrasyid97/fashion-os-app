@@ -28,9 +28,9 @@ const amount=(v,label,min=0,max=100000000000)=>{if(v===null||v===''||v===undefin
 const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined?null:amount(v,label,min,max);
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
 const bepPolicy=require('./roas-bep.cjs');
-const initial={bepRoas:null,base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
+const initial={bepRoas:null,base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:null,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
-    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
+    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:optional(input.lossLimit,'Ambang jeda')||null,manualCap:optional(input.manualCap,'Batas manual')||null,step:amount(input.step,'Persen perubahan',1,20),minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:amount(input.priorQty,'Pcs sebelumnya',0,100000000)};
     s.mode=input.mode==='max'?'max':'target';
     if(['on','off','na','unknown'].includes(input.rapidBoost))s.rapidBoost=input.rapidBoost;
     s.growthLimit=amount(input.growthLimit??50,'Batas kenaikan',10,50);
@@ -41,7 +41,7 @@ function settings(input={}) {
     if(Number.isNaN(s.bepRoas))fail('ROAS impas harus 0,01 sampai 1000 dengan maksimal dua angka desimal.');
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
     if(s.roas!==null&&(!Number.isFinite(s.roas)||s.roas<=0||s.roas>1000))fail('Target ROAS tidak valid.');
-    if(s.cap<s.base||s.base<1||s.lossLimit<1||s.maxTest<1||s.manualCap!==null&&s.manualCap<s.base)fail('Periksa batas harian, budget awal dan batas tes.');
+    if(s.cap<s.base||s.base<1||s.maxTest<1)fail('Periksa batas harian, budget awal dan batas tes.');
     return s;
 }
 const statusKey=v=>norm(v).replace(/[^a-z0-9]/g,'');

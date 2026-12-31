@@ -90,14 +90,15 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
             <div class="rounded-lg bg-slate-50 p-3"><p class="font-semibold">Fase produk (otomatis)<button type="button" class="help-btn" aria-label="Bantuan Fase produk otomatis" @click.stop.prevent="openHelp('phase')">?</button></p><p class="text-sm">{{data.analysis.phase}}</p><p class="text-xs text-slate-500 mt-1">Tidak perlu dipilih. Sistem mendeteksi fase dari riwayat dan jumlah penjualan.</p></div>
             <label>Target sisa / pcs<button type="button" class="help-btn" aria-label="Bantuan Target sisa / pcs" @click.stop.prevent="openHelp('profitTarget')">?</button><input v-model.number="form.settings.target" class="field" type="number" min="0" required></label>
           </div>
-</details>
-
-<details class="daily-options"><summary>Batas risiko · opsional<span>Rugi {{rp(form.settings.lossLimit)}}</span></summary>
- <div class="grid gap-3 mt-2 sm:grid-cols-2">
-  <label>Batas rugi 3 atau 7 hari (Rp)<input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" required></label>
-  <label>Batas saran anggaran per hari (Rp)<input v-model.number="form.settings.manualCap" class="field" type="number" :min="form.settings.cap || 1" placeholder="Opsional"></label>
+<details class="mt-3 text-sm">
+ <summary class="cursor-pointer font-medium text-slate-600">Pengaturan lanjutan</summary>
+ <p class="my-2 text-xs text-slate-600">Kosongkan untuk evaluasi otomatis. Angka yang tersimpan tetap berlaku sampai Anda menghapusnya dan menyimpan catatan.</p>
+ <div class="grid gap-3 sm:grid-cols-2">
+  <label>Ambang saran jeda (Rp)<input v-model.number="form.settings.lossLimit" class="field" type="number" min="1" inputmode="numeric" placeholder="Otomatis"></label>
+  <label>Batas total saran anggaran per hari (Rp)<input v-model.number="form.settings.manualCap" class="field" type="number" min="1" inputmode="numeric" placeholder="Otomatis"></label>
  </div>
- <p class="text-xs text-slate-600">Saat batas rugi tercapai, Fashion OS menyarankan jeda. Iklan tetap perlu diatur di marketplace. Batas saran mencakup tambahan anggaran.</p>
+ <p class="mt-2 text-xs text-slate-600">Jika batas anggaran sudah tercapai, sistem tidak menyarankan kenaikan. Setelan di marketplace tetap Anda kendalikan.</p>
+</details>
 </details>
 <details class="daily-options"><summary>Metrik tambahan · opsional<span>Tayangan, klik dan keranjang</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></details></fieldset>
 <div class="flex flex-wrap items-center gap-2"><button class="primary flex-1" :disabled="busy||!subscriptionActive">{{day.logged?'Simpan perubahan':'Simpan biaya harian'}}</button></div>
@@ -114,6 +115,12 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 <section class="panel ad-summary">
 <div class="ad-title"><h3 class="font-bold text-lg">Evaluasi iklan<button type="button" class="help-btn" aria-label="Bantuan Saran iklan" @click.stop.prevent="openHelp('advice')">?</button></h3><span class="phase">{{data.analysis.phase}}</span></div>
 <p v-if="!day.logged||form.spend!==day.spend||form.condition!==day.condition||(platform==='shopee'&&form.settings.rapidBoost!==(day.settings?.rapidBoost||'unknown'))" class="text-xs text-slate-500">Evaluasi memakai data yang sudah disimpan.</p>
+<details v-if="advice?.risk" class="my-2 text-xs text-slate-600">
+ <summary class="cursor-pointer font-semibold">Cara sistem menyarankan jeda</summary>
+ <p class="mt-2">Ambang saran jeda {{rp(advice.current.lossLimit)}} · {{advice.risk.manual?'sesuai pengaturan tersimpan':'otomatis'}}. Ini batas peringatan, bukan jumlah kerugian.</p>
+ <p v-if="!advice.risk.manual">{{advice.risk.typical==null?'Sementara memakai anggaran dasar sehari sampai tersedia 3 hari pemakaian yang valid.':'Menggunakan nilai tengah biaya harian dari '+advice.risk.sample+' hari aktif dengan setelan sama dalam 7 hari terakhir, maksimal anggaran dasar sehari.'}}</p>
+ <p>Evaluasi memeriksa kerugian atau perkiraan kekurangan selama 3 atau 7 hari penuh jika data cukup. Fashion OS hanya memberi saran.</p>
+</details>
 <section v-if="bepInput>0" class="my-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
  <strong>ROAS impas {{multiple(bepInput)}}</strong>
  <p v-if="!day.logged||growthDirty" class="text-xs text-amber-800">Simpan biaya harian untuk memperbarui evaluasi. Saran di bawah memakai data tersimpan.</p>
@@ -135,7 +142,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
    <p v-if="advice.outlook.longTrend!=null" class="text-xs">ROAS 30 hari dibanding 30 hari sebelumnya {{signedTrend(advice.outlook.longTrend)}}</p>
    <p class="text-xs text-slate-500">Semua periode memakai BEP saat ini. ROAS dihitung dari total omzet dibagi total biaya iklan.</p>
    <p v-if="!guide">{{advice.outlook.next}}</p>
-   <p v-if="!guide?.paused" class="text-xs">Pantau hasil mingguan setelah {{adPeriod(advice.outlook.reviewDate,advice.outlook.reviewDate)}}. Cek batas rugi setiap hari.</p>
+   <p v-if="!guide?.paused" class="text-xs">Pantau hasil mingguan setelah {{adPeriod(advice.outlook.reviewDate,advice.outlook.reviewDate)}}.</p>
   </div>
   <p v-if="advice.breakEven.shortfall>0">Omzet kurang {{rp(advice.breakEven.shortfall)}} untuk impas pada biaya iklan yang sama.</p>
   <p v-if="advice.breakEven.target && advice.breakEven.target<=advice.breakEven.bep" class="text-xs text-amber-800">Target tersimpan belum di atas impas.</p>
@@ -165,7 +172,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 </div>
 <p>{{advice.reason}}</p>
 <p v-if="guide?.target && advice.roas!==guide.target" class="mt-2 font-semibold">{{guide.follow}}</p>
-<p v-if="guide?.paused">Batas rugi {{rp(advice.current.lossLimit)}} · Batas tes awal {{rp(advice.current.maxTest)}}</p>
+<p v-if="guide?.paused">Batas tes awal {{rp(advice.current.maxTest)}}</p>
 <p v-if="advice.cap<advice.current.cap">Batas harian {{rp(advice.current.cap)}} → {{rp(advice.cap)}} ({{signedTrend(100*(advice.cap/advice.current.cap-1))}})</p><p v-if="!guide && advice.roas && advice.roas!==advice.current.roas">Usulan target {{multiple(advice.roas)}}</p></template></div>
 <section v-if="guide && !growthDirty" class="my-3 rounded-xl border border-indigo-100 bg-white p-4 text-sm space-y-2">
  <h4 class="font-bold text-indigo-900">{{platform==='shopee'?'Strategi Shopee · ROAS':advice.current.mode==='max'?'TikTok · Max Delivery':'TikTok · Target ROI'}}</h4>
@@ -432,8 +439,9 @@ const count=v=>v===null||v===undefined?'—':Number(v).toLocaleString('id-ID');
 const boostLabel=v=>({on:'Aktif',off:'Nonaktif',na:'Tidak tersedia'})[v]||'Belum dicek';
 const stockCheck=ref('');
 const growthDirty=computed(()=>{
- const saved=data.value?.analysis.current;
- if(!saved)return false;
+ const current=data.value?.current;
+ if(!current)return false;
+ const saved={...current,lossLimit:current.lossLimit||null,manualCap:current.manualCap||null};
  const fields=['lossLimit','manualCap','cap','bepRoas','roas','target','mode','rapidBoost','base'];
  return (form.value.specialOrders||'')!==(day.value.specialOrders||[]).join('\n')||['views','clicks'].some(k=>String(form.value[k]??'')!==String(day.value[k]??''))||form.value.spend!==day.value.spend&&form.value.spend!==''||form.value.condition!==(day.value.condition||'Tidak tahu')||
  fields.some(k=>String(form.value.settings[k]??'')!==String(saved[k]??({mode:'target',rapidBoost:props.platform==='shopee'?'unknown':''}[k]??'')));
@@ -613,7 +621,7 @@ async function api(action,extra={}){
 async function load(){
  stockCheck.value='';
  const g=++generation;data.value=null;error.value='';if(!channel.value||!model.value||!date.value||date.value>today){busy.value=false;return;}
- busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??'',specialOrders:(d?.specialOrders||[]).join('\n')};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
+ busy.value=true;try{const all=await loadMonitorV4(props.userId);const ctx=analytics.adsContext(props.settingsData,channel.value,props.platform);const r=analytics.calculateAds({ctx,model:model.value,date:date.value,today,platform:props.platform,transactions:all.transactions,logRows:all.logs.filter(r=>r.platform===props.platform),reportRows:all.reports.filter(r=>r.platform===props.platform),expenses:all.expenses});if(g!==generation)return;data.value=r;const d=r.rows.find(x=>x.date===date.value);loadBudget(r.current);form.value={settings:{mode:'target',...r.current,lossLimit:r.current.lossLimit>0?r.current.lossLimit:null,manualCap:r.current.manualCap>0?r.current.manualCap:null,step:10,growthLimit:50,...(props.platform==='shopee'?{rapidBoost:r.current.rapidBoost||'unknown'}:{}),stage:'auto',margin:null},spend:d?.logged?d.spend:'',condition:d?.condition||'Tidak tahu',views:d?.views??'',clicks:d?.clicks??'',cart:d?.cart??'',specialOrders:(d?.specialOrders||[]).join('\n')};}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
@@ -634,8 +642,8 @@ async function postExpense(row){
  }catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
 }
 function showInvalid(event){
- const section=event.target.closest('details');
- if(section)section.open=true;
+ let section=event.target.closest('details');
+ while(section){section.open=true;section=section.parentElement?.closest('details');}
 }
 async function save(){
  if(busy.value||!props.subscriptionActive)return;
@@ -646,14 +654,15 @@ async function save(){
   error.value='Periksa anggaran harian dan batas total di Anggaran dan target.';return;
  }
  const spend=form.value.spend,savedBoost=form.value.settings.rapidBoost;
+ const lossLimit=form.value.settings.lossLimit||null,manualCap=form.value.settings.manualCap||null;
  if(!Number.isSafeInteger(spend)||spend<0){error.value='Isi biaya dalam rupiah bulat, minimal Rp0.';return;}
  busy.value=true;error.value='';message.value='';
  try{
-  const result=await api('save',{...form.value,settings:{...form.value.settings,bepRoas:savedBep,launchDays:7,priorQty:0,manualCap:form.value.settings.manualCap||null}});
+  const result=await api('save',{...form.value,settings:{...form.value.settings,bepRoas:savedBep,launchDays:7,priorQty:0,lossLimit,manualCap}});
   if(!result.saved)throw Error('Penyimpanan belum terkonfirmasi. Periksa riwayat.');
   markSharedDirty('ads');
   await load();
-  if(error.value||!day.value.logged||day.value.spend!==spend||(day.value.settings?.bepRoas??null)!==savedBep|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
+  if(error.value||!day.value.logged||day.value.spend!==spend||(day.value.settings?.lossLimit??null)!==lossLimit||(day.value.settings?.manualCap??null)!==manualCap||(day.value.settings?.bepRoas??null)!==savedBep|| (props.platform==='shopee'&&((day.value.settings?.rapidBoost||'unknown')!==savedBoost||day.value.settings?.base!==base||day.value.settings?.cap!==cap))){
    error.value='Server menerima catatan. Muat ulang untuk memeriksa nominal sebelum membukukan biaya.';return;
   }
   message.value=model.value+' · '+rp(spend)+' tersimpan untuk '+date.value+'.';

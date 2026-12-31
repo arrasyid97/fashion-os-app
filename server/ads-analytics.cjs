@@ -27,9 +27,9 @@ const amount=(v,label,min=0,max=100000000000)=>{if(v===null||v===''||v===undefin
 const optional=(v,label,min=0,max=100000000000)=>v===null||v===''||v===undefined?null:amount(v,label,min,max);
 const conditions=['Lancar','Batas habis sebelum jam 18','Batas habis malam','Tambahan tidak jalan','Saldo habis','Dijeda / stok / promo berubah','Tidak tahu'];
 const bepPolicy=require('./roas-bep.cjs');
-const initial={bepRoas:null,base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:25000,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
+const initial={bepRoas:null,base:25000,cap:25000,roas:null,margin:null,target:10000,lossLimit:null,manualCap:null,step:10,minTest:100000,maxTest:175000,priorQty:0,mode:'target',stage:'auto',launchDays:7};
 function settings(input={}) {
-    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:amount(input.lossLimit,'Batas rugi'),manualCap:optional(input.manualCap,'Batas manual'),step:10,minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:0};
+    const s={base:amount(input.base,'Budget awal'),cap:amount(input.cap,'Batas harian'),margin:optional(input.margin,'Perkiraan sisa sebelum iklan',-1000000000),target:amount(input.target,'Target sisa per baju'),lossLimit:optional(input.lossLimit,'Ambang jeda')||null,manualCap:optional(input.manualCap,'Batas manual')||null,step:10,minTest:amount(input.minTest,'Minimal biaya tes'),maxTest:amount(input.maxTest,'Maksimal biaya tes'),priorQty:0};
     s.mode=input.mode==='max'?'max':'target';
     if(['on','off','na','unknown'].includes(input.rapidBoost))s.rapidBoost=input.rapidBoost;
     s.growthLimit=50;
@@ -39,7 +39,7 @@ function settings(input={}) {
     if(Number.isNaN(s.bepRoas))fail('ROAS impas harus 0,01 sampai 1000 dengan maksimal dua angka desimal.');
     s.roas=input.roas===''||input.roas===null||input.roas===undefined?null:Number(input.roas);
     if(s.roas!==null&&(!Number.isFinite(s.roas)||s.roas<=0||s.roas>1000))fail('Target ROAS tidak valid.');
-    if(s.cap<s.base||s.base<1||s.lossLimit<1||s.maxTest<1||s.manualCap!==null&&s.manualCap<s.base)fail('Periksa batas harian, budget awal dan batas tes.');
+    if(s.cap<s.base||s.base<1||s.maxTest<1)fail('Periksa batas harian, budget awal dan batas tes.');
     return s;
 }
 const statusKey=v=>norm(v).replace(/[^a-z0-9]/g,'');
@@ -145,7 +145,9 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     };
     const end=asOf===today?shift(asOf,-1):asOf;
     const w=window(end),prev=window(shift(end,-7)),a=summarize(w),b=summarize(prev);
-    const last=map.get(asOf)||{},base=last.settings||s,previousSet=prev[6]?.settings;
+    const last=map.get(asOf)||{},stored=last.settings||s,previousSet=prev[6]?.settings;
+    // Keep the effective threshold out of editable settings and historical records.
+    const base={...stored,manualCap:Number(stored.manualCap)>0?Number(stored.manualCap):null};
     let cap=base.cap,budget=base.base,roas=base.roas,action='Pertahankan',reason='Kumpulkan data tujuh hari penuh.',phase='Mengumpulkan data',phaseReason='';
     const targetName=platform==='tiktok'?'Target ROI':'Target ROAS';
     const targetMode=platform==='shopee'?base.rapidBoost!=='na':(base.mode||'target')==='target';
@@ -180,6 +182,15 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const validDay=r=>r.logged&&r.settings&&(!r.qty||Number.isFinite(r.hpp)&&r.hpp>0)&&!r.proxyQty&&!r.duplicate&&!r.unresolved&&
         r.condition&&!blocked.has(r.condition)&&Number.isFinite(r.omzet)&&!r.missingPriceQty&&
         Number.isSafeInteger(r.spend)&&r.spend>=0;
+    const spendSample=w.filter(r=>validDay(r)&&r.spend>0&&same(r.settings,base))
+        .map(r=>r.spend).sort((x,y)=>x-y);
+    const middle=Math.floor(spendSample.length/2);
+    const typical=spendSample.length<3?null:Math.round((spendSample[middle]+spendSample[Math.floor((spendSample.length-1)/2)])/2);
+    const daily=Number(base.base)||Number(base.cap)||25000;
+    const automatic=Math.max(1,Math.min(daily,typical??daily));
+    const savedLimit=Number(stored.lossLimit);
+    base.lossLimit=Number.isSafeInteger(savedLimit)&&savedLimit>0?savedLimit:automatic;
+    const risk={automatic,typical,sample:spendSample.length,manual:savedLimit>0};
     const ready7=consistent&&w.every(validDay);
     const ready14=!!(ready7&&compare&&prev.every(validDay));
     // Only consecutive closed days with the current settings count toward a target test.
@@ -247,7 +258,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const trialSpend=Math.min(u.limit,Math.round(u.paid*1.1));
     const trial=u.n===7&&!u.over&&u.paid>0&&trialSpend>u.paid&&a.scored&&a.complete&&consistent&&a.qty>0?
         {paid:trialSpend,profit:a.signal-(trialSpend-u.paid),per:(a.signal-(trialSpend-u.paid))/a.qty}:null;
-    const finish=()=>({outlook,utilization,usageNote,trial,evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
+    const finish=()=>({risk,outlook,utilization,usageNote,trial,evaluation,alert,phase,phaseReason,action,reason,base:budget,cap,roas,current:base,week:a,previous:b,actual,actualPrevious,best,compare:!!compare,launchSpend,age,roomPerDay});
     if(launch){phase='Produk baru / pengujian';phaseReason='Riwayat masih pendek atau penjualan awal sedikit. Batas tes tetap berlaku setelah hari tes berakhir.';}
     else if(compare&&a.qty>b.qty*1.05&&a.cpa!==null&&(b.cpa===null||a.cpa<=b.cpa*1.15)){phase='Pertumbuhan';phaseReason='Penjualan meningkat; biaya per pcs masih terkendali.';}
     else if(compare&&(a.qty<b.qty*.85||a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.25&&a.qty<=b.qty*1.1)){phase='Penurunan';phaseReason='Performa melemah dalam dua periode pembanding, bukan karena satu hari buruk.';}
