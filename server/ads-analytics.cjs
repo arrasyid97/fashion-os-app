@@ -456,7 +456,7 @@ function remainingSale(t){
     if([...left.values()].some(Boolean))return {invalid:true,items:original};
     return {items,partial:removed>0&&items.length>0,empty:removed>0&&!items.length};
 }
-function calculateAds({ctx,model,date,today,platform,transactions,logRows,reportRows,expenses}){
+function calculateAds({ctx,model,date,today,platform,transactions,logRows,reportRows,expenses,exportMarkers=false}){
  if(!ctx.channel||!ctx.models.includes(model))fail('Pilih toko dan model yang tersedia di Pengaturan.');
  reportRows=reportRows.filter(r=>String(r.channelId)===ctx.channel.id);
     const allReports=new Map();
@@ -546,6 +546,20 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-source.spend:null;
         rows.push({...day,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
     }
+    // Use the same filtered, shipped baskets as the evaluation, before removing identifiers.
+    let markers;
+    if(exportMarkers){
+        const manual=new Map();
+        for(const log of saved)for(const id of log.specialOrders||[]){
+            const order=text(id).toUpperCase();
+            if(order)manual.set(order,{order,date:log.date,matchedDate:null});
+        }
+        for(const day of daily.values())for(const basket of day.baskets||[]){
+            const marker=manual.get(basket.id);
+            if(marker)marker.matchedDate=day.date;
+        }
+        markers=Array.from(manual.values());
+    }
     demandPolicy.annotate(rows,saved);
     const history=rows.slice(-30);
     const posted=new Map();
@@ -554,6 +568,6 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         posted.set(dayKey(r.adsDate||r.tanggal),Number(r.jumlah??r.amount));
     }
     for(const row of history)if(row.logged&&posted.has(row.date)){row.expensePosted=true;row.expenseAmount=posted.get(row.date);}
-    return {shippedDates:Array.from(shippedDates,([date,qty])=>({date,qty})),current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
+    return {...(exportMarkers?{markers}:{}),shippedDates:Array.from(shippedDates,([date,qty])=>({date,qty})),current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
 }
 module.exports={shipmentRecorded,remainingSale,selectGrowth,adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};
