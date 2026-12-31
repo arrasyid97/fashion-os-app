@@ -54,13 +54,13 @@ function inventory(groups,search,status,all){
   const items=g.variants.map(p=>{
    const q=required(p.stokFisik),hpp=required(p.hpp||0);
    if(q<0)negative++;if(!q)zero++;
-   return card(join(p.nama||g.namaModel,p.warna,p.varian),join(count(q),q<0?'Stok minus':!q?'Habis':'',hpp?'HPP '+rp(hpp):'HPP belum diisi'),hpp?'Nilai stok '+rp(q*hpp):null,p.sku&&'SKU '+p.sku);
+   return card(join(g.namaModel||p.nama,p.warna,p.varian),join(count(q),q<0?'Stok minus':!q?'Habis':'',hpp?'HPP '+rp(hpp):'HPP belum diisi'),hpp?'Nilai stok '+rp(q*hpp):null,p.sku&&'SKU '+p.sku);
   });
   return section(join(g.namaModel,count(g.totalStock),rp(g.totalNilaiStok)),items.length?items:[card('Belum ada varian')]);
  });
  return {title:'Inventaris',scope:join(search&&'Cari '+search,status&&status!=='all'?'Stok '+status:'Semua status',num(groups.length)+' grup model'),
- metrics:[['Nilai stok seluruh inventaris',rp(full.value)],...(filtered?[['Subtotal filter',rp(value)],['Stok hasil filter',count(qty)]]:[['Stok bersih',count(qty)]]),['Varian',num(variants)],['Stok nol',num(zero)],['Stok minus',num(negative)],['Tanpa HPP',num(missing)]],
- note:join(filtered&&'Rincian hanya mencakup grup hasil filter.', 'Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.'),sections};
+ metrics:[['Nilai stok model aktif',rp(full.value)],...(filtered?[['Subtotal filter',rp(value)],['Stok hasil filter',count(qty)]]:[['Stok bersih',count(qty)]]),['Varian',num(variants)],['Stok nol',num(zero)],['Stok minus',num(negative)],['Tanpa HPP',num(missing)]],
+ note:join(filtered&&'Rincian hanya mencakup grup hasil filter.', 'Hanya model aktif di Pengaturan. Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.'),sections};
 }
 function prices(rows,channels,scope){
  let missing=0,incomplete=0;

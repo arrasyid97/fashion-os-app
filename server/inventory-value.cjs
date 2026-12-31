@@ -23,15 +23,20 @@ function assignProducts(models,products){
    else if(byModel.get(key)!==group)byModel.set(key,null);
   }
  }
- const unmatched={groupKey:'__unlinked_inventory__',namaModel:'Model belum terhubung',fullModelNames:[],modelIds:[],variants:[],unlinked:true};
+
  for(const p of products){
-  const group=byModel.get(String(p.model_id??''))||unmatched;
-  group.variants.push(p);
+  const group=byModel.get(String(p.model_id??''));
+  if(group)group.variants.push(p);
  }
- if(unmatched.variants.length)groups.push(unmatched);
+
  return groups.map(g=>{
   const t=totals(g.variants);
   return {...g,totalStock:t.qty,totalNilaiStok:t.value};
  });
 }
-module.exports={totals,assignProducts};
+// Product history can outlive the model. Never reattach it by name alone.
+function activeInventory(models,products){
+ const groups=assignProducts(models,products);
+ return {groups,totals:totals(groups.flatMap(g=>g.variants))};
+}
+module.exports={totals,assignProducts,activeInventory};

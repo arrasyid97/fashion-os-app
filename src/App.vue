@@ -14,6 +14,7 @@ import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import monthlyFinance from '../server/monthly-finance.cjs';
 import {loadAdsV4,loadPartnershipV3} from './shared-read-v4.js';
 import {provide as providePdf,onUnmounted} from 'vue';
+import {activeRecord as isActiveStockRecord} from './active-price-products.js';
 import inventoryValue from '../server/inventory-value.cjs';
 import ReportPdfButton from './components/ReportPdfButton.vue';
 import reportsPdf from '../server/business-reports.cjs';
@@ -7984,20 +7985,8 @@ const getInventoryModelGroupKey = value =>
         .toLocaleLowerCase('id-ID')}`;
 
 const inventoryLiveProducts=ref(null), inventoryLiveModels=ref(null), inventoryLiveError=ref('');
-const inventoryProductGroups = computed(() => {
-    const loadedProducts = inventoryLiveProducts.value || [];
-
-    const searchTerm =
-        String(uiState.inventorySearch || '')
-            .trim()
-            .toLocaleLowerCase('id-ID');
-
-    const stockFilter =
-        uiState.inventoryFilterStock;
-
-    const minStock =
-        Number(state.settings.minStok) || 0;
-
+const activeStock = computed(() => {
+    if (!inventoryLiveProducts.value || !inventoryLiveModels.value || inventoryLiveError.value) return null;
     // Beberapa entri Pengaturan dapat memiliki ID berbeda,
     // tetapi nama model dasar yang sama (contoh: AISHA).
     // Gabungkan semuanya sebelum membuat baris induk inventaris.
@@ -8071,7 +8060,21 @@ const inventoryProductGroups = computed(() => {
         }
     });
 
-    let groups = inventoryValue.assignProducts(groupedModels.values(),loadedProducts).map(group=>({
+    return inventoryValue.activeInventory(groupedModels.values(),inventoryLiveProducts.value);
+});
+const inventoryProductGroups = computed(() => {
+    const searchTerm =
+        String(uiState.inventorySearch || '')
+            .trim()
+            .toLocaleLowerCase('id-ID');
+
+    const stockFilter =
+        uiState.inventoryFilterStock;
+
+    const minStock =
+        Number(state.settings.minStok) || 0;
+
+    let groups = (activeStock.value?.groups || []).map(group=>({
         ...group,
         namaModelLengkap:group.fullModelNames.join(' '),
         isLoaded:inventoryLiveProducts.value!==null,
@@ -12786,7 +12789,7 @@ async function deleteInflowCategory(categoryId) {
 }
 
 providePdf('protectReportPdf',requestProtectedExport);
-const stockTotals=computed(()=>inventoryLiveProducts.value&&!inventoryLiveError.value?inventoryValue.totals(inventoryLiveProducts.value):null);
+const stockTotals=computed(()=>activeStock.value?.totals??null);
 const stockFiltered=computed(()=>!!String(uiState.inventorySearch||'').trim()||uiState.inventoryFilterStock!=='all');
 const stockSelection=computed(()=>inventoryValue.totals(inventoryProductGroups.value.flatMap(g=>g.variants)));
 function inventoryPdf(){
@@ -15160,7 +15163,7 @@ const mapInventoryProductDocument =
             nama:
                 product.product_name || '',
             model_id:
-                product.model_id ?? '',
+                product.model_id ?? product.modelId ?? '',
             warna: product.color || '',
             varian:
                 product.variant || '',
@@ -20133,15 +20136,15 @@ function syncStockListeners(){
   stopProducts=onSnapshot(query(collection(db,'products'),where('userId','==',uid)),{includeMetadataChanges:true},snap=>{
    if(gen!==stockGeneration)return;
    if(snap.metadata.fromCache||snap.metadata.hasPendingWrites){inventoryLiveProducts.value=null;return;}
-   inventoryLiveProducts.value=snap.docs.filter(d=>isActiveExportRecord(d.data())).map(mapInventoryProductDocument);
+   inventoryLiveProducts.value=snap.docs.filter(d=>isActiveStockRecord(d.data())).map(mapInventoryProductDocument);
    syncInventoryPage();
   },e=>{if(gen===stockGeneration)inventoryLiveError.value='Sinkronisasi inventaris gagal: '+e.message;});
  }else syncInventoryPage();
+ if(stopModels)return;
  const version=++modelsGeneration;
- stopModels?.();stopModels=null;inventoryLiveModels.value=null;
- if(inventory)stopModels=onSnapshot(doc(db,'settings',uid),{includeMetadataChanges:true},snap=>{
+ stopModels=onSnapshot(doc(db,'settings',uid),{includeMetadataChanges:true},snap=>{
   if(version!==modelsGeneration)return;
-  inventoryLiveModels.value=snap.metadata.fromCache||snap.metadata.hasPendingWrites?null:(snap.data()?.modelProduk||[]).filter(isActiveExportRecord);
+  inventoryLiveModels.value=snap.metadata.fromCache||snap.metadata.hasPendingWrites?null:(snap.data()?.modelProduk||[]).filter(m=>isActiveStockRecord(m)&&String(m.id??'').trim()&&String(m.namaModel??'').trim());
  },e=>{if(version===modelsGeneration)inventoryLiveError.value='Sinkronisasi model gagal: '+e.message;});
 }
 function restartInventoryLive(){clearStockListeners();syncStockListeners();}
@@ -20638,7 +20641,7 @@ async function handleBulkStockAdjusted(payload){
 <article class="relative rounded-2xl border border-amber-100 bg-white p-5 pr-12 shadow-sm"><p class="text-sm font-medium text-slate-500">Pesanan Belum Selesai</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Pesanan Belum Selesai" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah pesanan aktif yang belum dikonfirmasi sukses cair, retur, hilang, atau batal. HPP-nya masih tertahan.</p></details><p class="mt-2 text-2xl font-bold text-amber-700">{{ pendingSettlementLoadError ? 'Gagal dimuat' : isSettlementLoading ? 'Memuat…' : formatNumber(dashboardWorkflowMetrics.pendingOrders) + ' pesanan' }}</p><p class="mt-2 text-xs text-slate-500">{{ pendingSettlementLoadError ? pendingSettlementLoadError : isSettlementLoading ? 'Mengambil daftar pesanan tertunda dari server…' : formatNumber(dashboardWorkflowMetrics.pendingQty) + ' pcs · HPP tertahan ' + formatCurrency(dashboardWorkflowMetrics.pendingHpp) }}</p><p class="mt-1 text-xs text-slate-400">Pesanan menunggu konfirmasi dana atau penyelesaian.</p></article>
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Biaya Operasional</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Biaya Operasional" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah pengeluaran dan biaya usaha pada periode terpilih. Biaya produksi tidak dihitung ulang karena sudah masuk ke HPP.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ formatCurrency(dashboardWorkflowMetrics.operatingCosts) }}</p><p class="mt-2 text-xs text-slate-400">Pengeluaran usaha pada periode terpilih.</p></article>
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Saldo Kas Berjalan</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Saldo Kas Berjalan" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Saldo kas dari pemasukan dan pengeluaran yang dicatat di Fashion OS, termasuk saldo awal jika ada.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ formatCurrency(dashboardKpis.saldoKas) }}</p><p class="mt-2 text-xs text-slate-400">Saldo kas yang tercatat di Fashion OS.</p></article>
-<article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Stok bersih</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Unit Stok Tersedia" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah stok semua varian aktif setelah memperhitungkan stok minus.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ stockTotals ? formatNumber(stockTotals.qty)+' pcs' : inventoryLiveError ? 'Gagal memuat' : 'Memuat…' }}</p><p class="mt-2 text-xs text-slate-400">Seluruh varian aktif, termasuk stok minus.</p></article>
+<article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Stok bersih</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Unit Stok Tersedia" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah stok semua varian aktif setelah memperhitungkan stok minus.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ stockTotals ? formatNumber(stockTotals.qty)+' pcs' : inventoryLiveError ? 'Gagal memuat' : 'Memuat…' }}</p><p class="mt-2 text-xs text-slate-400">Model aktif di Pengaturan, termasuk stok minus.</p></article>
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Nilai Stok (HPP)</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Nilai Stok HPP" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah stok tiap varian aktif dikali HPP per unit. Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ stockTotals ? formatCurrency(stockTotals.value) : inventoryLiveError ? 'Gagal memuat' : 'Memuat…' }}</p><p class="mt-2 text-xs text-slate-400">Sama dengan total Inventaris tanpa filter.</p><button v-if="inventoryLiveError" type="button" class="text-teal-700 font-semibold" @click="restartInventoryLive">Muat ulang stok</button></article></div></section>
 <section class="grid grid-cols-1 gap-4 lg:grid-cols-2"><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div class="flex items-center justify-between gap-3"><div><h2 class="font-bold text-slate-900">Pesanan belum cocok</h2><p class="mt-1 text-sm text-slate-500">Belum masuk perhitungan penghasilan marketplace.</p></div><span class="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">{{ formatNumber(dashboardPremiumData.orderMenungguCocok) }}</span></div><p class="mt-4 text-sm text-slate-600">Cocokkan transaksi dengan data pesanan terkirim sebelum menghitung laba.</p></div><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 class="font-bold text-slate-900">Stok dan produksi</h2><p class="mt-1 text-sm text-slate-500">Pantau kesiapan barang untuk pesanan berikutnya.</p><div class="mt-4 flex flex-wrap gap-3 text-sm"><span class="rounded-full bg-rose-50 px-3 py-2 text-rose-700">Stok menipis: {{ formatNumber(dashboardPremiumData.produkHampirHabis.length) }}</span><span class="rounded-full bg-indigo-50 px-3 py-2 text-indigo-700">Produksi berjalan: {{ formatNumber(dashboardPremiumData.batchBelumSelesai) }}</span><span class="rounded-full bg-amber-50 px-3 py-2 text-amber-700">Maklun terlambat: {{ formatNumber(dashboardPremiumData.maklunTerlambat) }}</span></div></div></section>
 </div></div></div>
@@ -21092,7 +21095,7 @@ SKU-BAJU-PUTIH-S"
                 <div v-if="stockTotals && inventoryLiveModels" class="mb-4 rounded-xl bg-teal-50 p-4 text-sm text-teal-900">
                     <p>Nilai stok seluruh inventaris · {{ formatNumber(stockTotals.qty) }} pcs</p>
                     <strong class="text-xl">{{ formatCurrency(stockTotals.value) }}</strong>
-                    <p>Semua varian aktif termasuk stok minus. {{stockTotals.missing}} varian tanpa HPP.</p>
+                    <p>Hanya model aktif di Pengaturan, termasuk stok minus. {{stockTotals.missing}} varian tanpa HPP.</p>
                     <p v-if="stockFiltered" class="mt-2">Hasil filter · {{formatNumber(stockSelection.qty)}} pcs · <b>{{formatCurrency(stockSelection.value)}}</b>
                     <button type="button" class="ml-2 underline" @click="uiState.inventorySearch='';uiState.inventoryFilterStock='all'">Hapus filter</button></p>
                 </div>
@@ -21139,7 +21142,7 @@ SKU-BAJU-PUTIH-S"
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-if="inventoryProductGroups.length === 0">
+                            <tr v-if="stockTotals && inventoryProductGroups.length === 0">
                                 <td colspan="7" class="text-center py-12 text-slate-500">Produk tidak ditemukan.</td>
                             </tr>
 
