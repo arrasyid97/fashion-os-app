@@ -49,17 +49,17 @@ function subscribed(row,now){
     return !!value&&(value.toMillis?value.toMillis():value.seconds?value.seconds*1000:new Date(value).getTime())>now;
 }
 function planStockAdjustment(products,rows,type,reason){
- if(!['penambahan','pengurangan'].includes(type))fail(400,'Tipe tidak valid.');
- const reasons=type==='penambahan'?['Stok Awal','Hasil Produksi','Retur dari Pelanggan','Penyesuaian Inventaris','Lain-lain']:['Barang Hilang','Barang Rusak','Digunakan untuk Sampel','Penyesuaian Inventaris','Lain-lain'];
+ if(!['penambahan','pengurangan','opname'].includes(type))fail(400,'Tipe tidak valid.');
+ const reasons=type==='opname'?['Penyesuaian Inventaris']:type==='penambahan'?['Stok Awal','Hasil Produksi','Retur dari Pelanggan','Penyesuaian Inventaris','Lain-lain']:['Barang Hilang','Barang Rusak','Digunakan untuk Sampel','Penyesuaian Inventaris','Lain-lain'];
  if(!reasons.includes(reason))fail(400,'Alasan tidak valid.');
  if(!Array.isArray(rows)||!rows.length||rows.length>60)fail(400,'Pilih 1–60 varian.');
  const map=new Map(products.map(p=>[p.id,p])),seen=new Set();
  return rows.map(r=>{
  const p=map.get(r?.id);if(!p||!active(p)||seen.has(r.id))fail(409,'Produk tidak aktif atau ganda.');seen.add(r.id);
- const before=Number(p.physical_stock??0),hpp=Number(p.hpp??0),qty=r.qty;
- if(!Number.isSafeInteger(before)||!Number.isSafeInteger(qty)||qty<1||qty>1000000||!Number.isFinite(hpp)||hpp<0)fail(400,'Jumlah atau HPP tidak valid.');
+ const before=Number(p.physical_stock??p.stokFisik??0),hpp=Number(p.hpp??0),qty=r.qty;
+ if(!Number.isSafeInteger(before)||!Number.isSafeInteger(qty)||qty<(type==='opname'?0:1)||qty>1000000||!Number.isFinite(hpp)||hpp<0)fail(400,'Jumlah atau HPP tidak valid.');
  if(r.expectedStock!==before||r.expectedHpp!==hpp)fail(409,'Stok atau HPP berubah. Muat ulang sebelum menyimpan.');
- const delta=type==='penambahan'?qty:-qty,after=before+delta;
+ const delta=type==='opname'?qty-before:type==='penambahan'?qty:-qty,after=before+delta;
  if(type==='pengurangan'&&after<0)fail(409,'Stok tidak cukup untuk '+(p.product_name||p.sku));
  if(!Number.isSafeInteger(after)||Math.abs(after)>1000000000)fail(400,'Saldo di luar batas.');
  const loss=type==='pengurangan'?Math.round(hpp*qty):0;
@@ -79,7 +79,7 @@ async function inventoryRegistration({db,userId,input,now=new Date()}){
  const models=new Map((s.data()?.modelProduk||[]).map(m=>[m.id,m]));
  return {rows:p.docs.map(d=>({...d.data(),id:d.id})).filter(active).map(p=>{
  const m=models.get(p.model_id||p.modelId);
- return {id:p.id,name:String(m?.namaModel||p.product_name||p.nama||'Tanpa nama'),color:String(p.color||p.warna||''),size:String(p.variant||p.varian||''),sku:String(p.sku||''),stock:Number(p.physical_stock??0),hpp:Number(p.hpp??0),masterActive:!!m&&active(m)};
+ return {id:p.id,name:String(m?.namaModel||p.product_name||p.nama||'Tanpa nama'),color:String(p.color||p.warna||''),size:String(p.variant||p.varian||''),sku:String(p.sku||''),stock:Number(p.physical_stock??p.stokFisik??0),hpp:Number(p.hpp??0),masterActive:!!m&&active(m)};
  }).sort((a,b)=>a.name.localeCompare(b.name,'id')||a.color.localeCompare(b.color,'id')||a.size.localeCompare(b.size,'id',{numeric:true}))};
  }
  if(!['create','adjust'].includes(input.action))fail(400,'Tindakan tidak valid.');
@@ -96,8 +96,13 @@ async function inventoryRegistration({db,userId,input,now=new Date()}){
         if(!u.exists||!subscribed(u.data(),now.getTime()))fail(403,'Langganan aktif diperlukan.');
         if(input.action==='adjust'){
  const planned=planStockAdjustment(p.docs.map(d=>({...d.data(),id:d.id})),input.rows,input.type,input.reason);
+ const legacy=new Set(p.docs.filter(d=>'stokFisik' in d.data()).map(d=>d.id));
+ const channels=(s.data()?.marketplaces||[]).map(m=>String(m.id));
  for(const row of planned){
- tx.update(db.collection('products').doc(row.id),{physical_stock:row.after});
+ tx.update(db.collection('products').doc(row.id),{physical_stock:row.after,...(legacy.has(row.id)?{stokFisik:row.after}:{})});
+ if(input.type==='opname'&&row.after===0&&channels.length){
+   tx.set(db.collection('stock_allocations').doc(row.id),{...Object.fromEntries(channels.map(id=>[id,0])),userId},{merge:true});
+ }
  if(row.loss>0)tx.set(db.collection('keuangan').doc(),{kategori:'Kerugian Stok',jumlah:row.loss,catatan:input.reason+': '+row.qty+' pcs x '+row.sku,jenis:'pengeluaran',userId,tanggal:now,stockAdjustmentId:input.operationId,productId:row.id});
  }
  const result={adjusted:planned,loss:planned.reduce((n,r)=>n+r.loss,0)};

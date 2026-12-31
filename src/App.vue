@@ -8204,6 +8204,7 @@ const inventoryProductGroups = computed(() => {
                 );
             }
 
+            if (stockFilter === 'minus') return group.variants.some(p => p.stokFisik < 0);
             if (stockFilter === 'habis') {
                 return (
                     group.totalStock === 0
@@ -13849,7 +13850,7 @@ async function saveStockAllocation() {
     const { product, original } = modalData;
     const desiredStock = Number(product.stokFisik);
     const openingStock = Number(original.stokFisik ?? original.physical_stock) || 0;
-    if (!Number.isSafeInteger(desiredStock) || desiredStock < 0) {
+    if (product.stokFisik == null || String(product.stokFisik).trim() === '' || !Number.isSafeInteger(desiredStock) || desiredStock < 0) {
         alert('Stok fisik harus berupa bilangan bulat nol atau lebih.');
         return;
     }
@@ -13857,7 +13858,7 @@ async function saveStockAllocation() {
     const marketplaceList = state.settings.marketplaces || [];
     const cleanAllocationData = {};
     for (const marketplace of marketplaceList) {
-        const value = Number(product.stokAlokasi?.[marketplace.id]) || 0;
+        const value = desiredStock === 0 ? 0 : Number(product.stokAlokasi?.[marketplace.id]) || 0;
         if (!Number.isSafeInteger(value) || value < 0) {
             alert('Alokasi stok untuk ' + marketplace.name + ' harus berupa bilangan bulat nol atau lebih.');
             return;
@@ -13873,7 +13874,7 @@ async function saveStockAllocation() {
     const userId = currentUser.value.uid;
     const productRef = doc(db, 'products', original.docId);
     const allocationRef = doc(db, 'stock_allocations', original.docId);
-    const allocationChanged = marketplaceList.some(marketplace =>
+    const allocationChanged = (desiredStock === 0 && marketplaceList.length > 0) || marketplaceList.some(marketplace =>
         (Number(cleanAllocationData[marketplace.id]) || 0) !==
         (Number(original.stokAlokasi?.[marketplace.id]) || 0)
     );
@@ -13896,7 +13897,14 @@ async function saveStockAllocation() {
             if (!Number.isSafeInteger(nextStock) || nextStock < 0) {
                 throw new Error('Stok terbaru berubah saat modal terbuka. Muat ulang lalu periksa jumlah stok kembali.');
             }
-            transaction.update(productRef, { physical_stock: nextStock });
+            if (desiredStock === 0 && currentStock !== openingStock) {
+                throw new Error('Stok berubah. Buka kembali Kelola Stok agar transaksi terbaru tetap tercatat.');
+            }
+            transaction.update(productRef, { physical_stock: nextStock,
+                ...('stokFisik' in productSnapshot.data() ? { stokFisik: nextStock } : {}) });
+            if (desiredStock === 0 && allocationChanged) {
+                transaction.set(allocationRef, { ...cleanAllocationData, userId }, { merge: true });
+            }
             return nextStock;
         });
         stockCommitted = true;
@@ -13918,7 +13926,7 @@ async function saveStockAllocation() {
         uiState.modalData.original.stokFisik = savedPhysicalStock;
         uiState.modalData.original.physical_stock = savedPhysicalStock;
 
-        if (allocationChanged) {
+        if (allocationChanged && desiredStock !== 0) {
             await firestoreSetDoc(allocationRef, {
                 ...cleanAllocationData,
                 userId
@@ -15161,7 +15169,7 @@ const mapInventoryProductDocument =
                 product.variant || '',
             stokFisik:
                 Number(
-                    product.physical_stock
+                    product.physical_stock ?? product.stokFisik
                 ) || 0,
             hpp:
                 Number(product.hpp) || 0,
@@ -15587,9 +15595,7 @@ const openInventoryStock =
             ) {
                 uiState.modalData.product.stokAlokasi = { ...stokAlokasi };
                 uiState.modalData.original.stokAlokasi = { ...stokAlokasi };
-                uiState.modalData.product.stokFisik = Number(
-                    uiState.modalData.product.stokFisik ?? enrichedProduct.stokFisik
-                ) || 0;
+                // Pertahankan nilai yang sedang diketik saat alokasi selesai dimuat.
                 uiState.modalData.product.physical_stock = uiState.modalData.product.stokFisik;
             }
         } catch (error) {
@@ -20124,7 +20130,7 @@ function restartInventoryLive(){
 watch([activePage,()=>currentUser.value?.uid],restartInventoryLive,{immediate:true});
 async function handleBulkStockAdjusted(payload){
  for(const r of payload.adjusted||[])for(const list of [state.produk,state.inventoryPaginated,inventoryLiveProducts.value||[]]){
-  const p=list.find(x=>x.docId===r.id);if(p){p.stokFisik=r.after;p.physical_stock=r.after;}
+  const p=list.find(x=>x.docId===r.id);if(p){p.stokFisik=r.after;p.physical_stock=r.after;if(r.after===0)p.stokAlokasi={};}
  }
  invalidateModuleCache('products');dataFetched.allProductsLoaded=false;dashboardSummaryV2MemoryCache.clear();
  restartInventoryLive();
@@ -21077,6 +21083,7 @@ SKU-BAJU-PUTIH-S"
                                 <option value="aman">Stok Aman</option>
                                 <option value="menipis">Stok Menipis</option>
                                 <option value="habis">Stok Habis</option>
+                                <option value="minus">Stok Minus</option>
                             </select>
                         </div>
                         <div>
@@ -21140,6 +21147,7 @@ SKU-BAJU-PUTIH-S"
                                     <td class="px-6 py-3 text-center">
                                         <span v-if="group.isLoaded">{{ formatNumber(group.totalStock) }} pcs</span>
                                         <span v-else>-</span>
+                                        <span v-if="group.variants.some(p => p.stokFisik < 0)" class="block text-xs font-bold text-red-700">{{ group.variants.filter(p => p.stokFisik < 0).length }} varian minus</span>
                                     </td>
                                     <td class="px-6 py-3 text-right">
                                         <span v-if="group.isLoaded">{{ formatCurrency(group.totalNilaiStok) }}</span>
@@ -21174,7 +21182,7 @@ SKU-BAJU-PUTIH-S"
                                         <td class="px-6 py-3 text-xs"><details><summary class="cursor-pointer text-blue-600 whitespace-nowrap">Lihat kode</summary><span class="block max-w-[12rem] break-all font-mono text-slate-500 select-text">{{ product.sku }}</span></details></td>
                                         <td class="px-6 py-3">{{ product.warna }}</td>
                                         <td class="px-6 py-3">{{ product.varian }}</td>
-                                        <td class="px-6 py-3 text-center">{{ formatNumber(product.stokFisik) }} pcs</td>
+                                        <td class="px-6 py-3 text-center" :class="product.stokFisik < 0 ? 'font-bold text-red-700 bg-red-50' : ''">{{ formatNumber(product.stokFisik) }} pcs</td>
                                         <td class="px-6 py-3 text-right">{{ formatCurrency(product.stokFisik * (product.hpp || 0)) }}</td>
                                         <td class="px-6 py-3 text-center whitespace-nowrap">
                                             <button @click.stop="removeProductVariant(product.docId)" class="mr-2 text-red-500" :disabled="!isSubscriptionActive">Hapus</button>
@@ -26327,11 +26335,12 @@ BAJU-PUTIH-M</pre>
             <h4 class="font-semibold text-slate-700">Stok Master</h4>
             <div>
                 <label class="block text-sm font-medium text-slate-600">Total Stok Fisik di Gudang</label>
-                <input type="number" v-model.number="uiState.modalData.product.stokFisik" class="mt-1 w-full p-2 border border-slate-300 rounded-md font-bold text-lg">
+                <input type="number" min="0" step="1" required v-model.number="uiState.modalData.product.stokFisik" class="mt-1 w-full p-2 border border-slate-300 rounded-md font-bold text-lg">
             </div>
         </div>
         
-        <div class="space-y-2">
+        <p v-if="uiState.modalData.product.stokFisik === 0" class="rounded-xl bg-indigo-50 p-4 text-sm text-indigo-900">Stok gudang habis. Saat disimpan, semua alokasi toko di Fashion OS untuk varian ini juga menjadi 0 pcs.</p>
+        <div v-else class="space-y-2">
             <h4 class="font-semibold text-slate-700">Alokasi Stok per Channel</h4>
             
             <div v-if="state.settings.marketplaces.length === 0" class="p-4 bg-yellow-100 text-yellow-800 border border-yellow-300 rounded-md">

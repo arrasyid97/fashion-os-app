@@ -106,7 +106,7 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
             const product = snap.data();
             if (!snap.exists || product.userId !== userId) fail(403, 'Produk tidak ditemukan atau bukan milik akun ini.');
             const hpp = Number(product.hpp);
-            const stock = Number(product.physical_stock ?? product.stokFisik);
+            const stock = Number(product.physical_stock ?? product.stokFisik ?? 0);
             if (!Number.isFinite(hpp) || hpp <= 0 || !Number.isSafeInteger(stock)) fail(409, 'HPP atau stok ' + (product.product_name || product.sku || snap.id) + ' belum valid.', 'product_not_ready');
             products.set(snap.id, { ...product, hpp, stock, ref: snap.ref });
         });
