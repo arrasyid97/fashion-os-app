@@ -21,7 +21,7 @@
   </section>
   <p v-if="notice" role="status" class="rounded-lg p-3 text-sm" :class="failed?'bg-red-50 text-red-700':'bg-green-50 text-green-800'">{{notice}}</p>
   <div class="rounded-xl border bg-white p-4">
-    <div class="flex items-center justify-between flex-wrap gap-2"><h3 class="font-bold">Harga &amp; HPP per varian</h3><div class="flex items-center gap-3"><button type="button" class="choice" @click="showHidden=!showHidden">{{showHidden?'Tutup arsip':'Model disembunyikan ('+hiddenNames.length+')'}}</button><span class="text-xs text-slate-500">{{filtered.length}} varian · {{page}}/{{pageCount}}</span></div></div>
+    <div class="flex items-center justify-between flex-wrap gap-2"><h3 class="font-bold">Harga &amp; HPP per varian</h3><ReportPdfButton :build="pricePdf" :disabled="busy||!inventoryReady||!pricesReady||!filtered.length" label="PDF harga tersimpan" /><div class="flex items-center gap-3"><button type="button" class="choice" @click="showHidden=!showHidden">{{showHidden?'Tutup arsip':'Model disembunyikan ('+hiddenNames.length+')'}}</button><span class="text-xs text-slate-500">{{filtered.length}} varian · {{page}}/{{pageCount}}</span></div></div>
     <p class="text-xs text-slate-500 mt-1">Hanya varian yang terhubung dengan model aktif di Pengaturan yang ditampilkan. Pilih model di atas untuk memfilter daftar.</p>
     <div v-if="showHidden" class="mt-3 rounded-lg border bg-slate-50 p-3 text-sm"><p class="font-semibold">Model disembunyikan dari Harga &amp; HPP</p><p class="text-xs text-slate-500">Tidak menghapus stok, SKU, pengaturan model maupun transaksi lama.</p><p v-if="!hiddenModelRows.length" class="mt-2 text-slate-500">Belum ada model yang disembunyikan.</p><div v-for="m in hiddenModelRows" :key="m.name" class="flex justify-between gap-2 items-center border-t mt-2 pt-2"><span>{{m.label}}</span><button type="button" class="choice" :disabled="busy||!masterReady||!subscriptionActive" @click="setHiddenModel(m.name,false)">Tampilkan kembali</button></div></div>
     <div class="mt-3 flex flex-wrap items-end gap-3"><label class="text-xs">Cari model / SKU<input v-model="search" class="field" placeholder="Cari varian" :disabled="busy"></label><label class="text-xs">Status harga<select v-model="priceStatus" class="field" :disabled="busy"><option value="all">Semua</option><option value="hpp">HPP belum diisi</option><option v-if="!hppOnly" value="price">Harga jual belum lengkap</option><option v-if="!hppOnly" value="complete">Lengkap</option></select></label><button type="button" class="choice" :disabled="busy||!ready" @click="chooseVisible">Pilih semua hasil filter</button><button type="button" class="choice" :disabled="busy" @click="selectedIds=[]">Kosongkan pilihan</button></div>
@@ -32,6 +32,8 @@
 </div>
 </template>
 <script setup>
+import ReportPdfButton from './ReportPdfButton.vue';
+import reportsPdf from '../../server/business-reports.cjs';
 /* global defineProps, defineEmits */
 import {computed,ref,watch,onUnmounted} from 'vue';
 import {auth,db} from '../firebase.js';
@@ -172,6 +174,10 @@ async function saveAllDrafts(ids=Object.keys(drafts.value),confirm=true){
  }catch(e){notice.value=e.message;failed.value=true;}finally{busy.value=false;}
 }
 async function saveRow(p){await saveAllDrafts([p.docId],false);}
+function pricePdf(){
+ const scope=[model.value&&models.value.find(x=>x.key===model.value)?.label,...colors.value,...sizes.value,search.value,({price:'Harga belum lengkap',hpp:'HPP belum diisi',complete:'Lengkap'})[priceStatus.value]].filter(Boolean).join(' · ')||'Semua varian aktif';
+ return reportsPdf.prices(filtered.value.map(p=>({model:modelLabel(p),color:colorOf(p),size:sizeOf(p),sku:p.sku,hpp:p.hpp,hargaJual:p.hargaJual})),props.channels,scope);
+}
 </script>
 <style scoped>
 .field{display:block;width:100%;min-width:0;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-top:4px;background:white}.choice,.selected,.primary{padding:7px 12px;border-radius:8px;font-size:.875rem;font-weight:600}.choice{background:#f1f5f9;color:#334155}.selected,.primary{background:#4f46e5;color:white}button:disabled{opacity:.45}th,td{padding:9px;border-bottom:1px solid #e2e8f0;white-space:nowrap}td .field{min-width:110px}

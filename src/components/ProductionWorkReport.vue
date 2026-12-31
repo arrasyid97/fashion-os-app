@@ -1,4 +1,6 @@
 <script setup>
+import ReportPdfButton from './ReportPdfButton.vue';
+import reportsPdf from '../../server/business-reports.cjs';
 /* global defineProps, defineExpose, defineEmits */
 import {ref,computed,watch,onMounted} from 'vue';
 import {auth} from '../firebase.js';
@@ -46,6 +48,7 @@ const tab=ref('Proses'),tabs=['Proses','Selesai','Analisis Model','Semua kegiata
 const exporting=ref(false),sheetLink=ref(''),sheetNotice=ref(''),copied=ref(false);
 const finished=computed(()=>sheets.finished(sewing.value,from.value,to.value));
 const hasGoogle=computed(()=>loaded.value&&auth.currentUser?.providerData.some(p=>p.providerId==='google.com'));
+const archive=ref(false);
 watch([finished,archive],()=>{sheetLink.value='';sheetNotice.value='';copied.value=false;});
 async function createSheet(){
  if(!hasGoogle.value||exporting.value||!finished.value.length)return;
@@ -82,7 +85,7 @@ async function copySheet(){
   catch{sheetNotice.value='Izinkan akses papan klip untuk menyalin tabel.';}
  }
 }
-const query=ref(''),archive=ref(false),saving=ref(false),paidDate=ref(today()),notice=ref('');
+const query=ref(''),saving=ref(false),paidDate=ref(today()),notice=ref('');
 const report=computed(()=>production.summary(cuts.value,sewing.value,from.value,to.value));
 const amount=computed(()=>report.value.totals);
 const jobs=computed(()=>report.value.jobs.filter(x=>x.open&&norm([x.label,x.worker,x.id].join(' ')).includes(norm(query.value))));
@@ -118,10 +121,14 @@ function pay(f){
 function switchArchive(target){
  archive.value=target;worker.value=model.value=query.value='';kind.value='all';notice.value='';reload();
 }
+function productionPdf(){
+ const scope=[data.value.archive?'Arsip':'Produksi aktif',from.value+' s.d. '+to.value,({all:'Semua pekerjaan',cut:'Pemotongan',sew:'Jahit / maklun'})[kind.value],worker.value,model.value].filter(Boolean).join(' · ');
+ return reportsPdf.production({report:report.value,finished:finished.value,detail:detail.value,losses:losses.value,scope,totals:totals.value});
+}
 </script>
 <template>
 <section class="border border-slate-200 rounded-2xl p-4 sm:p-5 mb-5 space-y-4 bg-white">
- <div class="flex flex-wrap justify-between gap-2 items-start"><div><p class="text-xs font-bold tracking-widest text-slate-500">RINGKASAN &amp; LAPORAN</p><h3 class="text-lg font-bold text-slate-800">Laporan Produksi</h3><p class="text-xs text-slate-500">Pilih periode untuk melihat hasil QC dan upah. Pekerjaan yang masih berjalan tetap ditampilkan.</p></div><button type="button" @click="csv" :disabled="!loaded||busy||data.truncated||!detail.length" class="border rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">CSV kegiatan</button></div>
+ <div class="flex flex-wrap justify-between gap-2 items-start"><div><p class="text-xs font-bold tracking-widest text-slate-500">RINGKASAN &amp; LAPORAN</p><h3 class="text-lg font-bold text-slate-800">Laporan Produksi</h3><p class="text-xs text-slate-500">Pilih periode untuk melihat hasil QC dan upah. Pekerjaan yang masih berjalan tetap ditampilkan.</p></div><ReportPdfButton :build="productionPdf" :disabled="!loaded||busy||saving||data.truncated||data.defectsTruncated" label="PDF laporan lengkap" /><button type="button" @click="csv" :disabled="!loaded||busy||data.truncated||!detail.length" class="border rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">CSV kegiatan</button></div>
  <div class="grid grid-cols-2 lg:grid-cols-5 gap-2 text-xs font-medium">
   <label>Dari tanggal<input type="date" v-model="from" class="report-field"></label><label>Sampai tanggal<input type="date" v-model="to" class="report-field"></label>
   <label>Jenis pekerjaan<select v-model="kind" class="report-field"><option value="all">Semua</option><option value="cut">Pemotongan</option><option value="sew">Jahit / maklun</option></select></label>

@@ -13,6 +13,9 @@ import ShopeeAdsTracking from './components/ShopeeAdsTracking.vue';
 import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import monthlyFinance from '../server/monthly-finance.cjs';
 import {loadAdsV4,loadPartnershipV3} from './shared-read-v4.js';
+import {provide as providePdf} from 'vue';
+import ReportPdfButton from './components/ReportPdfButton.vue';
+import reportsPdf from '../server/business-reports.cjs';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
 import { parseModelRate, rateEditPlan, applyRatePlans, verifyRatePlans, modelKey as rateModelKey } from './model-management.js';
 import ModelManagement from './components/ModelManagement.vue';
@@ -12841,7 +12844,16 @@ async function deleteInflowCategory(categoryId) {
     }
 }
 
-function exportKeuangan(type) {
+providePdf('protectReportPdf',requestProtectedExport);
+function inventoryPdf(){
+    if(!inventoryLiveProducts.value||!inventoryLiveModels.value||inventoryLiveError.value)throw Error('Tunggu sinkronisasi inventaris.');
+    return reportsPdf.inventory(inventoryProductGroups.value,uiState.inventorySearch,uiState.inventoryFilterStock);
+}
+function cashPdf(){
+    if(uiState.isPemasukanLocked||!dataFetched.finance)throw Error('Buka pemasukan dan tunggu sinkronisasi keuangan.');
+    return reportsPdf.finance(state.keuangan.filter(x=>['pemasukan_lain','pengeluaran','biaya'].includes(x.jenis)),'Arus kas usaha','Seluruh catatan',keuanganMetrik.value);
+}
+function exportKeuangan(type,asPdf=false) {
     const isExpense = type === 'pengeluaran';
     const selectedPeriod = isExpense ? uiState.keuanganPengeluaranFilter : uiState.keuanganPemasukanFilter;
     const selectedType = isExpense ? (uiState.keuanganPengeluaranExportType || 'all') : (uiState.keuanganPemasukanExportType || 'all');
@@ -12870,6 +12882,11 @@ function exportKeuangan(type) {
     const filterLabel = isExpense
         ? selectedType === 'all' ? 'Semua Jenis' : selectedType === 'produksi' ? 'Produksi' : selectedType === 'operasional' ? 'Operasional' : selectedType.slice('kategori:'.length)
         : selectedType === 'all' ? 'Semua Jenis' : selectedType;
+    if(asPdf){
+        if(!dataFetched.finance||(!isExpense&&uiState.isPemasukanLocked))throw Error('Tunggu sinkronisasi atau buka riwayat terlebih dahulu.');
+        const period=reportsPdf.period(selectedPeriod,startDate,endDate,startMonth,startYear,endMonth,endYear);
+        return reportsPdf.finance(data,isExpense?'Pengeluaran':'Pemasukan',period+' · '+filterLabel);
+    }
     const sheetName = (isExpense ? 'Laporan Pengeluaran' : 'Laporan Pemasukan').slice(0, 31);
     if (!data.length) {
         alert(`Tidak ada data ${isExpense ? 'pengeluaran' : 'pemasukan'} untuk periode dan jenis yang dipilih.`);
@@ -21081,6 +21098,7 @@ SKU-BAJU-PUTIH-S"
                             <h2 class="text-3xl font-bold text-slate-800">Manajemen Inventaris</h2>
                             <p class="text-slate-500 mt-1">Kelola semua produk, varian, dan stok Anda secara terpusat.</p>
                         </div>
+                        <ReportPdfButton :build="inventoryPdf" :disabled="!inventoryLiveProducts || !inventoryLiveModels || !!inventoryLiveError || !inventoryProductGroups.length" />
                         <button @click="restartInventoryLive" class="bg-white border border-slate-300 text-slate-700 font-semibold py-2 px-3 rounded-lg text-sm">Muat ulang inventaris</button>
 <button @click="showModal('inventarisInfo')" class="bg-indigo-100 text-indigo-700 font-bold py-2 px-4 rounded-lg hover:bg-indigo-200 text-sm">
                             Informasi
@@ -21481,7 +21499,8 @@ SKU-BAJU-PUTIH-S"
                             <label class="block min-w-0"><span class="mb-1 block text-xs font-medium text-slate-600">Jenis yang diekspor</span>
                                 <select v-model="uiState.keuanganPengeluaranExportType" class="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="all">Semua jenis pengeluaran</option><option value="operasional">Semua operasional</option><option value="produksi">Semua produksi</option><optgroup label="Kategori pengeluaran"><option v-for="category in pengeluaranExportCategories" :key="category" :value="'kategori:' + category">{{ category }}</option></optgroup></select>
                             </label>
-                            <button @click="requestProtectedExport(() => exportKeuangan('pengeluaran'))" class="w-full md:col-span-2 xl:col-span-1 bg-white border text-slate-700 font-bold py-2.5 px-4 rounded-lg hover:bg-slate-100 text-sm h-[42px] shadow-sm">Export</button>
+                            <button @click="requestProtectedExport(() => exportKeuangan('pengeluaran'))" class="w-full md:col-span-2 xl:col-span-1 bg-white border text-slate-700 font-bold py-2.5 px-4 rounded-lg hover:bg-slate-100 text-sm h-[42px] shadow-sm">Excel</button>
+                            <ReportPdfButton :build="() => exportKeuangan('pengeluaran', true)" :disabled="!dataFetched.finance" />
                             <div v-if="uiState.keuanganPengeluaranFilter === 'by_date_range'" class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr] md:col-span-2 xl:col-span-3">
                                 <label class="text-xs text-slate-500">Dari<input type="date" v-model="uiState.keuanganPengeluaranStartDate" class="mt-1 w-full border border-slate-300 bg-white text-sm rounded-lg p-2"></label><span class="hidden items-end pb-2 text-slate-500 sm:flex">s/d</span><label class="text-xs text-slate-500">Sampai<input type="date" v-model="uiState.keuanganPengeluaranEndDate" class="mt-1 w-full border border-slate-300 bg-white text-sm rounded-lg p-2"></label>
                             </div>
@@ -21557,7 +21576,8 @@ SKU-BAJU-PUTIH-S"
                             <label class="block min-w-0"><span class="mb-1 block text-xs font-medium text-slate-600">Jenis yang diekspor</span>
                                 <select v-model="uiState.keuanganPemasukanExportType" class="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-sm"><option value="all">Semua jenis pemasukan</option><optgroup label="Kategori pemasukan"><option v-for="category in pemasukanExportCategories" :key="category" :value="'kategori:' + category">{{ category }}</option></optgroup></select>
                             </label>
-                            <button @click="requestProtectedExport(() => exportKeuangan('pemasukan'))" class="w-full md:col-span-2 xl:col-span-1 bg-white border text-slate-700 font-bold py-2.5 px-4 rounded-lg hover:bg-slate-100 text-sm h-[42px] shadow-sm">Export</button>
+                            <button @click="requestProtectedExport(() => exportKeuangan('pemasukan'))" class="w-full md:col-span-2 xl:col-span-1 bg-white border text-slate-700 font-bold py-2.5 px-4 rounded-lg hover:bg-slate-100 text-sm h-[42px] shadow-sm">Excel</button>
+                            <ReportPdfButton :build="() => exportKeuangan('pemasukan', true)" :disabled="!dataFetched.finance" />
                             <div v-if="uiState.keuanganPemasukanFilter === 'by_date_range'" class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_1fr] md:col-span-2 xl:col-span-3">
                                 <label class="text-xs text-slate-500">Dari<input type="date" v-model="uiState.keuanganPemasukanStartDate" class="mt-1 w-full border border-slate-300 bg-white text-sm rounded-lg p-2"></label><span class="hidden items-end pb-2 text-slate-500 sm:flex">s/d</span><label class="text-xs text-slate-500">Sampai<input type="date" v-model="uiState.keuanganPemasukanEndDate" class="mt-1 w-full border border-slate-300 bg-white text-sm rounded-lg p-2"></label>
                             </div>
@@ -21603,6 +21623,7 @@ SKU-BAJU-PUTIH-S"
                         <div>
                             <p class="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-200">Ringkasan keuangan</p>
                             <h3 class="mt-1 text-2xl font-bold">Arus kas usaha</h3>
+                            <ReportPdfButton v-if="!uiState.isPemasukanLocked" :build="cashPdf" :disabled="!dataFetched.finance" label="Unduh PDF arus kas" />
                             <p class="mt-1 max-w-2xl text-sm text-indigo-100">Akumulasi uang masuk dan keluar yang tercatat sejak awal. Modal pemodal menambah kas, bukan omzet penjualan.</p>
                         </div>
                         <div class="rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-indigo-50">
