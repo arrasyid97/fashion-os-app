@@ -2,7 +2,7 @@
 const {calendar}=require('./ad-events.cjs');
 const analytics=require('./ads-analytics.cjs');
 const boostLabel=v=>({on:'Aktif',off:'Nonaktif',na:'Tidak tersedia'})[v]||'Belum dicek';
-async function buildAdsBook({all,X,settingsData,selection,today}){
+async function collectAdsReport({all,settingsData,selection,today}){
   const until=selection?selection.date:today;
   if(!until||until>today||selection&&(!selection.channelId||!selection.model||!selection.platform))throw Error('Pilih toko, model dan tanggal yang valid.');
   const performance=[],signals=[],evaluations=[],buyers=[],markers=[],groups=new Map(),dailyRows=[],summaryRows=[],raw=[];
@@ -78,6 +78,13 @@ async function buildAdsBook({all,X,settingsData,selection,today}){
     dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(cost,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(cost,s.cap),s.mode,s.roas,s.bepRoas??null,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount,r.exhaustedAt||null,calendar(r.date)?.phase||null]);
    }
   }
+  const label=selection?[selection.platform==='shopee'?'Shopee':'TikTok',selection.model].join('-').replace(/[^a-zA-Z0-9_-]+/g,'-').slice(0,90):'Iklan';
+  const filename='Fashion-OS-'+label+'-'+until;
+  return {performance,signals,evaluations,buyers,markers,groups,dailyRows,summaryRows,raw,until,filename};
+}
+async function buildAdsBook(options){
+  const {X,today,selection}=options;
+  const {performance,signals,evaluations,buyers,markers,groups,dailyRows,summaryRows,raw,until,filename}=await collectAdsReport(options);
   const book=X.utils.book_new(),keys=['Platform','Toko','Model'];
   const sheet=(name,head,body)=>{
    const ws=X.utils.aoa_to_sheet([head,...body]);
@@ -118,7 +125,6 @@ async function buildAdsBook({all,X,settingsData,selection,today}){
    ['Tanggal','Tanggal pesanan atau tanggal kirim jika tidak tersedia.']
   ]);
 
-  const label=selection?[selection.platform==='shopee'?'Shopee':'TikTok',selection.model].join('-').replace(/[^a-zA-Z0-9_-]+/g,'-').slice(0,90):'Iklan';
-  return {book,filename:'Fashion-OS-'+label+'-'+until+'.xlsx',count:raw.length,groups:groups.size};
+  return {book,filename:filename+'.xlsx',count:raw.length,groups:groups.size};
 }
-module.exports={buildAdsBook};
+module.exports={buildAdsBook,collectAdsReport};

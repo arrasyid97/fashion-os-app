@@ -1,9 +1,10 @@
 <template>
 <section class="ad-workspace mx-auto max-w-7xl space-y-4 p-3 sm:p-6">
 <header class="ad-heading"><div><h2>Pendataan iklan</h2><p>Catat biaya harian dan pantau performa per model.</p></div><div class="flex flex-wrap items-center gap-3"><span class="text-sm font-semibold">{{brand}}</span>
+<button type="button" class="rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50" :disabled="busy||exportingAds||!channel||!model||!date||date>today" @click="exportAds(false,true)">Unduh PDF</button>
 <button type="button" class="rounded-xl bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-50" :disabled="busy||exportingAds||!channel||!model||!date||date>today" @click="exportAds(false)">Ekspor {{model||'model terpilih'}} (.xlsx)</button>
 <button type="button" class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50" :disabled="busy||exportingAds" @click="exportAds(true)">Ekspor semua iklan</button></div></header>
-<p class="text-xs text-slate-600" role="status">{{exportNotice||'Ekspor model mengikuti toko yang dipilih sampai tanggal di bawah. Ekspor semua mencakup Shopee dan TikTok sampai hari ini. Simpan perubahan sebelum ekspor.'}}</p>
+<p class="text-xs text-slate-600" role="status">{{exportNotice||'PDF dan Excel model mengikuti toko yang dipilih sampai tanggal di bawah. Ekspor semua mencakup Shopee dan TikTok sampai hari ini. Simpan perubahan sebelum ekspor.'}}</p>
   <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800 whitespace-pre-line">{{error}}</p>
   <p v-if="message" role="status" class="rounded-lg bg-emerald-50 p-3 text-emerald-800">{{message}}</p>
   <div class="ad-filter grid gap-3 rounded-xl border bg-white p-4 sm:grid-cols-3">
@@ -440,6 +441,7 @@ import {ref,computed,watch,onMounted,nextTick} from 'vue';
 import {auth} from '../firebase.js';
 import {loadMonitorV4, markSharedDirty} from '../shared-read-v4.js';
 import bepPolicy from '../../server/roas-bep.cjs';
+import adsPdf from '../../server/ads-pdf.cjs';
 import adsExport from '../../server/ads-export.cjs';
 import analytics from '../../server/ads-analytics.cjs';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'},settingsData:{type:Object,default:()=>({})}});
@@ -700,15 +702,23 @@ async function save(){
  }catch(e){error.value=e.message;}finally{busy.value=false;}
 }
 const exportingAds=ref(false),exportNotice=ref('');
-async function exportAds(everything=false){
+async function exportAds(everything=false,pdf=false){
  if(exportingAds.value||busy.value)return;
  const uid=props.userId;
  const selection=everything?null:{platform:props.platform,channelId:String(channel.value),model:model.value,date:date.value};
  exportingAds.value=true;
  exportNotice.value=everything?'Menyiapkan semua toko dan model…':'Menyiapkan '+selection.model+'…';
  try{
-  const [all,X]=await Promise.all([loadMonitorV4(uid),import('xlsx')]);
+  const [all,X]=await Promise.all([loadMonitorV4(uid),pdf?import('jspdf'):import('xlsx')]);
   if(!uid||uid!==props.userId)throw Error('Akun berubah. Silakan buka ulang halaman.');
+  if(pdf){
+   const report=await adsExport.collectAdsReport({all,settingsData:props.settingsData,selection,today});
+   if(uid!==props.userId)throw Error('Akun berubah. Buka ulang halaman.');
+   const doc=adsPdf.renderAdsPdf(X.jsPDF,report);
+   doc.save(report.filename+'.pdf');
+   exportNotice.value=report.filename+'.pdf · '+doc.getNumberOfPages()+' halaman';
+   return;
+  }
   const result=await adsExport.buildAdsBook({all,X,settingsData:props.settingsData,selection,today});
   if(uid!==props.userId)throw Error('Akun berubah. Buka ulang halaman.');
   X.writeFile(result.book,result.filename,{compression:true});

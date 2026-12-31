@@ -47,3 +47,18 @@ test('Historical cutoff, no fallback to entire account when missing',async()=>{
  assert.equal(result.book['Seragaman dan PO'],undefined);
  await assert.rejects(buildAdsBook({...params,all,selection:{...selection,model:'Missing'}}),/Belum ada catatan/);
 });
+test('Mobile PDF shares selected daily figures and keeps every date on one page',async()=>{
+ const {collectAdsReport}=require('../server/ads-export.cjs');
+ const {renderAdsPdf}=require('../server/ads-pdf.cjs');
+ const {jsPDF}=require('jspdf');
+ for(const choice of [selection,{...selection,platform:'tiktok',channelId:'3'}]){
+  const report=await collectAdsReport({...params,all,selection:choice});
+  const {book}=await buildAdsBook({...params,all,selection:choice});
+  assert.deepEqual(report.dailyRows,book.Harian.slice(1));
+  assert.deepEqual(report.summaryRows,book.Ringkasan.slice(1));
+  const doc=renderAdsPdf(jsPDF,report);
+  assert.equal(doc.internal.pageSize.width,360);
+  assert.ok(doc.getNumberOfPages()>=2+Math.ceil(report.dailyRows.length/4));
+  assert.equal(doc.output().slice(0,5),'%PDF-');
+ }
+});
