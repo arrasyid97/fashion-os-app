@@ -102,13 +102,7 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
 </details>
 <details class="daily-options"><summary>Metrik tambahan · opsional<span>Tayangan, klik dan keranjang</span></summary><div class="grid gap-3 mt-2 sm:grid-cols-3"><label>Tayangan<button type="button" class="help-btn" aria-label="Bantuan Tayangan" @click.stop.prevent="openHelp('views')">?</button><input v-model.number="form.views" class="field" type="number" min="0"></label><label>Klik<button type="button" class="help-btn" aria-label="Bantuan Klik" @click.stop.prevent="openHelp('clicks')">?</button><input v-model.number="form.clicks" class="field" type="number" min="0"></label><label>Keranjang<button type="button" class="help-btn" aria-label="Bantuan Keranjang" @click.stop.prevent="openHelp('cart')">?</button><input v-model.number="form.cart" class="field" type="number" min="0"></label></div></details></fieldset>
 <div class="flex flex-wrap items-center gap-2"><button class="primary flex-1" :disabled="busy||!subscriptionActive">{{day.logged?'Simpan perubahan':'Simpan biaya harian'}}</button></div>
-<div v-if="day.logged" class="rounded-lg border p-3 text-sm">
-<div class="font-semibold">Keuangan · {{rp(day.spend)}}</div>
-<p v-if="form.spend!==day.spend">Simpan perubahan nominal sebelum memperbarui Keuangan.</p>
-<p v-else-if="day.expensePosted && day.expenseAmount===day.spend" class="text-emerald-700">Sudah dibukukan</p>
-<p v-else-if="!day.expensePosted && !day.spend">Tidak ada pengeluaran.</p>
-<button v-else type="button" class="mt-2 font-semibold text-indigo-700 disabled:opacity-50" :disabled="busy||!subscriptionActive" @click="postExpense(day)">{{day.expensePosted?(day.spend===0?'Hapus pengeluaran terkait':'Perbarui pengeluaran'):'Catat pengeluaran di Keuangan'}}</button>
-</div>
+<p class="text-xs text-slate-500">Biaya harian hanya mencatat pemakaian iklan. Catat top-up di Keuangan.</p>
         <p v-if="!subscriptionActive">Langganan aktif diperlukan untuk menyimpan.</p>
       </form>
 <aside class="ad-insights">
@@ -365,9 +359,9 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <p><b>Estimasi laba dari omzet</b> = omzet harga jual − HPP − biaya iklan. Potongan marketplace belum dihitung.</p>
         <p><b>Laba aktual</b> = dana dilepas yang sudah dikonfirmasi − HPP − biaya iklan. Tampil setelah semua pesanan hari itu lengkap dan hari berakhir.</p>
       </div>
-      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol. Klik Catat pengeluaran untuk membukukan biaya iklan terpakai sebagai biaya operasional.</p>
+      <p class="mt-1 mb-3 text-xs text-slate-500">Biaya per pesanan dihitung dari seluruh pesanan model yang tercatat, termasuk organik. Tanda — berarti data belum diisi atau pembagi nol.</p>
       <div class="ads-history"><table><thead><tr>
-        <th>Tanggal</th><th>Penjualan</th><th>Omzet / ROAS aktual</th><th>Iklan</th><th>Biaya iklan</th><th>Interaksi</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th><th>Pengeluaran</th>
+        <th>Tanggal</th><th>Penjualan</th><th>Omzet / ROAS aktual</th><th>Iklan</th><th>Biaya iklan</th><th>Interaksi</th><th>Estimasi laba dari omzet</th><th>Laba aktual</th>
       </tr></thead><tbody><tr v-for="r in [...data.rows].reverse()" :key="r.date">
         <td data-title="Tanggal"><button class="text-indigo-700 underline" @click="date=r.date">{{r.date.split('-').reverse().join('/')}}</button><small v-if="platform==='shopee'&&r.logged">Akselerasi {{boostLabel(r.settings?.rapidBoost)}}</small></td>
         <td data-title="Penjualan">{{count(r.orderCount)}} pesanan<small>{{count(r.qty)}} pcs</small></td>
@@ -377,12 +371,6 @@ Saya memakai tambahan anggaran otomatis di Shopee</label>
         <td data-title="Interaksi">{{count(r.views)}} tayangan<small>{{count(r.clicks)}} klik · {{count(r.cart)}} keranjang</small></td>
         <td data-title="Estimasi laba dari omzet">{{rp(r.estimatedProfit)}}</td>
         <td data-title="Laba aktual">{{r.pendingQty ? r.pendingQty+' pcs belum cair' : r.missingPayout ? 'Nominal belum ada' : !r.logged ? 'Iklan belum diisi' : !r.qty ? '—' : r.final ? rp(r.profit) : r.date===today ? 'Hari berjalan' : 'Periksa rincian'}}</td>
-        <td data-title="Pengeluaran">
-          <span v-if="!r.logged" class="text-slate-400">—</span>
-          <span v-else-if="r.expensePosted&&r.expenseAmount===r.spend" class="text-xs font-semibold text-emerald-700">Sudah dicatat</span>
-          <span v-else-if="!r.expensePosted&&r.spend===0" class="text-xs text-slate-500">Tidak ada biaya</span>
-          <button v-else type="button" class="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 disabled:opacity-50" :disabled="busy||!subscriptionActive" @click="postExpense(r)">{{r.expensePosted?(r.spend===0?'Hapus pengeluaran':'Perbarui pengeluaran'):'Catat pengeluaran'}}</button>
-        </td>
       </tr></tbody></table></div>
     </div>
   </template>
@@ -403,7 +391,7 @@ import {loadMonitorV4, markSharedDirty} from '../shared-read-v4.js';
 import bepPolicy from '../../server/roas-bep.cjs';
 import analytics from '../../server/ads-analytics.cjs';
 const props=defineProps({userId:{type:String,default:''},subscriptionActive:{type:Boolean,default:false},platform:{type:String,default:'shopee'},settingsData:{type:Object,default:()=>({})}});
-const emit=defineEmits(['expense-updated']);
+defineEmits(['expense-updated']);
 const brand=computed(()=>props.platform==='tiktok'?'TikTok':'Shopee');
 const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));
 const today=p.year+'-'+p.month+'-'+p.day;
@@ -477,7 +465,7 @@ const adComparison=computed(()=>[
 ].map(([label,format],i)=>({label,primary:i===0,costRatio:i===5||i===6,cells:trendPair.value.map(format)})));
 const periodPurpose={1:'Pantau biaya, pesanan dan kondisi hari terpilih.',3:'Deteksi awal perubahan; bukan alasan langsung mengubah target.',7:'Dasar utama evaluasi strategi, dibandingkan tujuh hari sebelumnya.',14:'Bandingkan dua minggu dengan dua minggu sebelumnya.',30:'Pantau arah perkembangan satu bulan dibandingkan 30 hari sebelumnya.'};
 const pct=v=>Number.isFinite(v)?(v>0?'+':'')+v.toLocaleString('id-ID',{maximumFractionDigits:1})+'%':'—';
-const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model, laba aktual = dana dilepas − HPP − biaya iklan harian. Tidak perlu centang apa pun saat konfirmasi pesanan. Pesanan campuran yang belum dapat dialokasikan per model tetap ditandai belum lengkap. Rumus memakai dana sebelum potongan iklan/top-up; periksa rincian jika dana sudah dipotong. Catatan penghasilan lama tetap dibaca bila tersedia. Pencatatan biaya ke Keuangan hanya dilakukan melalui tombol Catat pengeluaran."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
+const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari transaksi yang sudah dikonfirmasi cair. Untuk pesanan satu model, laba aktual = dana dilepas − HPP − biaya iklan harian. Tidak perlu centang apa pun saat konfirmasi pesanan. Pesanan campuran yang belum dapat dialokasikan per model tetap ditandai belum lengkap. Rumus memakai dana sebelum potongan iklan/top-up; periksa rincian jika dana sudah dipotong. Catatan penghasilan lama tetap dibaca bila tersedia. Top-up dicatat terpisah di Keuangan."],"periods":["Perbandingan periode","Pilih Harian, 3, 7, 14 atau 30 hari. Setiap periode dibandingkan dengan periode sebelumnya yang sama panjang. Untuk 3 hari ke atas, hari ini yang belum selesai dikeluarkan. Data belum lengkap tidak dianggap nol. Rekomendasi perubahan iklan tetap menggunakan evaluasi utama tujuh hari dan pengaman laba aktual."],
   "shop": [
     "Toko",
     "Pilih toko yang ingin dievaluasi. Catatan iklan setiap toko dipisahkan."
@@ -568,7 +556,7 @@ const helpTexts={"autoIncome":["Penghasilan otomatis","Dana dilepas dibaca dari 
   ],
   "save": [
     "Simpan catatan",
-    "Simpan catatan toko, model, dan tanggal terpilih. Menyimpan ulang tanggal yang sama memperbarui catatan iklan saja. Gunakan Catat pengeluaran atau Perbarui pengeluaran pada riwayat untuk membukukan biaya."
+    "Simpan catatan toko, model, dan tanggal terpilih. Menyimpan ulang tanggal yang sama memperbarui catatan iklan saja. Menyimpan biaya harian tidak menambah pengeluaran di Keuangan."
   ],
   "advice": [
     "Saran iklan",
@@ -625,22 +613,6 @@ async function load(){
 }
 watch([channel,model,date],()=>{message.value='';load();});
 onMounted(async()=>{busy.value=true;try{const r=await api('channels');channels.value=r.channels;models.value=r.models;channel.value=r.channels.length===1?r.channels[0].id:'';model.value=r.models.length===1?r.models[0]:'';}catch(e){error.value=e.message;}finally{busy.value=false;}});
-async function postExpense(row){
- if(busy.value||!props.subscriptionActive||!row.logged)return;
- const name=brand.value,shop=channels.value.find(c=>c.id===channel.value)?.name||channel.value;
- const prompt=row.spend===0?'Hapus pengeluaran iklan yang terhubung dengan tanggal ini?':(row.expensePosted?'Perbarui':'Catat')+' biaya iklan '+name+' / '+shop+' / '+model.value+' tanggal '+row.date+' sebesar '+rp(row.spend)+' sebagai pengeluaran operasional? Pastikan biaya ini belum dicatat manual atau dipotong sebagai biaya iklan pada dana dilepas agar tidak dihitung dua kali.';
- if(!window.confirm(prompt))return;
- const g=generation;
- busy.value=true;error.value='';message.value='';
- try{
-  const result=await api('post_expense',{date:row.date,expectedSpend:row.spend});
-  markSharedDirty('finance');emit('expense-updated',result);
-  if(g!==generation)return;
-  row.expensePosted=!result.removed;
-  row.expenseAmount=result.removed?null:row.spend;
-  message.value=result.removed?'Pengeluaran iklan dihapus.':result.already?'Pengeluaran sudah tercatat.':'Pengeluaran operasional iklan berhasil disimpan di Keuangan.';
- }catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}
-}
 function showInvalid(event){
  let section=event.target.closest('details');
  while(section){section.open=true;section=section.parentElement?.closest('details');}
