@@ -39,20 +39,28 @@ function finance(data,title,scope,cash){
  return {title,scope,metrics,note:join(dates.format(rows[rows.length-1].date)+' – '+dates.format(rows[0].date),cash&&num(rows.length)+' transaksi',cash&&'Setoran modal termasuk uang masuk. Arus kas berbeda dari laba.'),
  sections:[section('Per kategori',[...groups].sort((a,b)=>b[1].sum-a[1].sum).map(([key,g])=>card(key,join(rp(g.sum),num(g.n)+' transaksi')))),section('Riwayat transaksi',rows.map(r=>r.item))]};
 }
-function inventory(groups,search,status){
- let qty=0,value=0,negative=0,zero=0,missing=0,variants=0;
+function inventory(groups,search,status,all){
+ const {totals}=require('./inventory-value.cjs');
+ const rows=groups.flatMap(g=>g.variants);
+ const selected=totals(rows);
+ const {qty,value,missing,variants}=selected;
+ const full=all||selected;
+ const filtered=!!String(search||'').trim()||!!status&&status!=='all';
+ const ids=rows.map(p=>p.docId).filter(Boolean);
+ if(new Set(ids).size!==ids.length||(!filtered&&(variants!==full.variants||qty!==full.qty||Math.round(value)!==Math.round(full.value))))
+  throw Error('Rincian belum sesuai dengan total stok. Muat ulang Inventaris.');
+ let negative=0,zero=0;
  const sections=groups.map(g=>{
   const items=g.variants.map(p=>{
    const q=required(p.stokFisik),hpp=required(p.hpp||0);
-   variants++;qty+=q;value+=q*hpp;
-   if(q<0)negative++;if(!q)zero++;if(!hpp)missing++;
-   return card(join(p.nama||g.namaModel,p.warna,p.varian),join(count(q),q<0?'Stok minus':!q?'Habis':'',hpp?'Nilai '+rp(q*hpp):'HPP belum diisi'),p.sku&&'SKU '+p.sku);
+   if(q<0)negative++;if(!q)zero++;
+   return card(join(p.nama||g.namaModel,p.warna,p.varian),join(count(q),q<0?'Stok minus':!q?'Habis':'',hpp?'HPP '+rp(hpp):'HPP belum diisi'),hpp?'Nilai stok '+rp(q*hpp):null,p.sku&&'SKU '+p.sku);
   });
   return section(join(g.namaModel,count(g.totalStock),rp(g.totalNilaiStok)),items.length?items:[card('Belum ada varian')]);
  });
  return {title:'Inventaris',scope:join(search&&'Cari '+search,status&&status!=='all'?'Stok '+status:'Semua status',num(groups.length)+' grup model'),
- metrics:[['Nilai stok',rp(value)],['Stok bersih',count(qty)],['Varian',num(variants)],['Stok nol',num(zero)],['Stok minus',num(negative)],['Tanpa HPP',num(missing)]],
- note:'Seluruh varian dalam grup hasil filter. Stok minus mengurangi total. Nilai stok memakai HPP yang tercatat.',sections};
+ metrics:[['Nilai stok seluruh inventaris',rp(full.value)],...(filtered?[['Subtotal filter',rp(value)],['Stok hasil filter',count(qty)]]:[['Stok bersih',count(qty)]]),['Varian',num(variants)],['Stok nol',num(zero)],['Stok minus',num(negative)],['Tanpa HPP',num(missing)]],
+ note:join(filtered&&'Rincian hanya mencakup grup hasil filter.', 'Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.'),sections};
 }
 function prices(rows,channels,scope){
  let missing=0,incomplete=0;
