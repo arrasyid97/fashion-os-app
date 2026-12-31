@@ -6,7 +6,7 @@ export function activeModel(m){return !!(m&&m.id&&modelNorm(m.namaModel)&&!m.isD
 
 export function modelScope(rows,name,color,size){return rows.filter(m=>activeModel(m)&&modelNorm(m.namaModel)===modelNorm(name)&&(!color||modelNorm(m.warna)===modelNorm(color))&&(!size||modelNorm(m.ukuran)===modelNorm(size)))}
 
-export function ratePatch(input){const out={};for(const k of ['hargaMaklun','hargaJahit','hargaCutting','biayaProsesLainnya']){const v=input[k];if(v==null||String(v).trim()==='')continue;const n=Number(v);if(typeof v==='boolean'||!Number.isSafeInteger(n)||n<0||n>1000000000)throw Error('Biaya harus berupa rupiah bulat 0–1 miliar.');out[k]=n;}return out;}
+export function ratePatch(input){const out={};for(const k of ['hargaMaklun','hargaJahit','hargaCutting','biayaProsesLainnya']){const v=input[k];if(v==null||String(v).trim()==='')continue;const n=parseModelRate(v);if(typeof v==='boolean'||!Number.isSafeInteger(n)||n<0||n>1000000000)throw Error('Biaya harus berupa rupiah bulat 0–1 miliar.');out[k]=n;}return out;}
 
 export function applyRatePatch(rows,targets,patch){const clean=ratePatch(patch);if(!targets.length||!Object.keys(clean).length)throw Error('Pilih varian dan isi biaya baru.');const ids=new Set(targets.map(m=>m.id));if(ids.size!==targets.length)throw Error('ID varian ganda.');for(const old of targets){const matches=rows.filter(m=>m.id===old.id);const now=matches[0];if(matches.length!==1||!activeModel(now)||modelKey(now)!==modelKey(old)||Object.keys(clean).some(k=>now[k]!==old[k]))throw Error('Data varian berubah. Muat ulang dan periksa kembali.');}return rows.map(m=>ids.has(m.id)?{...m,...clean}:m);}
 
@@ -50,7 +50,7 @@ export function scopedRecipeTarget(rows,name,id){if(!modelNorm(name)||!id)return
 export function scopedRecipePending(rows,name,body){return !body||(body.action==='recipe'&&!!scopedRecipeTarget(rows,name,body.modelId)&&allowsAdditionalComponents(scopedRecipeTarget(rows,name,body.modelId)));}
 
 export function amparPatch(input){
- const out={};for(const k of ['main','panel']){const v=input?.[k];if(v==null||String(v).trim()==='')continue;const n=Number(v);if(typeof v==='boolean'||!Number.isFinite(n)||n<=0||n>90000)throw Error('Panjang ampar harus lebih dari 0 dan maksimal 90.000 cm.');out[k]=n;}return out;
+ const out={};for(const k of ['main','panel']){const v=input?.[k];if(v==null||String(v).trim()==='')continue;const n=parseModelRate(v);if(typeof v==='boolean'||!Number.isFinite(n)||n<=0||n>90000)throw Error('Panjang ampar harus lebih dari 0 dan maksimal 90.000 cm.');out[k]=n;}return out;
 }
 function panelPoolKey(m){const r=m.combinationRecipe;return JSON.stringify([m.namaModel,m.ukuran,r.pattern,r.panelName,r.panelFabric,r.panelColor].map(modelNorm));}
 // Compare only fields being edited; map field ordering and unrelated recipe/rate edits are irrelevant.
@@ -76,4 +76,49 @@ export function applyAmparPatch(rows,targets,bySize){
  // Shared panels must keep one standard length across all compatible body colors.
  for(const m of rows){const p=patches.get(m.id);if(p?.panel==null)continue;for(const peer of rows.filter(x=>activeModel(x)&&hasCombinationRecipe(x)&&panelPoolKey(x)===panelPoolKey(m))){const v=patches.get(peer.id)?.panel??peer.combinationRecipe.panelCm;if(Number(v)!==p.panel)throw Error('Panel bersama '+m.namaModel+' '+m.ukuran+': pilih seluruh warna badan yang memakai pola panel ini agar panjangnya tetap sama.');}}
  return rows.map(m=>{const p=patches.get(m.id);if(!p)return m;return {...m,...(p.main!=null?{amparCm:p.main,yardPerModel:p.main/90}:{}),...(p.panel!=null?{combinationRecipe:{...m.combinationRecipe,panelCm:p.panel,panelYard:p.panel/90}}:{})};});
+}
+
+// Tarif selalu per pcs. Titik hanya boleh memisahkan ribuan rupiah.
+export function parseModelRate(value){
+ const raw=String(value??'').trim();
+ if(!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw))throw Error('Isi rupiah bulat, misalnya 15000 atau 15.000.');
+ const amount=Number(raw.replace(/\./g,''));
+ if(!Number.isSafeInteger(amount)||amount>1000000000)throw Error('Biaya maksimal Rp 1.000.000.000 per pcs.');
+ return amount;
+}
+
+export function rateEditPlan(snapshot,edited,scopes){
+ const source=snapshot.find(m=>m.id===edited.id);
+ if(!source||!activeModel(source))throw Error('Buka kembali varian yang akan diedit.');
+ const plans=[];
+ for(const key of ['hargaCutting','biayaProsesLainnya']){
+  const scope=scopes[key];
+  if(!['one','size','all'].includes(scope))throw Error('Pilih cakupan tarif.');
+  if(scope==='one'&&edited[key]===source[key])continue;
+  if(scope==='size'&&(!modelNorm(source.ukuran)||modelNorm(source.ukuran)!==modelNorm(edited.ukuran)))throw Error('Simpan perubahan ukuran terlebih dahulu sebelum menerapkan tarif per ukuran.');
+  const value=parseModelRate(edited[key]);
+  const targets=scope==='one'?[source]:modelScope(snapshot,source.namaModel,'',scope==='size'?source.ukuran:'');
+  plans.push({key,value,targets});
+ }
+ return plans;
+}
+
+export function applyRatePlans(rows,plans){
+ return plans.reduce((live,{targets,key,value})=>applyRatePatch(live,targets,{[key]:value}),rows);
+}
+
+export function verifyRatePlans(rows,plans){
+ for(const {targets,key,value} of plans){
+  for(const old of targets){
+   const matches=rows.filter(m=>m.id===old.id);
+   if(matches.length!==1||matches[0][key]!==value)throw Error('Tarif terbaru berbeda dari angka yang disimpan. Buka ulang model sebelum mengedit lagi.');
+  }
+ }
+}
+
+export function newSizeTemplate(candidates,size){
+ const row=sizeTemplate(candidates[0],size);
+ const rates=new Set(candidates.map(m=>m.biayaProsesLainnya));
+ if(rates.size!==1||candidates[0].biayaProsesLainnya==null)row.biayaProsesLainnya='';
+ return row;
 }

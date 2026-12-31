@@ -14,6 +14,7 @@ import AdsProfitMonitor from './components/AdsProfitMonitor.vue';
 import monthlyFinance from '../server/monthly-finance.cjs';
 import {loadAdsV4,loadPartnershipV3} from './shared-read-v4.js';
 import ProductPriceEditor from './components/ProductPriceEditor.vue';
+import { parseModelRate, rateEditPlan, applyRatePlans, verifyRatePlans, modelKey as rateModelKey } from './model-management.js';
 import ModelManagement from './components/ModelManagement.vue';
 import BulkInventoryRegistration from './components/BulkInventoryRegistration.vue';
 import BulkStockAdjustment from './components/BulkStockAdjustment.vue';
@@ -13596,9 +13597,9 @@ function buildBulkModelVariants(form, existing) {
         sizes.add(sizeKey);
         const costs = {};
         for (const field of ['hargaMaklun', 'hargaJahit', 'hargaCutting', 'biayaProsesLainnya']) {
-            const value = Number(row[field]);
+            const value = field === 'biayaProsesLainnya' ? parseModelRate(row[field]) : Number(row[field]);
             if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) throw new Error('Yard dan biaya harus berupa angka nol atau lebih.');
-            costs[field] = ['hargaCutting','biayaProsesLainnya'].includes(field) ? productionRate(row[field]) : value;
+            costs[field] = ['hargaCutting','biayaProsesLainnya'].includes(field) ? productionRate(field==='biayaProsesLainnya'?value:row[field]) : value;
         }
         const amparCm = Number(row.amparCm);
         if (row.amparCm === '' || row.amparCm == null || !Number.isFinite(amparCm) || amparCm <= 0 || amparCm > 91440) throw new Error('Isi ampar kain utama dalam cm (> 0) untuk setiap ukuran.');
@@ -13638,6 +13639,8 @@ function bulkPatternLabel(row) {
 
 const editAmparCm = ref('');
 const editProcessScope = ref('one');
+const editCuttingScope = ref('one');
+let rateSnapshot = [];
 const legacyAmparOpen = ref(false);
 const legacyAmparUnit = ref('cm');
 const legacyAmparSelected = ref([]);
@@ -13678,10 +13681,12 @@ async function saveLegacyAmpar() {
     } catch (error) { alert('Gagal menyesuaikan ampar: '+error.message); }
     finally { isSaving.value=false; }
 }
-function openModelEdit(model) {
+function openModelEdit(model, group) {
+    rateSnapshot = JSON.parse(JSON.stringify(group || [model]));
+    editCuttingScope.value = 'one';
     editProcessScope.value = 'one';
     editAmparCm.value = verifiedAmpar(model.amparCm, model.yardPerModel) ?? legacyAmpar(model.amparCm,model.yardPerModel) ?? '';
-    showModal('editModelProduk', {...JSON.parse(JSON.stringify(model)), hargaCutting:model.hargaCutting??0, biayaProsesLainnya:model.biayaProsesLainnya??0});
+    showModal('editModelProduk', JSON.parse(JSON.stringify(model)));
 }
 
 function addModelProduk(seed = {}) {
@@ -13799,10 +13804,23 @@ async function removeModelProduk(modelId) {
 async function saveModelProdukEdit() {
     if (!currentUser.value || !isSubscriptionActive.value || isSaving.value) return;
     const edited = JSON.parse(JSON.stringify(uiState.modalData));
-    let extraRates;
-    try { extraRates = {hargaCutting:productionRate(edited.hargaCutting),biayaProsesLainnya:productionRate(edited.biayaProsesLainnya)}; } catch(error) { return alert(error.message); }
-    const processScope = editProcessScope.value;
-    if(processScope !== 'one' && !confirm('Terapkan hanya tarif cutting dan proses lainnya ke '+(processScope==='size'?'seluruh warna dengan ukuran yang sama':'seluruh warna dan ukuran model ini')+'? Ampar, tarif jahit, SKU, dan batch lama tidak diubah pada varian lain.')) return;
+    const original = rateSnapshot.find(m => m.id === edited.id);
+    let plans;
+    try {
+        plans = rateEditPlan(rateSnapshot, edited, {
+            hargaCutting: editCuttingScope.value, biayaProsesLainnya: editProcessScope.value
+        });
+    } catch (error) { return alert(error.message); }
+    if (plans.length) {
+        const lines = plans.map(({key,value,targets}) => {
+            const other = key === 'biayaProsesLainnya';
+            const scope = other ? editProcessScope.value : editCuttingScope.value;
+            const target = scope === 'one' ? edited.warna+' · '+edited.ukuran :
+                scope === 'size' ? 'semua warna ukuran '+edited.ukuran : 'semua warna dan ukuran';
+            return (other ? 'Proses lainnya' : 'Cutting')+' Rp '+formatNumber(value)+'/pcs untuk '+target+' ('+targets.length+' varian)';
+        });
+        if (!confirm('Simpan tarif '+edited.namaModel+'?\n'+lines.join('\n'))) return;
+    }
     const rawCm = editAmparCm.value;
     const cm = cmToYard(rawCm);
     if (rawCm !== '' && rawCm != null && (cm === null || cm <= 0 || cm > 1000)) return alert('Isi ampar utama dalam cm (> 0).');
@@ -13816,16 +13834,34 @@ async function saveModelProdukEdit() {
             const rows = snapshot.data()?.modelProduk;
             if (!Array.isArray(rows) || !rows.some(m => m.id === edited.id)) throw new Error('Model tidak ditemukan. Muat ulang.');
             const source = rows.find(m => m.id === edited.id);
-            const same = (a,b) => String(a??'').trim().toLocaleLowerCase('id-ID') === String(b??'').trim().toLocaleLowerCase('id-ID');
-            const updated = rows.map(m => {
-                if(m.id===edited.id) return {...m, ukuran:edited.ukuran || '', hargaMaklun:Number(edited.hargaMaklun)||0, hargaJahit:Number(edited.hargaJahit)||0, ...extraRates, ...(rawCm!==''&&rawCm!=null?{amparCm:Number(rawCm),yardPerModel:cm}:{})};
-                if(processScope!=='one'&&same(m.namaModel,source.namaModel)&&(processScope==='all'||same(m.ukuran,source.ukuran))) return {...m,...extraRates};
-                return m;
-            });
+            if (rows.filter(m=>m.id===edited.id).length!==1 || rateModelKey(source)!==rateModelKey(original)) {
+                throw new Error('Varian berubah. Buka kembali model.');
+            }
+            const updates = {};
+            for (const field of ['ukuran','hargaMaklun','hargaJahit']) {
+                if (edited[field]===original[field]) continue;
+                if (source[field]!==original[field]) throw new Error('Data berubah. Buka kembali model.');
+                updates[field]=field==='ukuran'?edited[field]||'':Number(edited[field])||0;
+            }
+            if(rawCm!==''&&rawCm!=null&&Number(rawCm)!==verifiedAmpar(original.amparCm,original.yardPerModel)){
+                if(source.amparCm!==original.amparCm||source.yardPerModel!==original.yardPerModel)throw new Error('Ampar berubah. Buka kembali model.');
+                Object.assign(updates,{amparCm:Number(rawCm),yardPerModel:cm});
+            }
+            const updated = applyRatePlans(rows,plans).map(m => m.id===edited.id ? {...m,...updates} : m);
             transaction.update(settingsRef,{modelProduk:updated});
             return updated;
         });
-        if (currentUser.value?.uid === uid) state.settings.modelProduk = next;
+        let confirmed = next;
+        if (plans.length) {
+            try {
+                confirmed = (await getDocFromServer(settingsRef)).data()?.modelProduk;
+                verifyRatePlans(confirmed,plans);
+            } catch(error) {
+                invalidateModuleCache('settings');
+                return alert('Perubahan sudah dikirim, tetapi tarif belum terverifikasi. Buka ulang model. '+error.message);
+            }
+        }
+        if (currentUser.value?.uid === uid) state.settings.modelProduk = confirmed;
         invalidateModuleCache('settings');
         alert('Perubahan model Produk berhasil disimpan.');
         hideModal();
@@ -26412,7 +26448,7 @@ BAJU-PUTIH-M</pre>
                     <label class="text-xs text-slate-600">Maklun (Rp)<input v-model.number="row.hargaMaklun" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Jahit (Rp/pcs)<input v-model.number="row.hargaJahit" type="number" min="0" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <label class="text-xs text-slate-600">Cutting (Rp/pcs)<input v-model.number="row.hargaCutting" type="number" min="0" max="1000000000" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
-                    <label class="text-xs text-slate-600">Proses lainnya (Rp/pcs)<input v-model.number="row.biayaProsesLainnya" type="number" min="0" max="1000000000" step="1" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
+                    <label class="text-xs text-slate-600">Proses lainnya (Rp/pcs)<input v-model="row.biayaProsesLainnya" type="text" inputmode="numeric" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <div v-if="bulkModelForm.combination" class="col-span-2 sm:col-span-4 rounded bg-indigo-50 px-2 py-2 text-xs text-indigo-800">Identitas potongan: <strong>{{ bulkPatternLabel(row) }}</strong><br>Stok kombinasi dipisahkan berdasarkan ukuran.</div>
                     <label v-if="bulkModelForm.combination" class="text-xs text-slate-600">Ampar kombinasi (cm/set)<input v-model.number="row.panelCm" type="number" min="0.000001" max="91440" step="any" required :disabled="isSaving" class="mt-1 w-full p-2 border rounded"></label>
                     <button v-if="bulkModelForm.sizes.length > 1" type="button" @click="bulkModelForm.sizes.splice(index, 1)" :disabled="isSaving" class="text-left text-xs text-red-600">Hapus baris</button>
@@ -26474,11 +26510,12 @@ BAJU-PUTIH-M</pre>
                 <input type="number" v-model.number="uiState.modalData.hargaJahit" class="mt-1 w-full p-2 border rounded-md">
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label class="block text-sm font-medium text-slate-700">Biaya Cutting (Rp/pcs)<input type="number" min="0" max="1000000000" step="1" required v-model.number="uiState.modalData.hargaCutting" class="mt-1 w-full p-2 border rounded-md"></label>
-                <label class="block text-sm font-medium text-slate-700">Biaya Proses Lainnya (Rp/pcs)<input type="number" min="0" max="1000000000" step="1" required v-model.number="uiState.modalData.biayaProsesLainnya" class="mt-1 w-full p-2 border rounded-md"></label>
+                <label class="block text-sm font-medium text-slate-700">Biaya Cutting (Rp/pcs)<input type="text" inputmode="numeric" placeholder="Belum diatur" :disabled="isSaving" v-model="uiState.modalData.hargaCutting" class="mt-1 w-full p-2 border rounded-md"></label>
+                <label class="block text-sm font-medium text-slate-700">Biaya Proses Lainnya (Rp/pcs)<input type="text" inputmode="numeric" placeholder="Belum diatur" :disabled="isSaving" v-model="uiState.modalData.biayaProsesLainnya" class="mt-1 w-full p-2 border rounded-md"></label>
             </div>
             <details class="text-xs text-slate-600"><summary class="cursor-pointer font-semibold text-indigo-600">Informasi biaya produksi</summary><p class="mt-2">Gabungkan Swarovski, resleting, emblem, plastik, alat dan operasional produksi langsung ke biaya proses lainnya per baju. Cutting dan jasa jahit/maklun tidak dimasukkan lagi di kolom tersebut. Jika tarif maklun sudah termasuk cutting, isi cutting 0. Tarif otomatis masuk batch baru dan tidak mengubah batch yang sudah tersimpan.</p></details>
-            <label class="block text-sm font-medium">Terapkan cutting &amp; proses lainnya ke<select v-model="editProcessScope" class="mt-1 w-full p-2 border rounded-md"><option value="one">Varian ini saja</option><option value="size">Semua warna ukuran ini</option><option value="all">Semua warna dan ukuran model ini</option></select></label>
+            <label class="block text-sm font-medium">Terapkan proses lainnya ke<select :disabled="isSaving" v-model="editProcessScope" class="mt-1 w-full p-2 border rounded-md"><option value="one">Varian ini saja</option><option value="size">Semua warna ukuran ini</option><option value="all">Semua warna dan ukuran model ini</option></select></label>
+            <label class="block text-sm font-medium">Terapkan cutting ke<select :disabled="isSaving" v-model="editCuttingScope" class="mt-1 w-full p-2 border rounded-md"><option value="one">Varian ini saja</option><option value="size">Semua warna ukuran ini</option><option value="all">Semua warna dan ukuran model ini</option></select></label>
             <div class="flex justify-end gap-3 pt-6 border-t mt-6">
                 <button type="button" @click="hideModal" class="bg-slate-200 py-2 px-4 rounded-lg">Batal</button>
                 <button type="submit" class="bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg" :disabled="!isSubscriptionActive">Simpan Perubahan</button>
