@@ -60,7 +60,7 @@ function inventory(groups,search,status,all){
  });
  return {title:'Inventaris',scope:join(search&&'Cari '+search,status&&status!=='all'?'Stok '+status:'Semua status',num(groups.length)+' grup model'),
  metrics:[['Nilai stok model aktif',rp(full.value)],...(filtered?[['Subtotal filter',rp(value)],['Stok hasil filter',count(qty)]]:[['Stok bersih',count(qty)]]),['Varian',num(variants)],['Stok nol',num(zero)],['Stok minus',num(negative)],['Tanpa HPP',num(missing)]],
- note:join(filtered&&'Rincian hanya mencakup grup hasil filter.', 'Hanya model aktif di Pengaturan. Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.'),sections};
+ note:join(filtered&&'Rincian hanya mencakup varian hasil filter.', 'Hanya model aktif di Pengaturan. Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.'),sections};
 }
 function prices(rows,channels,scope){
  let missing=0,incomplete=0;

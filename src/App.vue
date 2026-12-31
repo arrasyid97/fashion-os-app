@@ -15,6 +15,8 @@ import monthlyFinance from '../server/monthly-finance.cjs';
 import {loadAdsV4,loadPartnershipV3} from './shared-read-v4.js';
 import {provide as providePdf,onUnmounted} from 'vue';
 import {activeRecord as isActiveStockRecord} from './active-price-products.js';
+import StockFinder from './components/StockFinder.vue';
+import stockLookup from '../server/stock-search.cjs';
 import inventoryValue from '../server/inventory-value.cjs';
 import ReportPdfButton from './components/ReportPdfButton.vue';
 import reportsPdf from '../server/business-reports.cjs';
@@ -408,8 +410,7 @@ massUpdateFilterSize: '', // <-- BARUU: Untuk menyimpan input ukuran
         kainBahan: []
     },
     hargaHppSelectedProduct: '',
-    inventoryFilterStock: 'all',
-    inventorySearch: '',
+    stockFinder:{model:'',color:'',size:'',query:'',status:'all'},
     inventorySort: 'nama-asc',
     isModalVisible: false,
     keuanganPemasukanBulan: new Date().getMonth() + 1,
@@ -3738,7 +3739,7 @@ function handleInventoryRegistered(created) {
     invalidateModuleCache('products');
     dataFetched.allProductsLoaded=false;
     dashboardSummaryV2MemoryCache.clear();
-    uiState.inventoryFilterStock='all';uiState.inventorySearch='';
+    resetStockFinder();
     if(created[0]?.nama)uiState.activeAccordion=getInventoryModelGroupKey(created[0].nama);
     restartInventoryLive();
 }
@@ -8062,106 +8063,13 @@ const activeStock = computed(() => {
 
     return inventoryValue.activeInventory(groupedModels.values(),inventoryLiveProducts.value);
 });
+function resetStockFinder(){
+    uiState.stockFinder={model:'',color:'',size:'',query:'',status:'all'};
+}
+watch(()=>currentUser.value?.uid,resetStockFinder);
 const inventoryProductGroups = computed(() => {
-    const searchTerm =
-        String(uiState.inventorySearch || '')
-            .trim()
-            .toLocaleLowerCase('id-ID');
-
-    const stockFilter =
-        uiState.inventoryFilterStock;
-
-    const minStock =
-        Number(state.settings.minStok) || 0;
-
-    let groups = (activeStock.value?.groups || []).map(group=>({
-        ...group,
-        namaModelLengkap:group.fullModelNames.join(' '),
-        isLoaded:inventoryLiveProducts.value!==null,
-        isLoading:inventoryLiveProducts.value===null&&!inventoryLiveError.value,
-        error:inventoryLiveError.value
-    }));
-
-    if (searchTerm) {
-        groups = groups.filter(group => {
-            const modelMatch =
-                group.namaModel
-                    .toLocaleLowerCase(
-                        'id-ID'
-                    )
-                    .includes(searchTerm) ||
-                group.namaModelLengkap
-                    .toLocaleLowerCase(
-                        'id-ID'
-                    )
-                    .includes(searchTerm);
-
-            const loadedVariantMatch =
-                group.variants.some(
-                    variant =>
-                        String(
-                            variant.sku || ''
-                        )
-                            .toLocaleLowerCase(
-                                'id-ID'
-                            )
-                            .includes(
-                                searchTerm
-                            ) ||
-                        String(
-                            variant.nama || ''
-                        )
-                            .toLocaleLowerCase(
-                                'id-ID'
-                            )
-                            .includes(
-                                searchTerm
-                            )
-                );
-
-            return (
-                modelMatch ||
-                loadedVariantMatch
-            );
-        });
-    }
-
-    // Filter stok hanya diterapkan pada grup yang sudah dibuka,
-    // karena stok grup yang belum dibuka belum dibaca dari Firestore.
-    if (stockFilter !== 'all') {
-        groups = groups.filter(group => {
-            if (!group.isLoaded) {
-                return false;
-            }
-
-            if (stockFilter === 'aman') {
-                return (
-                    group.totalStock >
-                    minStock
-                );
-            }
-
-            if (
-                stockFilter ===
-                'menipis'
-            ) {
-                return (
-                    group.totalStock > 0 &&
-                    group.totalStock <=
-                        minStock
-                );
-            }
-
-            if (stockFilter === 'minus') return group.variants.some(p => p.stokFisik < 0);
-            if (stockFilter === 'habis') {
-                return (
-                    group.totalStock === 0
-                );
-            }
-
-            return true;
-        });
-    }
+    const groups=stockLookup.select(activeStock.value?.groups||[],uiState.stockFinder,Number(state.settings.minStok)||0)
+        .map(group=>({...group,isLoaded:true,namaModelLengkap:group.fullModelNames.join(' ')}));
 
     groups.sort((a, b) => {
         switch (
@@ -12790,11 +12698,13 @@ async function deleteInflowCategory(categoryId) {
 
 providePdf('protectReportPdf',requestProtectedExport);
 const stockTotals=computed(()=>activeStock.value?.totals??null);
-const stockFiltered=computed(()=>!!String(uiState.inventorySearch||'').trim()||uiState.inventoryFilterStock!=='all');
+const stockFiltered=computed(()=>stockLookup.enabled(uiState.stockFinder));
 const stockSelection=computed(()=>inventoryValue.totals(inventoryProductGroups.value.flatMap(g=>g.variants)));
 function inventoryPdf(){
     if(!inventoryLiveProducts.value||!inventoryLiveModels.value||inventoryLiveError.value)throw Error('Tunggu sinkronisasi inventaris.');
-    return reportsPdf.inventory(inventoryProductGroups.value,uiState.inventorySearch,uiState.inventoryFilterStock,stockTotals.value);
+    const {query,model,color,size,status}=uiState.stockFinder;
+    const label=[model,color,size,query.trim()].filter(Boolean).join(' · ');
+    return reportsPdf.inventory(inventoryProductGroups.value,label,status,stockTotals.value);
 }
 function cashPdf(){
     if(uiState.isPemasukanLocked||!dataFetched.finance)throw Error('Buka pemasukan dan tunggu sinkronisasi keuangan.');
@@ -21092,42 +21002,18 @@ SKU-BAJU-PUTIH-S"
                     </div>
                 </div>
 
+                <StockFinder :filter="uiState.stockFinder" :source="activeStock?.groups || []" :groups="inventoryProductGroups"
+                    :ready="!!stockTotals" :sort="uiState.inventorySort" :minimum="Number(state.settings.minStok)||0"
+                    @update="Object.assign(uiState.stockFinder,$event)" @sort="uiState.inventorySort=$event"
+                    @reset="resetStockFinder" @inspect="openInventoryStock" />
                 <div v-if="stockTotals && inventoryLiveModels" class="mb-4 rounded-xl bg-teal-50 p-4 text-sm text-teal-900">
                     <p>Nilai stok seluruh inventaris · {{ formatNumber(stockTotals.qty) }} pcs</p>
                     <strong class="text-xl">{{ formatCurrency(stockTotals.value) }}</strong>
                     <p>Hanya model aktif di Pengaturan, termasuk stok minus. {{stockTotals.missing}} varian tanpa HPP.</p>
                     <p v-if="stockFiltered" class="mt-2">Hasil filter · {{formatNumber(stockSelection.qty)}} pcs · <b>{{formatCurrency(stockSelection.value)}}</b>
-                    <button type="button" class="ml-2 underline" @click="uiState.inventorySearch='';uiState.inventoryFilterStock='all'">Hapus filter</button></p>
+                    </p>
                 </div>
-                <p v-if="inventoryLiveError" class="mb-3 text-sm text-red-700">{{inventoryLiveError}}</p><p v-else-if="inventoryLiveProducts===null||inventoryLiveModels===null" class="mb-3 text-sm text-slate-500">Menyinkronkan inventaris dari Firebase…</p><p v-else class="mb-3 text-xs text-emerald-700">Data server terverifikasi · {{inventoryLiveProducts.length}} produk</p>
-<div class="mb-6 p-4 bg-slate-50/50 rounded-xl border">
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label class="block text-sm font-medium text-slate-700 mb-1">Cari Nama Produk</label>
-                            <input type="text" v-model="uiState.inventorySearch" placeholder="Ketik nama produk..." class="w-full p-2 border border-slate-300 rounded-md">
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-slate-700 mb-1">Filter Status Stok</label>
-                            <select v-model="uiState.inventoryFilterStock" class="w-full p-2 border border-slate-300 rounded-md">
-                                <option value="all">Semua Status</option>
-                                <option value="aman">Stok Aman</option>
-                                <option value="menipis">Stok Menipis</option>
-                                <option value="habis">Stok Habis</option>
-                                <option value="minus">Stok Minus</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-slate-700 mb-1">Urutkan Berdasarkan</label>
-                            <select v-model="uiState.inventorySort" class="w-full p-2 border border-slate-300 rounded-md">
-                                <option value="nama-asc">Nama Produk (A-Z)</option>
-                                <option value="nama-desc">Nama Produk (Z-A)</option>
-                                <option value="stok-desc">Stok Terbanyak</option>
-                                <option value="stok-asc">Stok Terendah</option>
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
+                <p v-if="inventoryLiveError" class="mb-3 text-sm text-red-700">{{inventoryLiveError}}</p><p v-else-if="inventoryLiveProducts===null||inventoryLiveModels===null" class="mb-3 text-sm text-slate-500">Menyinkronkan inventaris dari Firebase…</p><p v-else class="mb-3 text-xs text-emerald-700">Data server terverifikasi · {{stockTotals?.variants}} produk</p>
                 <div class="overflow-x-auto">
                     <table class="w-full text-sm text-left">
                         <thead class="text-xs text-slate-700 uppercase bg-slate-100/50">
