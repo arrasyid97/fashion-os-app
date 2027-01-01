@@ -28,8 +28,8 @@ test('Selected workbook isolates store, platform, model, all history pages and m
  assert.deepEqual(book['Seragaman dan PO'].slice(1).map(r=>r.slice(4)),[['00123','Cocok dengan pengiriman',day(28)],['PO2','Belum cocok',null]]);
  const d=book['Pembeli Shopee'][1];
  assert.deepEqual(d.slice(5,13),[3,3,2,2,2,2,400000,1]);
- assert.equal(d.at(-1),200000/700000);
- assert.equal(d.at(-2),600000/700000);
+ assert.equal(d.at(-1),200000/784000);
+ assert.equal(d.at(-2),600000/784000);
  const result=analytics.calculateAds({ctx:analytics.adsContext(settingsData,'1','shopee'),model:'REISHA',platform:'shopee',date:day(31),today:day(31),logRows:all.logs.filter(l=>l.platform==='shopee'),reportRows:[],transactions:all.transactions});
  assert.deepEqual(book.Evaluasi[1].slice(6,8),[result.analysis.action,result.analysis.reason]);
 });
@@ -61,4 +61,37 @@ test('Mobile PDF shares selected daily figures and keeps every date on one page'
   assert.ok(doc.getNumberOfPages()>=2+Math.ceil(report.dailyRows.length/4));
   assert.equal(doc.output().slice(0,5),'%PDF-');
  }
+});
+test('Single after-cost ROAS on Shopee and TikTok, while cap, CPC and stored spend stay nominal',async()=>{
+ for(const [platform,channelId] of [['shopee','1'],['tiktok','3']]){
+  const chosen={...selection,platform,channelId,date:day(30)};
+  const logs=Array.from({length:30},(_,i)=>({...log,...chosen,date:day(i+1),spend:100000,clicks:100,views:1000}));
+  const transactions=logs.map(l=>({...order,channelId,marketplaceOrderId:'paid-'+l.date,tanggalPesanan:l.date,tanggalTerkirim:l.date,items:[{modelId:'a',qty:1,hpp:400000,omzetProduk:700000}]}));
+  const sample={logs,transactions,expenses:[],reports:[]};
+  const calculate=()=>analytics.calculateAds({...chosen,ctx:analytics.adsContext(settingsData,channelId,platform),today:day(31),transactions,logRows:logs,reportRows:[]});
+  const result=calculate(),last=result.rows.at(-1);
+  assert.deepEqual([last.spend,last.tax,last.admin,last.totalCost,last.cpo,last.estimatedProfit],[100000,11000,1000,112000,112000,188000]);
+  assert.equal(result.analysis.week.ratio,6.25);
+  assert.equal(result.analysis.outlook.month.actual,6.25);
+  assert.equal(result.analysis.week.serapan,1);
+  assert.equal(result.analysis.utilization[0].ratio,1);
+  assert.ok(result.analysis.week.signal<0);
+  for(const trend of result.trends)assert.equal(trend.current.roas,6.25);
+  assert.equal(calculate().rows.at(-1).totalCost,112000);
+  const {book}=await buildAdsBook({...params,selection:chosen,all:sample});
+  assert.equal(book.Ringkasan[1][15],6.25);
+  assert.equal(book.Ringkasan[1][10],1000);
+  assert.deepEqual(book.Ringkasan[1].slice(-3),[3000000,330000,30000]);
+  assert.equal(book.Harian[1][14],6.25);
+  assert.equal(book.Harian[1][25],100);
+  assert.equal(book['Data asli'][1][4],100000);
+  assert.equal(logs[0].spend,100000);
+ }
+});
+test('Proportional admin is shared across small spends, not a fixed daily charge',()=>{
+ const {breakdown}=require('../server/ad-evaluation-cost.cjs');
+ assert.deepEqual(breakdown(34000),{tax:3740,admin:340,totalCost:38080});
+ assert.equal(breakdown(34000).admin+breakdown(66000).admin,1000);
+ assert.deepEqual(breakdown(2000000),{tax:220000,admin:20000,totalCost:2240000});
+ assert.equal(breakdown(0).totalCost,0);
 });

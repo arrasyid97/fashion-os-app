@@ -1,3 +1,4 @@
+const adCosts=require('./ad-evaluation-cost.cjs');
 const events=require('./ad-events.cjs');
 const demandPolicy=require('./ad-demand.cjs');
 const text = v => String(v ?? '').trim();
@@ -143,7 +144,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         const omzet=w.every(r=>Number.isFinite(r.omzet)&&!r.missingPriceQty)?sum(w,'omzet'):null;
         const actualComplete=records&&w.every(r=>r.final===true&&Number.isFinite(r.profit));
         const profit=actualComplete?sum(w,'profit'):null;
-        return {duplicate:w.some(r=>r.duplicate),proxyQty:w.some(r=>r.proxyQty),complete,actualComplete,days:w.filter(r=>r.logged).length,qty,orders,cpo:orders?spend/orders:null,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?spend/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&r.spend>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
+        return {duplicate:w.some(r=>r.duplicate),proxyQty:w.some(r=>r.proxyQty),complete,actualComplete,days:w.filter(r=>r.logged).length,qty,orders,cpo:orders?spend/orders:null,spend,cap,hpp,omzet,profit,per:profit!==null&&qty?profit/qty:null,cpa:qty?spend/qty:null,ratio:spend&&omzet!==null?omzet/spend:null,room:omzet===null?null:omzet-hpp-spend-qty*s.target,serapan:cap?w.reduce((n,r)=>n+(adCosts.usage(r)||0),0)/cap:null,early:w.filter(r=>r.condition==='Batas habis sebelum jam 18'&&adCosts.usage(r)>=r.cap*.9).length,positiveDays:w.filter(r=>r.qty>0).length,final:w.filter(r=>r.final).length};
     };
     const end=asOf===today?shift(asOf,-1):asOf;
     const w=window(end),prev=window(shift(end,-7)),a=summarize(w),b=summarize(prev);
@@ -161,7 +162,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const age=first?Math.floor((Date.parse(end)-Date.parse(first))/86400000)+1:0;
     const qtyAll=Number.isFinite(meta.cumulative)?meta.cumulative-(asOf===today?(last.qty||0):0):sum(rows.filter(r=>r.date<=end),'qty');
     const launch=qtyAll<30&&(age<=7||qtyAll<10||recent.length<3);
-    const launchSpend=Number.isFinite(meta.totalSpend)?meta.totalSpend-(asOf===today?(last.spend||0):0):sum(recent,'spend');
+    const launchSpend=Number.isFinite(meta.totalSpend)?meta.totalSpend-(asOf===today?(adCosts.usage(last)||0):0):recent.reduce((n,r)=>n+(adCosts.usage(r)||0),0);
     const launchBudget=base.maxTest||175000;
     let actual=null,actualPrevious=null,best=null;
     for(let i=0;i<90;i++){
@@ -177,15 +178,16 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     const bep=bepPolicy.readBep(base.bepRoas);
     const estimated=!(a.actualComplete&&b.actualComplete);
     for(const period of [a,b])assessPeriod(period,bep,!estimated);
+    const fullCost=amount=>adCosts.breakdown(amount).totalCost;
     const roomPerDay=[a,b].every(z=>z.scored&&z.qty>0)
-        ?Math.max(0,Math.min(...[a,b].map(z=>(z.signal+z.spend-base.target*z.qty)/7))):0;
+        ?Math.max(0,Math.min(...[a,b].map(z=>(z.signal+z.spend-base.target*z.qty)/7/1.12))):0;
     const boost=base.rapidBoost||'unknown';
     const priorBoost=previousSet?.rapidBoost||'unknown';
     const validDay=r=>r.logged&&r.settings&&(!r.qty||Number.isFinite(r.hpp)&&r.hpp>0)&&!r.proxyQty&&!r.duplicate&&!r.unresolved&&
         r.condition&&!blocked.has(r.condition)&&Number.isFinite(r.omzet)&&!r.missingPriceQty&&
         Number.isSafeInteger(r.spend)&&r.spend>=0;
     const spendSample=w.filter(r=>validDay(r)&&r.spend>0&&same(r.settings,base))
-        .map(r=>r.spend).sort((x,y)=>x-y);
+        .map(adCosts.usage).sort((x,y)=>x-y);
     const middle=Math.floor(spendSample.length/2);
     const typical=spendSample.length<3?null:Math.round((spendSample[middle]+spendSample[Math.floor((spendSample.length-1)/2)])/2);
     const daily=Number(base.base)||Number(base.cap)||25000;
@@ -204,11 +206,11 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
     }
     const before=window(shift(end,-14)),old=before[0].settings;
     const baseline=streak===14&&old&&old.roas>0&&old.roas!==base.roas&&
-        same({...old,roas:base.roas},base)&&before.every(r=>validDay(r)&&same(r.settings,old)&&r.spend<=r.cap)
+        same({...old,roas:base.roas},base)&&before.every(r=>validDay(r)&&same(r.settings,old)&&adCosts.usage(r)<=r.cap)
         ?{...summarize(before),target:old.roas}:null;
     if(baseline&& (estimated||baseline.actualComplete))assessPeriod(baseline,bep,!estimated);
     const priorOn=platform==='shopee'&&boost==='off'&&streak===14&&
-        before.every(r=>validDay(r)&&r.settings.rapidBoost==='on'&&same({...r.settings,rapidBoost:'off'},base)&&r.spend<=r.cap&&
+        before.every(r=>validDay(r)&&r.settings.rapidBoost==='on'&&same({...r.settings,rapidBoost:'off'},base)&&adCosts.usage(r)<=r.cap&&
           !r.unmatchedSpecial&&!r.demand?.some(x=>x.special||x.repeat||x.qty>=5))?summarize(before):null;
     if(priorOn&&(estimated||priorOn.actualComplete))assessPeriod(priorOn,bep,!estimated);
     const evaluation={
@@ -229,16 +231,16 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         return row&&validDay(row)?row:null;
     }),base.bepRoas,hasTarget?base.roas:null,ready7,ready14):null;
     if(outlook)outlook.reviewDate=shift(end,7);
-    const alert=last.logged&&last.spend>last.cap?'Pemakaian melebihi batas tercatat. Periksa anggaran di marketplace.':
+    const alert=last.logged&&adCosts.usage(last)>last.cap?'Pemakaian melebihi batas tercatat. Periksa anggaran di marketplace.':
         last.condition==='Saldo habis'?'Saldo habis. Periksa saldo toko.':
         last.condition==='Tambahan tidak jalan'?'Periksa tambahan anggaran Shopee.':'';
     // Spend coverage is independent of order settlement and campaign conditions.
     function usage(days,until=end){
         const period=Array.from({length:days},(_,i)=>map.get(shift(until,i+1-days)));
         const logged=period.filter(r=>r?.logged&&Number.isSafeInteger(r.spend)&&r.spend>=0&&Number.isSafeInteger(r.cap)&&r.cap>0);
-        const n=logged.length,paid=sum(logged,'spend'),limit=sum(logged,'cap');
-        const rates=logged.map(r=>r.spend/r.cap);
-        const series=logged.map(r=>r.spend);
+        const n=logged.length,paid=logged.reduce((n,r)=>n+adCosts.usage(r),0),limit=sum(logged,'cap');
+        const rates=logged.map(r=>adCosts.usage(r)/r.cap);
+        const series=logged.map(adCosts.usage);
         return {start:shift(until,1-days),end:until,days,n,paid,limit,ratio:n?paid/limit:null,avg:n?paid/n:null,avgLimit:n?limit/n:null,
             min:n?Math.min(...series):null,max:n?Math.max(...series):null,
             near:rates.filter(v=>v>=.9).length,over:rates.filter(v=>v>1).length,
@@ -352,7 +354,7 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         return finish();
     }
     if(!a.complete||!consistent||a.omzet===null){reason='Kumpulkan tujuh hari penuh dengan pengaturan yang sama dan lengkapi catatan serta impor pesanan. Sisa setelah iklan tetap dihitung terpisah jika lengkap.';return finish();}
-    if(a.qty===0&&a.spend>=launchBudget){action='Jeda dan periksa pesanan';reason='Biaya tes tercapai tanpa penjualan tercatat. Pastikan impor pesanan lengkap.';return finish();}
+    if(a.qty===0&&launchSpend>=launchBudget){action='Jeda dan periksa pesanan';reason='Biaya tes tercapai tanpa penjualan tercatat. Pastikan impor pesanan lengkap.';return finish();}
     if(!compare){reason='Butuh dua periode lengkap untuk menilai perubahan. Jangan mengubah target hanya karena fluktuasi jangka pendek.';return finish();}
     const growing=a.qty>b.qty*1.05;
     const cpaWorse=a.cpa!==null&&b.cpa!==null&&a.cpa>b.cpa*1.2;
@@ -380,21 +382,22 @@ function analyzePerformance(rows,s,asOf,platform='shopee',today='',meta={}) {
         for(const percent of (estimated?[20,10]:[50,40,30,20,10])){
             const proposed=Math.floor(base.cap*(100+percent)/100);
             const stockNeeded=Math.ceil(a.qty*(100+percent)/100);
-            const simulated=a.signal+a.spend-7*proposed;
-            const projectedSpend=Math.min(7*proposed,Math.round(a.spend*(100+percent)/100));
+            const dailyCost=fullCost(proposed);
+            const simulated=a.signal+a.spend-7*dailyCost;
+            const projectedSpend=Math.min(7*dailyCost,Math.round(a.spend*(100+percent)/100));
             const required=percent===50?Math.max(20000,floor):floor;
             const block=
                 estimated&&percent===20&&(!outlook?.month.actual||outlook.month.actual<=bep||outlook.month.state==='between'||a.orders<b.orders*1.1||a.cpo>b.cpo||a.cpa>b.cpa||outlook.trend<0||outlook.longTrend<0)?'Uji 20% perlu 30 hari kuat, pesanan naik 10% dan biaya per pesanan serta per pcs tidak naik':
-                estimated&&Math.floor((a.signal+a.spend)*.9)-7*proposed<floor*a.qty?'Cadangan 10% belum cukup saat anggaran habis':
+                estimated&&Math.floor((a.signal+a.spend)*.9)-7*dailyCost<floor*a.qty?'Cadangan 10% belum cukup saat anggaran habis':
                 proposed>maxCap?'Melebihi batas anggaran harian':
                 proposed<=base.cap?'Nominal terlalu kecil':
                 growthPct<(percent-10)/2?'Pertumbuhan pcs belum mencapai '+((percent-10)/2)+'%':
                 percent>=30&&(a.serapan<.9||b.serapan<.9)?'Serapan perlu 90% di kedua pekan':
                 percent>=30&&a.cpa>b.cpa?'Biaya per pcs naik':
                 percent===50&&Math.min(a.unit,b.unit)<required?'Laba kedua pekan perlu minimal Rp20.000/pcs dan memenuhi target':
-                proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':bepPolicy.growthBlock(outlook,percent,a.omzet,proposed);
+                proposed>roomPerDay||simulated<floor*a.qty?'Laba simulasi di bawah target':bepPolicy.growthBlock(outlook,percent,a.omzet,dailyCost);
             if(block)blocks.push({percent,block});
-            else options.push({fullRoas:a.omzet/(7*proposed),percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty,projectedSpend,projectedProfit:a.signal+a.spend-projectedSpend});
+            else options.push({fullRoas:a.omzet/(7*dailyCost),percent,cap:proposed,stockNeeded,simulated,per:simulated/a.qty,projectedSpend,projectedProfit:a.signal+a.spend-projectedSpend});
         }
         const result=finish();
         result.growth={options,blocks,growthPct,limit,floor};
@@ -545,8 +548,9 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         const final=!day.settlementIssue&&day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-source.spend:null;
-        rows.push({...day,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        const costs=adCosts.breakdown(source?.spend??0);
+        const estimatedProfit=source&&!day.duplicate&&!day.missingCost&&!day.missingPriceQty&&(!day.unresolved||day.activeCount>0)&&Number.isFinite(day.omzet)&&Number.isFinite(source.spend)?day.omzet-day.hpp-costs.totalCost:null;
+        rows.push({...day,...costs,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],estimatedProfit,cpo:source&&day.orderCount?costs.totalCost/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-costs.totalCost:null,valid,final});
     }
     // Use the same filtered, shipped baskets as the evaluation, before removing identifiers.
     let markers;
@@ -563,6 +567,7 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         markers=Array.from(manual.values());
     }
     demandPolicy.annotate(rows,saved);
+    const evaluationRows=adCosts.evaluationRows(rows);
     const history=rows.slice(-30);
     const posted=new Map();
     for(const r of expenses||[]){
@@ -570,6 +575,6 @@ function calculateAds({ctx,model,date,today,platform,transactions,logRows,report
         posted.set(dayKey(r.adsDate||r.tanggal),Number(r.jumlah??r.amount));
     }
     for(const row of history)if(row.logged&&posted.has(row.date)){row.expensePosted=true;row.expenseAmount=posted.get(row.date);}
-    return {...(exportMarkers?{markers}:{}),shippedDates:Array.from(shippedDates,([date,qty])=>({date,qty})),current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
+    return {...(exportMarkers?{markers}:{}),shippedDates:Array.from(shippedDates,([date,qty])=>({date,qty})),current,rows:history,trends:summarizeTrends(evaluationRows,date,today),analysis:analyze(evaluationRows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative,totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative,marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportRows.length,otherOrders:grouped.size,conditions};
 }
 module.exports={shipmentRecorded,remainingSale,selectGrowth,adsContext,calculateAds,dayKey,analyze,settings,summarizeTrends};

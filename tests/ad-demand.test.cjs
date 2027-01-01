@@ -61,7 +61,7 @@ test('15 checkout satu akun dipisahkan saat analisis, tanpa mengubah total penju
  assert.doesNotMatch(JSON.stringify(saved.transactions),/grup01/i);
  const data=evaluate([...regular,...saved.transactions]),e=data.analysis.evaluation.demand;
  assert.equal(e.accounts,1);assert.equal(e.repeat,15);assert.equal(e.qty,15);
- assert.equal(e.regularRoas,16.5);
+ assert.equal(e.regularRoas,660000/44800);
  assert.equal(data.analysis.previous.qty,36);
  assert.equal(data.analysis.action,'Tahan perubahan iklan');
  assert.equal(data.analysis.growth,null);

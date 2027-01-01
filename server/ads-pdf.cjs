@@ -36,11 +36,11 @@ function renderAdsPdf(PDF,{summaryRows,evaluations,dailyRows,performance,until})
  }
  header('Performa iklan',true);
  box(18,92,324,121,ink);
- text('ROAS aktual',32,116,13,white,true);
+ text('ROAS setelah biaya',32,116,13,white,true);
  text(ratio(s[15]),32,158,34,'#80EFCE',true,290);
  text(date(s[3])+' – '+date(until),32,181,13,white,true);
  text(s[5]+' hari tercatat  ·  '+s[6],32,200,12,white,false,294);
- const metrics=[['Omzet terkirim',rp(s[14])],['Biaya iklan',rp(s[7])],['Pesanan',num(s[12])],['Terjual',num(s[13])+' pcs'],['Klik',num(s[9])],['Biaya per klik',rp(s[10])]];
+ const metrics=[['Omzet terkirim',rp(s[14])],['Total biaya iklan',rp(s[7])],['Pesanan',num(s[12])],['Terjual',num(s[13])+' pcs'],['Klik',num(s[9])],['Biaya per klik',rp(s[10])]];
  metrics.forEach(([label,value],i)=>{
   const x=18+i%2*166,y=224+Math.floor(i/2)*73;
   box(x,y,158,65,pale);
@@ -53,7 +53,7 @@ function renderAdsPdf(PDF,{summaryRows,evaluations,dailyRows,performance,until})
  box(18,500,324,7,'#DCE6EC',3);
  if(s[18]>0&&s[13]>0)doc.setFillColor(teal).rect(18,500,324*s[18]/s[13],7,'F');
  font(12,false);
- const note='Ringkasan hanya mencakup hari yang diisi. ROAS memakai omzet terkirim termasuk penjualan organik, dibagi biaya iklan. Tanda — berarti nilai belum tersedia.'+
+ const note='ROAS = omzet terkirim termasuk organik ÷ total biaya. Biaya mencakup pemakaian, PPN 11% dan estimasi admin 1%. Hanya hari yang diisi.'+
   (dailyRows.some(r=>/Duplikat|Perlu diperiksa|belum lengkap|Hari berjalan/.test(r[4]))?' Angka sementara. Lihat status harian.':'');
  doc.setTextColor(muted).text(doc.splitTextToSize(note,321),18,532,{lineHeightFactor:1.35});
  header('Evaluasi iklan');
@@ -70,6 +70,7 @@ function renderAdsPdf(PDF,{summaryRows,evaluations,dailyRows,performance,until})
   for(const line of lines){reserve(5);text(line,18,y,14);y+=19;}
   y+=14;
  }
+ paragraph('Rincian total biaya iklan','Pemakaian '+rp(s[19])+' · PPN '+rp(s[20])+' · Estimasi admin '+rp(s[21]));
  paragraph('Saran Fashion OS',e[6]);
  paragraph('Alasan',e[7]);
  paragraph('Langkah berikutnya',e[8]);

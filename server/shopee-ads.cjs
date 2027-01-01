@@ -1,3 +1,4 @@
+const adCosts=require('./ad-evaluation-cost.cjs');
 const events=require('./ad-events.cjs');
 const demandPolicy=require('./ad-demand.cjs');
 const { createHash } = require('node:crypto');
@@ -206,9 +207,11 @@ async function shopeeAds({db,userId,input}){
         const final=!day.settlementIssue&&day.actualCount===day.activeCount&&!day.unresolved&&!day.proxyQty&&day.pendingQty===0&&d<today;
         const beforeAds=final?day.actualNet-day.hpp:null;
         const valid=!!source&&Number.isFinite(beforeAds)&&!day.unresolved&&!day.duplicate;
-        rows.push({...day,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],cpo:source&&day.orderCount?source.spend/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-source.spend:null,valid,final});
+        const costs=adCosts.breakdown(source?.spend??0);
+        rows.push({...day,...costs,exhaustedAt:source?.exhaustedAt||null,specialOrders:source?.specialOrders||[],cpo:source&&day.orderCount?costs.totalCost/day.orderCount:null,logged:!!source,settings:active,cap:active.cap,spend:source?.spend??0,condition:source?.condition||'',omzet:day.missingPriceQty?null:day.omzet,views:source?.views??null,clicks:source?.clicks??null,cart:source?.cart??null,beforeAds,profit:source&&Number.isFinite(beforeAds)?beforeAds-costs.totalCost:null,valid,final});
     }
     demandPolicy.annotate(rows,saved);
+    const evaluationRows=adCosts.evaluationRows(rows);
     const history=rows.slice(-30);
     const loggedRows=history.filter(row=>row.logged);
     if(loggedRows.length){
@@ -221,6 +224,6 @@ async function shopeeAds({db,userId,input}){
             }
         });
     }
-    return {current,rows:history,trends:summarizeTrends(rows,date,today),analysis:analyze(rows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
+    return {current,rows:history,trends:summarizeTrends(evaluationRows,date,today),analysis:analyze(evaluationRows,current,date,platform,today,{firstLog:saved[0]?.date,cumulative:cumulative+(current.priorQty||0),totalSpend:saved.reduce((n,r)=>n+(Number(r.spend)||0),0)}),cumulative:cumulative+(current.priorQty||0),marginSuggestion:marginQty?Math.floor((marginNet-marginHpp)/marginQty):null,marginQty,unmatched,mixed,autoCount,payoutMismatch,reportCount:reportSnap.size,otherOrders:grouped.size,conditions};
 }
 module.exports={selectGrowth,shopeeAds,dayKey,analyze,settings,summarizeTrends};

@@ -70,12 +70,12 @@ async function collectAdsReport({all,settingsData,selection,today}){
    const recorded=rows.filter(r=>r.logged);
    if(recorded.length!==logs.length)throw Error('Jumlah catatan tidak cocok. Coba muat ulang.');
    const sum=k=>recorded.every(r=>Number.isFinite(r[k]))?recorded.reduce((n,r)=>n+r[k],0):null;
-   const spend=sum('spend'),clicks=sum('clicks'),qty=sum('qty'),revenue=recorded.some(r=>r.duplicate)?null:sum('omzet');
-   summaryRows.push([...id,first,last,logs.length,rows.length-logs.length+' hari belum diisi',spend,sum('views'),clicks,ratio(spend,clicks),sum('cart'),sum('orderCount'),qty,revenue,ratio(revenue,spend),ratio(spend,qty),sum('pendingQty'),sum('settledQty')]);
+   const spend=sum('totalCost'),clicks=sum('clicks'),qty=sum('qty'),revenue=recorded.some(r=>r.duplicate)?null:sum('omzet');
+   summaryRows.push([...id,first,last,logs.length,rows.length-logs.length+' hari belum diisi',spend,sum('views'),clicks,ratio(sum('spend'),clicks),sum('cart'),sum('orderCount'),qty,revenue,ratio(revenue,spend),ratio(spend,qty),sum('pendingQty'),sum('settledQty'),sum('spend'),sum('tax'),sum('admin')]);
    for(const r of rows){
-    const s=r.settings,cost=r.logged?r.spend:null;
+    const s=r.settings,cost=r.logged?r.totalCost:null,usage=r.logged?r.spend:null;
     const status=[!r.logged&&'Belum diisi',r.date===today&&'Hari berjalan',r.pendingQty&&'Belum cair',r.missingPayout&&'Dana belum lengkap',r.missingPriceQty&&'Harga belum lengkap',r.missingCost&&'HPP belum lengkap',r.duplicate&&'Duplikat',r.unresolved&&'Perlu diperiksa',r.shipDateQty&&'Pakai tanggal kirim'].filter(Boolean).join(' • ');
-    dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(cost,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(cost,s.cap),s.mode,s.roas,s.bepRoas??null,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount,r.exhaustedAt||null,calendar(r.date)?.phase||null]);
+    dailyRows.push([...id,r.date,status||'Tercatat',cost,r.views,r.clicks,ratio(usage,r.clicks),pct(r.clicks,r.views),r.cart,r.orderCount,r.qty,r.omzet,r.duplicate?null:ratio(r.omzet,cost),r.cpo,ratio(cost,r.qty),r.pendingQty,r.settledQty,r.missingCost?null:r.hpp,r.estimatedProfit,r.final&&r.qty&&r.valid?r.profit:null,r.condition,s.base,s.cap,pct(usage,s.cap),s.mode,s.roas,s.bepRoas??null,platform==='shopee'?boostLabel(s.rapidBoost):null,r.expensePosted?r.expenseAmount:null,r.actualCount?r.actualNet:null,r.actualCount,r.exhaustedAt||null,calendar(r.date)?.phase||null,usage,r.logged?r.tax:null,r.logged?r.admin:null]);
    }
   }
   const label=selection?[selection.platform==='shopee'?'Shopee':'TikTok',selection.model].join('-').replace(/[^a-zA-Z0-9_-]+/g,'-').slice(0,90):'Iklan';
@@ -93,14 +93,14 @@ async function buildAdsBook(options){
    for(const v of Object.values(ws))if(v.t==='n')v.z=Number.isInteger(v.v)?'#,##0':'#,##0.00';
    X.utils.book_append_sheet(book,ws,name);
   }
-  sheet('Ringkasan',[...keys,'Mulai','Catatan terakhir','Hari diisi','Hari belum diisi s.d. '+until,'Biaya iklan','Tayangan','Klik','CPC','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pcs','Pcs belum cair','Pcs cair'],summaryRows);
+  sheet('Ringkasan',[...keys,'Mulai','Catatan terakhir','Hari diisi','Hari belum diisi s.d. '+until,'Total biaya iklan','Tayangan','Klik','CPC','Keranjang','Pesanan','Pcs','Omzet','ROAS setelah biaya','Iklan per pcs','Pcs belum cair','Pcs cair','Pemakaian','PPN 11%','Estimasi admin 1%'],summaryRows);
   sheet('Evaluasi',[...keys,'Tanggal acuan','Awal 14 hari','Akhir hari penuh','Keputusan','Alasan keputusan','Langkah berikutnya','Akselerasi Shopee','Target saat ini','ROAS impas','ROAS 7 hari valid','ROAS 7 hari sebelumnya','ROAS 30 hari','Hari setelan tetap (maks. 14)','Target saran','Batas harian saran','Diagnosis trafik','Event','Arahan event','Tinjau harian','Tinjau setelah event','Uji 7 hari','Uji 14 hari'],evaluations);
   sheet('Reguler dan event',[...keys,'Tanggal acuan','Periode hari','Hari valid','Pesanan reguler','Omzet reguler','Iklan hari biasa','ROAS reguler tanpa event','Pesanan event','Omzet event','Iklan hari event','ROAS event','Pesanan khusus','Pcs khusus','Omzet khusus','Perubahan pesanan reguler per hari (%)','Perubahan ROAS reguler (%)'],performance);
   sheet('Trafik terbaru',[...keys,'Tanggal','Anggaran habis WIB','Klik','Median klik','Perubahan klik (%)','CPC','Median CPC','Perubahan CPC (%)','Peringatan'],signals);
-  if(buyers.length)sheet('Pembeli Shopee',[...keys,'Mulai','Sampai','Checkout terkirim','Checkout berkode','Akun unik teridentifikasi','Checkout berulang','Checkout khusus atau terkonsentrasi','Pcs khusus atau terkonsentrasi','Omzet khusus atau terkonsentrasi','Penanda belum cocok','Lonjakan tanpa kode','Omzet 14 hari','Biaya 14 hari','ROAS aktual 14 hari','ROAS reguler 14 hari'],buyers);
+  if(buyers.length)sheet('Pembeli Shopee',[...keys,'Mulai','Sampai','Checkout terkirim','Checkout berkode','Akun unik teridentifikasi','Checkout berulang','Checkout khusus atau terkonsentrasi','Pcs khusus atau terkonsentrasi','Omzet khusus atau terkonsentrasi','Penanda belum cocok','Lonjakan tanpa kode','Omzet 14 hari','Biaya 14 hari','ROAS setelah biaya 14 hari','ROAS reguler 14 hari'],buyers);
   if(markers.length)sheet('Seragaman dan PO',[...keys,'Tanggal ditandai','Nomor pesanan khusus','Status','Tanggal penjualan di evaluasi'],markers);
-  sheet('Harian',[...keys,'Tanggal','Status','Biaya iklan','Tayangan','Klik','CPC','CTR (%)','Keranjang','Pesanan','Pcs','Omzet','ROAS aktual','Iklan per pesanan','Iklan per pcs','Pcs belum cair','Pcs cair','HPP','Estimasi laba','Laba aktual','Kondisi','Anggaran awal','Batas harian','Serapan (%)','Mode','Target ROAS atau ROI','ROAS impas','Akselerasi','Iklan dibukukan','Dana teralokasi','Pesanan teralokasi','Anggaran habis WIB','Fase tanggal kembar'],dailyRows);
-  sheet('Data asli',[...keys,'Tanggal','Biaya iklan','Tayangan','Klik','Keranjang','Kondisi','Anggaran awal','Batas harian','Mode','Target ROAS atau ROI','ROAS impas','Kode akselerasi','Target laba per pcs','Margin','Batas rugi','Tes minimum','Tes maksimum','ID toko','Anggaran habis WIB'],raw);
+  sheet('Harian',[...keys,'Tanggal','Status','Total biaya iklan','Tayangan','Klik','CPC','CTR (%)','Keranjang','Pesanan','Pcs','Omzet','ROAS setelah biaya','Iklan per pesanan','Iklan per pcs','Pcs belum cair','Pcs cair','HPP','Estimasi laba','Laba aktual','Kondisi','Anggaran awal','Batas harian','Serapan (%)','Mode','Target ROAS atau ROI','ROAS impas','Akselerasi','Iklan dibukukan','Dana teralokasi','Pesanan teralokasi','Anggaran habis WIB','Fase tanggal kembar','Pemakaian','PPN 11%','Estimasi admin 1%'],dailyRows);
+  sheet('Data asli',[...keys,'Tanggal','Pemakaian','Tayangan','Klik','Keranjang','Kondisi','Anggaran awal','Batas harian','Mode','Target ROAS atau ROI','ROAS impas','Kode akselerasi','Target laba per pcs','Margin','Batas rugi','Tes minimum','Tes maksimum','ID toko','Anggaran habis WIB'],raw);
   sheet('Panduan',['Keterangan','Cara membaca laporan Fashion OS'],[
    ['Reguler dan event','Hari H mengikuti tanggal kembar. Pesanan khusus dipisahkan lebih dulu dan belanja iklan tetap pada tanggal asal.'],
    ['Trafik terbaru','Pembanding memakai median minimal 3 hari biasa dalam 7 hari sebelumnya dengan setelan sama. Hari berjalan masih sementara.'],
@@ -117,7 +117,7 @@ async function buildAdsBook(options){
    ['Data asli','Semua catatan tersimpan termasuk toko atau model lama.'],
    ['Sel kosong','Tidak tersedia, belum lengkap atau pembagi nol.'],
    ['Mata uang','Semua nominal dalam rupiah. CTR dan serapan dalam persen.'],
-   ['ROAS aktual','Omzet terkirim termasuk organik dibagi biaya iklan.'],
+   ['ROAS setelah biaya','Omzet terkirim termasuk organik dibagi pemakaian + PPN 11% + estimasi admin 1%. Biaya dibulatkan per hari. CPC dan serapan memakai pemakaian asli.'],
    ['CPC dan CTR','Biaya dibagi klik. CTR adalah klik dibagi tayangan × 100.'],
    ['Estimasi laba','Omzet dikurangi HPP dan iklan sebelum potongan platform.'],
    ['Laba aktual','Dana teralokasi dikurangi HPP dan iklan setelah lengkap.'],

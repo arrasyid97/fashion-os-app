@@ -113,7 +113,7 @@ function funnel(rows,review,shopee){
   const sum=k=>days.reduce((n,r)=>n+r[k],0);
   const views=sum('views'),clicks=sum('clicks');
   if(views<clicks||clicks<30)return null;
-  return {ctr:clicks/views,cpc:sum('spend')/clicks,orders:sum('orderCount')/clicks};
+  return {ctr:clicks/views,cpc:days.reduce((n,r)=>n+(r.rawSpend??r.spend),0)/clicks,orders:sum('orderCount')/clicks};
  };
  const a=stats(review.start,review.end),b=stats(review.previousStart,review.previousEnd);
  if(!a||!b)return null;

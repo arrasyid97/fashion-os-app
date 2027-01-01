@@ -52,14 +52,14 @@ function traffic(map,date){
   x?.logged&&!twin(x.date)&&x.clicks>0&&x.spend>0&&x.settings?.base===r.settings?.base&&
   x.settings?.cap===r.settings?.cap&&x.settings?.rapidBoost===r.settings?.rapidBoost&&
   x.settings?.roas===r.settings?.roas&&x.settings?.mode===r.settings?.mode);
- const cpc=r.clicks>0?r.spend/r.clicks:null;
- const typical=base.length>=3?median(base.map(x=>x.spend/x.clicks)):null;
+ const cpc=r.clicks>0?(r.rawSpend??r.spend)/r.clicks:null;
+ const typical=base.length>=3?median(base.map(x=>(x.rawSpend??x.spend)/x.clicks)):null;
  const typicalClicks=base.length>=3?median(base.map(x=>x.clicks)):null;
  const cpcChange=pct(cpc,typical),clickChange=pct(r.clicks,typicalClicks);
  const spike=cpcChange!=null&&cpcChange>=50;
  const drop=clickChange!=null&&clickChange<=-30;
  const early=!!r.exhaustedAt&&r.exhaustedAt<'18:00'||r.condition==='Batas habis sebelum jam 18';
- const mature=early||r.exhaustedAt||r.spend>=r.cap*.9;
+ const mature=early||r.exhaustedAt||(r.rawSpend??r.spend)>=r.cap*.9;
  const minutes=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
  const times=base.filter(x=>x.exhaustedAt).map(x=>minutes(x.exhaustedAt));
  const earlier=r.exhaustedAt&&times.length>=3?Math.round(median(times)-minutes(r.exhaustedAt)):null;
