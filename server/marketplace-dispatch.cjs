@@ -172,6 +172,8 @@ async function confirmDispatchBatch({ db, userId, input, now = new Date() }) {
                 items, totalHpp, totalOmzetProduk, omzetSource: order.simple?'master_price_snapshot':'marketplace_export', statusDataMarketplace: 'menunggu_data', penghasilanBersihMarketplace: null,
                 statusPencairan: 'Belum Cair', stockDeductionApplied: true, sourceFileName: text(input.sourceFileName).slice(0, 250) };
         });
+        const shipments=saved.flatMap((record,i)=>newOrders[i].prior?[]:[{record,items:record.items,packages:Math.max(1,record.externalPackageIds.length,record.trackingNumbers.length)}]);
+        await require('./supplies.cjs').consume(db,transaction,userId,'ship',shipments,'Kirim · '+shipments.length+' pesanan');
         const stockAfter = {};
         needs.forEach((qty, id) => {
             const p = products.get(id);

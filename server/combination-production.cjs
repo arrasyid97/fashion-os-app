@@ -610,6 +610,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 target.added+=good;
                 return {ref:snaps[i].ref,fields:{...processUpdate,status:'finished',good,reject:b.qty-good,labor,accessories,...qcCost(b.materialCost,labor,accessories,good),finishedDate,closedMs:now.getTime(),qcOperationId:opId}};
             });
+            await require('./supplies.cjs').consume(db,tx,userId,'qc',[{items:plans.map((p,i)=>({nama:selected[i].model,qty:p.fields.good}))}],'Lolos QC · '+plans.length+' batch');
             const stockAfter={};for(const [pid,t] of stockMap){const next=number(t.stock+t.added,-1000000000,1000000000,true);stockAfter[pid]=next;if(t.added)tx.update(t.ref,{physical_stock:next});}
             for(const p of plans)tx.update(p.ref,p.fields);
             result={changed:'products',rows:plans.length,good:plans.reduce((n,p)=>n+p.fields.good,0),reject:plans.reduce((n,p)=>n+p.fields.reject,0),stockAfter};
@@ -638,6 +639,7 @@ async function combinationOperation({db,userId,input,now=new Date()}) {
                 if(product.model_id!==b.modelId||product.sku!==b.sku||norm(product.color)!==norm(b.color)||norm(product.variant)!==norm(b.size))fail(409,'Identitas produk berubah sejak batch dibuat. Periksa inventaris.');
                 const stock=number(product.physical_stock??0,-1000000000,1000000000,true);
                 const final=qcCost(b.materialCost,labor,accessories,good);
+                if(good)await require('./supplies.cjs').consume(db,tx,userId,'qc',[{items:[{nama:b.model,qty:good}]}],'Lolos QC · '+b.model);
                 if(good)tx.update(pRef,{physical_stock:stock+good});
                 const finishedDate=workDay(input.finishedDate,now);if(b.workDate&&finishedDate<b.workDate)fail(400,'Tanggal setoran tidak boleh sebelum tanggal penyerahan.');
                 tx.update(ref,{status:'finished',good,reject:b.qty-good,labor,accessories,...final,finishedDate,closedMs:now.getTime()});

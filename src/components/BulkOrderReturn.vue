@@ -21,7 +21,7 @@
 import {computed,ref,watch,onBeforeUnmount} from 'vue';
 import {auth} from '../firebase.js';
 import {parseBulkOrderIds,previewAllBulkOrders} from '../bulk-return.js';
-const props=defineProps({userId:String,subscriptionActive:Boolean,initialText:{type:String,default:''}});
+const props=defineProps({supplyConfig:Number,userId:String,subscriptionActive:Boolean,initialText:{type:String,default:''}});
 const emit=defineEmits(['completed','busy']);
 const raw=ref(props.initialText),rows=ref([]),chosen=ref([]),busy=ref(false),confirmed=ref(false),error=ref(''),progress=ref('');
 const today=()=>{const d=new Date();const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;};
@@ -59,10 +59,11 @@ async function save(){
  try{for(let i=0;i<jobs.length;i++){
   if(!mounted||uid!==props.userId||auth.currentUser?.uid!==uid)break;
   const r=jobs[i];progress.value='Memproses '+(i+1)+' dari '+jobs.length+' pesanan…';
-  try{const data=await request(uid,{action:'return_bulk_save',transactionId:r.transactionId,orderId:r.orderId,channelId:r.channelId,returnDate:day,reason:note});if(uid!==props.userId)break;
+  try{const data=await request(uid,{action:'return_bulk_save',supplyConfig:props.supplyConfig,transactionId:r.transactionId,orderId:r.orderId,channelId:r.channelId,returnDate:day,reason:note});if(uid!==props.userId)break;
    for(const k of ['tanggal','tanggalTerkirim','tanggalPencairan','tanggalRetur','returnCompletedAt'])if(data.transaction[k])data.transaction[k]=asDate(data.transaction[k]);
    if(data.returnRecord)for(const k of ['tanggal','createdAt'])if(data.returnRecord[k])data.returnRecord[k]=asDate(data.returnRecord[k]);
    emit('completed',data);r.status=data.alreadyReturned?'already':'saved';r.message=data.alreadyReturned?'Sudah tercatat — stok tidak ditambah lagi.':'Retur tersimpan · '+(data.restoredQty||0)+' pcs kembali';if(data.alreadyReturned)already++;else{success++;qty+=data.restoredQty||0;}
+   if(data.returnRecord?.packaging)r.message+=' Kemasan Rp'+data.returnRecord.packaging.total.toLocaleString('id-ID')+'.';
   }catch(e){failed++;r.status='review';r.message=e.name==='AbortError'?'Hasil belum pasti. Cari ulang sebelum mencoba kembali.':e.message; if(e.name==='AbortError')break;}
  }
  progress.value=success+' berhasil, '+already+' sudah tercatat, '+failed+' perlu diperiksa. '+qty+' pcs dikembalikan. Pesanan yang belum diproses tetap berstatus siap.';

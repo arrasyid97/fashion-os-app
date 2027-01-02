@@ -48,6 +48,7 @@ async function directSale({db,userId,input,now=new Date()}){
    createdAt:now,purchaseDate:day,tanggal:purchased,tanggalTerkirim:purchased,tanggalPesanan:purchased,tanggalPencairan:purchased,shipmentConfirmed:true,stockDeductionApplied:true,
    statusPencairan:'Sudah Cair',statusDataMarketplace:'cocok',penghasilanBersihMarketplace:total,totalDanaDilepasRincian:total,
    ongkirPembeli:shipping,totalPembayaran:payment,totalOmzetProduk:total,totalQty:count,totalHpp,items,biaya:{total:0}};
+  if(channel!=='Offline')await require('./supplies.cjs').consume(db,tx,userId,'ship',[{record,items}],'Kirim · '+record.marketplaceOrderId);
   products.forEach((snap,i)=>{
    const after=stockAfter[cart[i].id];
    tx.update(snap.ref,{physical_stock:after,...(Object.hasOwn(snap.data(),'stokFisik')?{stokFisik:after}:{})});

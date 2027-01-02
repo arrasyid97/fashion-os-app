@@ -54,6 +54,7 @@ async function deleteMarketplaceOrder({ db, userId, input, now = new Date() }) {
             if (!Number.isSafeInteger(stock) || !Number.isSafeInteger(stock + needs.get(productId))) fail(409, 'Stok produk tidak valid.');
             products.set(productId, { ref: p.ref, data: p.data(), stock });
         }
+        if(total&&tx.packageUsed?.length)await require('./supplies.cjs').consume(db,transaction,userId,'undo',[{record:tx}],'Hapus · '+id);
         const stockAfter = {};
         for (const [productId, qty] of needs) {
             const p = products.get(productId), stock = p.stock + qty;

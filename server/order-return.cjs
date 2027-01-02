@@ -69,6 +69,11 @@ const returned=new Map();old.docs.forEach(doc=>(doc.data().items||[]).forEach(it
   const tracking={returnedBySku:totals,returnRevision:(tx.returnRevision||0)+1,partialReturn:partial,returnAfterSettlement:!!(tx.returnAfterSettlement||tx.tanggalPencairan||tx.konfirmasiSuksesCairManual||key(tx.statusPencairan)==='sudahcair'||Number(tx.totalDanaDilepasRincian)>0)};
   const update=partial?{...tracking,returnCompleted:false}:{...tracking,statusPencairan:'Retur/Pengembalian',statusDataMarketplace:'retur',orderOutcome:'returned',returnCompleted:true,returDikonfirmasiManual:true,konfirmasiSuksesCairManual:false,statusPencairanSebelumRetur:previous,tanggalRetur:date,returnCompletedAt:now};
   const record={userId,tanggal:date,createdAt:now,originalTransactionId:snap.id,marketplaceOrderId:tx.marketplaceOrderId||'',channelId:tx.channelId||'',channel:tx.channel||'',sumber:'Penanganan Pesanan',statusRetur:'Retur / Pengembalian',statusPencairanSebelumRetur:previous,items,fullOrderReturn:!partial,stockRestored:true};
+  if(cancel&&tx.packageUsed?.length)await require('./supplies.cjs').consume(db,transaction,userId,'undo',[{record:tx}],'Batal · '+tx.marketplaceOrderId);
+  if(!cancel&&items.length){
+   const returnedItems=items;
+   await require('./supplies.cjs').consume(db,transaction,userId,'return',[{record,items:returnedItems,input}],'Retur · '+(tx.marketplaceOrderId||snap.id));
+  }
   const stockAfter={};for(const [id,p]of products){transaction.update(p.ref,{physical_stock:p.after,...(Object.hasOwn(p.data,'stokFisik')?{stokFisik:p.after}:{})});stockAfter[id]=p.after;}
   if(cancel){
  const patch={statusPencairan:'Dibatalkan',statusDataMarketplace:'dibatalkan',orderOutcome:'cancelled',cancelledBeforeShipping:true,cancelledAt:now,stockRestored:true,shipmentConfirmed:false};

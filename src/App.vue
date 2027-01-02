@@ -30,6 +30,8 @@ import FinanceValidation from './components/FinanceValidation.vue';
 import { isFabricComplete, asFabricDate, stageFabricPurchase, filterFabricHistory, summarizeFabricHistory, deleteFabricStocks } from './fabric-warehouse.js';
 import MarketplaceTransactionHistory from './components/MarketplaceTransactionHistory.vue';
 import ReturnOrderSearch from './components/ReturnOrderSearch.vue';
+import SupplyDesk from './components/SupplyDesk.vue';
+import ReturnCosts from './components/ReturnCosts.vue';
 import OrderReturnForm from './components/OrderReturnForm.vue';
 import FabricShoppingOperations from './components/FabricShoppingOperations.vue';
 import CombinationProduction from './components/CombinationProduction.vue';
@@ -117,7 +119,7 @@ const sidebarGroupForPage = {
     promosi: 'produk',
     produksi: 'produksi',
     supplier: 'produksi',
-    'gudang-kain': 'produksi',
+    'gudang-kain': 'produksi', perlengkapan: 'produksi',
     transaksi: 'penjualan',
     bulk_process: 'penjualan',
     'penjualan-langsung': 'penjualan',
@@ -8277,7 +8279,7 @@ const filteredRetur = computed(() => {
     const flatReturItems = (state.retur || []).flatMap(doc => 
         (doc.items || []).map(itemDetail => ({
             ...itemDetail, 
-            returnDocId: doc.id, 
+            returnDocId: doc.id, packaging:doc.packaging, 
             tanggal: doc.tanggal,
             channelId: doc.channelId,
             originalTransactionId: doc.originalTransactionId,
@@ -9924,7 +9926,7 @@ function changePage(pageName) {
 
         produksi: 'produksi',
         supplier: 'produksi',
-        'gudang-kain': 'produksi',
+        'gudang-kain': 'produksi', perlengkapan: 'produksi',
 
         transaksi: 'penjualan',
         bulk_process: 'penjualan',
@@ -13147,11 +13149,13 @@ function selectReturPageRecommendation(rec) {
     uiState.returPageSearchRecommendations = [];
 }
 function exportReturToExcel() {
+    const exportedReturns=new Set();
     const dataToExport = filteredRetur.value.map(item => {
+        const first=!exportedReturns.has(item.returnDocId);exportedReturns.add(item.returnDocId);
         const product = getProductBySku(item.sku) || {};
         const marketplace = getMarketplaceById(item.channelId) || {};
         return {
-            "ID Retur": item.id,
+            "ID Retur": item.returnDocId,
             "Tanggal": new Date(item.tanggal),
             "Asal Toko": marketplace.name || 'N/A',
             "SKU": item.sku,
@@ -13159,6 +13163,8 @@ function exportReturToExcel() {
             "Qty": item.qty,
             "Alasan": item.alasan,
             "Tindak Lanjut": item.tindakLanjut,
+            "ID Pesanan":item.marketplaceOrderId||item.originalTransactionId,
+            "Kerugian kemasan (sekali per retur)":first?(item.packaging?.total??"Belum tercatat"):"",
         };
     });
 
@@ -20337,6 +20343,7 @@ async function handleBulkStockAdjusted(payload){
     <a href="#" @click.prevent="changePage('produksi')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'produksi' }">Produksi</a>
     <a href="#" @click.prevent="changePage('supplier')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'supplier' }">Manajemen Supplier</a>
     <a href="#" @click.prevent="changePage('gudang-kain')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'gudang-kain' }">Stok Kain</a>
+    <a href="#" @click.prevent="changePage('perlengkapan')" class="sidebar-link" :class="{ 'sidebar-link-active': activePage === 'perlengkapan' }">Stok Aksesori &amp; Perlengkapan</a>
 </div>
 
     <button type="button" @click="toggleSidebarGroup('keuangan')" class="w-full sidebar-link justify-between">
@@ -20553,6 +20560,7 @@ async function handleBulkStockAdjusted(payload){
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Saldo Kas Berjalan</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Saldo Kas Berjalan" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Saldo kas dari pemasukan dan pengeluaran yang dicatat di Fashion OS, termasuk saldo awal jika ada.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ formatCurrency(dashboardKpis.saldoKas) }}</p><p class="mt-2 text-xs text-slate-400">Saldo kas yang tercatat di Fashion OS.</p></article>
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Stok bersih</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Unit Stok Tersedia" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah stok semua varian aktif setelah memperhitungkan stok minus.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ stockTotals ? formatNumber(stockTotals.qty)+' pcs' : inventoryLiveError ? 'Gagal memuat' : 'Memuat…' }}</p><p class="mt-2 text-xs text-slate-400">Model aktif di Pengaturan, termasuk stok minus.</p></article>
 <article class="relative rounded-2xl border border-slate-200 bg-white p-5 pr-12 shadow-sm "><div class="flex items-start justify-between gap-2"><p class="text-sm font-medium text-slate-500">Nilai Stok (HPP)</p><details class="absolute right-4 top-4 z-20"><summary aria-label="Info Nilai Stok HPP" class="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-500 hover:bg-slate-100">?</summary><p class="absolute right-0 top-8 w-64 rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-xl">Jumlah stok tiap varian aktif dikali HPP per unit. Stok minus mengurangi nilai. Varian tanpa HPP bernilai nol.</p></details></div><p class="mt-2 text-2xl font-bold text-slate-800">{{ stockTotals ? formatCurrency(stockTotals.value) : inventoryLiveError ? 'Gagal memuat' : 'Memuat…' }}</p><p class="mt-2 text-xs text-slate-400">Sama dengan total Inventaris tanpa filter.</p><button v-if="inventoryLiveError" type="button" class="text-teal-700 font-semibold" @click="restartInventoryLive">Muat ulang stok</button></article></div></section>
+<SupplyDesk v-if="currentUser" :key="currentUser.uid" :uid="currentUser.uid" wealth :stock="stockTotals" :negative="inventoryLiveProducts?.some(p=>p.stokFisik<0)" :cash="dashboardCashBalance.loaded && !dashboardCashBalance.error && !dashboardCashBalance.loading ? dashboardKpis.saldoKas : undefined" />
 <section class="grid grid-cols-1 gap-4 lg:grid-cols-2"><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div class="flex items-center justify-between gap-3"><div><h2 class="font-bold text-slate-900">Pesanan belum cocok</h2><p class="mt-1 text-sm text-slate-500">Belum masuk perhitungan penghasilan marketplace.</p></div><span class="rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">{{ formatNumber(dashboardPremiumData.orderMenungguCocok) }}</span></div><p class="mt-4 text-sm text-slate-600">Cocokkan transaksi dengan data pesanan terkirim sebelum menghitung laba.</p></div><div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 class="font-bold text-slate-900">Stok dan produksi</h2><p class="mt-1 text-sm text-slate-500">Pantau kesiapan barang untuk pesanan berikutnya.</p><div class="mt-4 flex flex-wrap gap-3 text-sm"><span class="rounded-full bg-rose-50 px-3 py-2 text-rose-700">Stok menipis: {{ formatNumber(dashboardPremiumData.produkHampirHabis.length) }}</span><span class="rounded-full bg-indigo-50 px-3 py-2 text-indigo-700">Produksi berjalan: {{ formatNumber(dashboardPremiumData.batchBelumSelesai) }}</span><span class="rounded-full bg-amber-50 px-3 py-2 text-amber-700">Maklun terlambat: {{ formatNumber(dashboardPremiumData.maklunTerlambat) }}</span></div></div></section>
 </div></div></div>
 
@@ -21151,6 +21159,9 @@ SKU-BAJU-PUTIH-S"
         </section>
     </div>
 </div>
+<div v-if="activePage === 'perlengkapan' && currentUser" class="mx-auto max-w-5xl p-4 sm:p-8">
+ <SupplyDesk :key="currentUser.uid" :uid="currentUser.uid" :models="state.settings.modelProduk" />
+</div>
 <div v-if="activePage === 'gudang-kain'">
     <div class="min-h-screen w-full bg-gradient-to-br from-slate-50 via-white to-indigo-100 p-4 sm:p-8">
         <div class="max-w-7xl mx-auto">
@@ -21697,6 +21708,7 @@ SKU-BAJU-PUTIH-S"
                     </div>
                 </div>
 
+                <ReturnCosts v-if="currentUser && !returnHistoryLoading" :key="currentUser.uid" :uid="currentUser.uid" :rows="filteredRetur" />
                 <div
                     v-if="returnHistoryLoading"
                     class="mb-3 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-700"
@@ -21761,7 +21773,7 @@ SKU-BAJU-PUTIH-S"
                                 <td class="px-6 py-4 font-medium text-center">{{ item.qty }}</td>
                                 <td class="px-6 py-4">{{ item.alasan }}</td>
                                 <td class="px-6 py-4 text-center space-x-2">
-                                    <button @click="deleteReturnItem(item)" class="text-xs text-red-500 hover:underline" :disabled="!isSubscriptionActive">Hapus</button>
+                                    <span v-if="item.packaging" class="text-xs">Stok dipulihkan</span><button v-else @click="deleteReturnItem(item)" class="text-xs text-red-500 hover:underline" :disabled="!isSubscriptionActive">Hapus</button>
                                 </td>
                             </tr>
                         </tbody>
@@ -22213,6 +22225,7 @@ SKU-BAJU-PUTIH-S"
                             Model Produk
                         </button>
                     </li>
+                    <li><button @click="uiState.pengaturanTab='supplies'" class="w-full rounded-lg p-3 text-left font-semibold" :class="uiState.pengaturanTab==='supplies'?'bg-indigo-600 text-white':'hover:bg-slate-100'">HPP Aksesori &amp; Kemasan</button></li>
                     <li>
                         <button @click="uiState.pengaturanTab = 'production-workers'" class="w-full flex items-center gap-3 text-left p-3 rounded-lg transition-colors font-semibold" :class="{'bg-indigo-600 text-white shadow':uiState.pengaturanTab==='production-workers','hover:bg-slate-100 text-slate-700':uiState.pengaturanTab!=='production-workers'}">Daftar Pekerja Produksi</button>
                     </li>
@@ -22426,6 +22439,7 @@ SKU-BAJU-PUTIH-S"
 </template></ModelManagement>
 </div>
                     
+                    <SupplyDesk v-if="uiState.pengaturanTab==='supplies' && currentUser" :key="currentUser.uid" :uid="currentUser.uid" :models="state.settings.modelProduk" settings />
                     <ProductionWorkerSettings v-if="uiState.pengaturanTab === 'production-workers'" :key="currentUser?.uid" :user-id="currentUser?.uid || ''" :subscription-active="isSubscriptionActive" />
                      <div v-if="uiState.pengaturanTab === 'kategori-kain'" class="animate-fade-in">
                         <div class="mb-5">
